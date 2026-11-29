@@ -22,7 +22,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .topbar { display: flex; align-items: center; gap: 10px; padding: 10px 18px 0 14px; min-height: 48px; }
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; padding: 2px 6px 12px; }
-.logo { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, var(--accent), #c2416c); display: grid; place-items: center; font-size: 14px; color: #fff; }
+.logo { width: 26px; height: 26px; }
 .global-search { position: relative; flex: 1; max-width: 460px; }
 .global-search input { width: 100%; background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 6px 30px 6px 32px; outline: none; }
 .global-search input:focus { border-color: var(--accent); }

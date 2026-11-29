@@ -1,3 +1,4 @@
+import logo from "../src-tauri/icons/icon-small.svg";
 import { formatSize, sizeBySource, sourceColour, type SourceFilter } from "./library";
 import { SourceDot } from "./parts";
 import type { Package, SourceInfo, SystemInfo } from "./types";
@@ -23,9 +24,7 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter }: 
   return (
     <aside className="sidebar">
       <div className="brand">
-        <div className="logo" aria-hidden="true">
-          ⬢
-        </div>
+        <img className="logo" src={logo} alt="" />
         Housekeeper
       </div>
       <nav aria-label="Library">

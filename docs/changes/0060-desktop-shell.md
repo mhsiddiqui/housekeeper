@@ -19,8 +19,13 @@
   - `build.rs` generates a permission per command. `capabilities/default.json` allows the main window only those two
     commands plus listening for events.
   - The CSP in `tauri.conf.json` allows only the app's own scripts, styles and images (plus `data:` images); there is
-    no `withGlobalTauri` and the prototype is frozen. `bundle.active` is false: packaging is 6.4. A placeholder icon
-    is in `icons/`.
+    no `withGlobalTauri` and the prototype is frozen. `bundle.active` is false: packaging is 6.4.
+  - The app's icon (`src-tauri/icons/`), chosen by the owner from four concepts: a white house with a keyhole on the
+    mockup's orange-to-pink gradient, for a home for every app and the key to changing it safely. `icon.svg` is the
+    source; `icon-small.svg` is drawn for 16–32 px (less margin, a bigger keyhole); `icon-symbolic.svg` is the
+    one-colour version for panels. PNGs at 16, 24, 32, 48, 64, 128, 256 (`128x128@2x`) and 512 (`icon.png`) px were
+    rendered from them with headless Chromium. The sidebar shows `icon-small.svg` (Vite inlines it as a `data:` image,
+    which the CSP allows).
 - **Library view**, ported from the mockup's dark theme:
   - The sidebar has the item count, one entry per source with its count, and the system with a bar of known sizes.
   - Search covers name, title, summary and ID. `/` focuses it.
@@ -133,7 +138,7 @@ New dependencies:
   plan from `show`, leftovers, the operation queue) should be added to 6.2 or a new chunk before v1.
 - **Packaging is 6.4:**
   - `bundle.active` is false.
-  - The icon is a placeholder.
+  - The icons are not installed into the `hicolor` theme yet.
   - The app is built from source only.
 - **Fingerprint gaps:**
   - Flatpak installations other than the system and user ones (custom `installations.d`) have no fingerprint.

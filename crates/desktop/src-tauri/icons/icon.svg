@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Housekeeper: a home for every app, and the key to it (what is installed, and safe changes to it). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F2A541"/>
+      <stop offset="1" stop-color="#C2416C"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="448" height="448" rx="104" fill="url(#bg)"/>
+  <path d="M256 96 L418 222 L94 222 Z" fill="#fff" stroke="#fff" stroke-width="32" stroke-linejoin="round"/>
+  <rect x="132" y="200" width="248" height="216" rx="24" fill="#fff"/>
+  <circle cx="256" cy="286" r="42" fill="url(#bg)"/>
+  <path d="M236 300 L276 300 L288 382 Q289 392 279 392 L233 392 Q223 392 224 382 Z" fill="url(#bg)"/>
+</svg>
