@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { lastScan, onScanProgress, scan as runFreshScan } from "./api";
+import { Activity } from "./Activity";
+import {
+  cancelTask,
+  errorMessage,
+  lastScan,
+  onScanProgress,
+  onTask,
+  scan as runFreshScan,
+  tasks as listTasks,
+} from "./api";
+import { activeCount, isActive, mergeTask } from "./changes";
 import { Drawer } from "./Drawer";
+import { History } from "./History";
+import { Install } from "./Install";
 import { FirstScan, Library, type Stale } from "./Library";
 import {
   groupByKey,
@@ -12,17 +24,13 @@ import {
   type SortKey,
   type SourceFilter,
 } from "./library";
-import { Sidebar } from "./Sidebar";
-import type { Package, Scan, SourceInfo, SourceReport } from "./types";
-
-/** Tauri rejects with whatever the command returned as its error, usually a string. */
-function errorMessage(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  return JSON.stringify(error);
-}
+import { RemoveModal } from "./RemoveModal";
+import { Sidebar, type View } from "./Sidebar";
+import { Toasts, type Toast } from "./Toasts";
+import type { Package, Scan, SourceInfo, SourceReport, Task } from "./types";
 
 export default function App() {
+  const [view, setView] = useState<View>("library");
   const [scan, setScan] = useState<Scan | null>(null);
   const [stale, setStale] = useState<Stale | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -36,12 +44,24 @@ export default function App() {
   const [cursor, setCursor] = useState(0);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [drawerKey, setDrawerKey] = useState<string | null>(null);
+  const [removeKey, setRemoveKey] = useState<string | null>(null);
+
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasksError, setTasksError] = useState<string | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [toasts, setToasts] = useState<Toast[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const modalReturnFocus = useRef<HTMLElement | null>(null);
+  const scanningNow = useRef(false);
+  const tasksNow = useRef<Task[]>([]);
+  const nextToast = useRef(0);
 
   const rescan = useCallback(async () => {
+    if (scanningNow.current) return;
+    scanningNow.current = true;
     setScanning(true);
     setProgress([]);
     let unlisten: UnlistenFn | undefined;
@@ -54,6 +74,7 @@ export default function App() {
       setError(errorMessage(failure));
     } finally {
       unlisten?.();
+      scanningNow.current = false;
       setScanning(false);
     }
   }, []);
@@ -76,6 +97,74 @@ export default function App() {
       await rescan();
     })();
   }, [rescan]);
+
+  /**
+   * Takes a task's latest state. One heard of as it ended (not from the list fetched at start) means the history grew,
+   * and, when steps ran, that the Library is out of date.
+   */
+  const takeTask = useCallback(
+    (task: Task, live: boolean) => {
+      const before = tasksNow.current.find((known) => known.id === task.id);
+      const next = mergeTask(tasksNow.current, task);
+      if (next === tasksNow.current) return;
+      tasksNow.current = next;
+      setTasks(next);
+      if (!live || isActive(task) || (before && !isActive(before))) return;
+      setHistoryVersion((version) => version + 1);
+      if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
+    },
+    [rescan],
+  );
+
+  // Listen first, then fetch, so no change is missed between the two.
+  useEffect(() => {
+    let current = true;
+    let unlisten: UnlistenFn | undefined;
+    void (async () => {
+      try {
+        const stop = await onTask((task) => takeTask(task, true));
+        if (!current) return stop();
+        unlisten = stop;
+        for (const task of await listTasks()) if (current) takeTask(task, false);
+      } catch (failure) {
+        if (current) setTasksError(errorMessage(failure));
+      }
+    })();
+    return () => {
+      current = false;
+      unlisten?.();
+    };
+  }, [takeTask]);
+
+  const dismissToast = useCallback((id: number) => setToasts((list) => list.filter((toast) => toast.id !== id)), []);
+  const showToast = useCallback((toast: Omit<Toast, "id">) => {
+    nextToast.current += 1;
+    const id = nextToast.current;
+    setToasts((list) => [...list, { ...toast, id }]);
+  }, []);
+
+  /** A change was queued: show it in Activity's list and say where to follow it. */
+  const queued = useCallback(
+    (task: Task) => {
+      takeTask(task, true);
+      const verb = task.change === "remove" ? "Removing" : "Installing";
+      showToast({
+        text: `${verb} ${task.title} — follow it in Activity`,
+        // The toast stays clickable over the drawer and the removal review; leaving for Activity closes them.
+        action: {
+          label: "Open Activity",
+          onClick: () => {
+            setRemoveKey(null);
+            setOpenKey(null);
+            setView("activity");
+          },
+        },
+      });
+    },
+    [takeTask, showToast],
+  );
+
+  const cancel = useCallback(async (id: number) => takeTask(await cancelTask(id), true), [takeTask]);
 
   const sources: SourceInfo[] = useMemo(() => scan?.sources ?? [], [scan]);
   const sourceOf = useCallback(
@@ -102,6 +191,7 @@ export default function App() {
   const changeFilter = (next: SourceFilter) => {
     setFilter(next);
     setCursor(0);
+    setView("library");
   };
 
   const openPackage = useCallback(
@@ -117,6 +207,20 @@ export default function App() {
 
   const closeDrawer = useCallback(() => setOpenKey(null), []);
 
+  const openRemoval = useCallback((key: string) => {
+    modalReturnFocus.current = document.activeElement as HTMLElement | null;
+    setRemoveKey(key);
+  }, []);
+
+  const removalQueued = useCallback(
+    (task: Task) => {
+      setRemoveKey(null);
+      setOpenKey(null);
+      queued(task);
+    },
+    [queued],
+  );
+
   // Back to where the drawer was opened from, once the window is no longer inert.
   useEffect(() => {
     if (openKey !== null) return;
@@ -125,7 +229,17 @@ export default function App() {
     if (target?.isConnected) target.focus();
   }, [openKey]);
 
+  // Back to the Remove… button when the review is cancelled; after a removal is queued the drawer closes instead.
   useEffect(() => {
+    if (removeKey !== null) return;
+    const target = modalReturnFocus.current;
+    modalReturnFocus.current = null;
+    if (openKey !== null && target?.isConnected) target.focus();
+  }, [removeKey, openKey]);
+
+  useEffect(() => {
+    // The removal review handles its own keys.
+    if (removeKey !== null || view !== "library") return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (openKey !== null) {
@@ -159,7 +273,7 @@ export default function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [openKey, rows, cursorIndex, closeDrawer, openPackage]);
+  }, [removeKey, view, openKey, rows, cursorIndex, closeDrawer, openPackage]);
 
   const total = scan?.sources.length;
   const scanLabel = !scanning
@@ -172,7 +286,7 @@ export default function App() {
 
   return (
     <>
-      <div className="window" inert={openKey !== null}>
+      <div className="window" inert={openKey !== null || removeKey !== null}>
         <Sidebar
           system={scan?.system ?? null}
           shown={shown}
@@ -180,6 +294,9 @@ export default function App() {
           sourceOf={sourceOf}
           filter={filter}
           onFilter={changeFilter}
+          view={view}
+          onView={setView}
+          activeTasks={activeCount(tasks)}
         />
         <div className="main-col">
           <header className="topbar">
@@ -198,6 +315,7 @@ export default function App() {
                 onChange={(event) => {
                   setQuery(event.target.value);
                   setCursor(0);
+                  setView("library");
                 }}
               />
               <span className="kbd" aria-hidden="true">
@@ -216,7 +334,13 @@ export default function App() {
             </button>
           </header>
           <main className="main">
-            {scan ? (
+            {view === "install" ? (
+              <Install onQueued={queued} version={historyVersion} />
+            ) : view === "activity" ? (
+              <Activity tasks={tasks} error={tasksError} onCancel={cancel} />
+            ) : view === "history" ? (
+              <History version={historyVersion} />
+            ) : scan ? (
               <Library
                 scan={scan}
                 stale={stale}
@@ -259,7 +383,19 @@ export default function App() {
         sourceOf={sourceOf}
         onOpen={openPackage}
         onClose={closeDrawer}
+        onRemove={openRemoval}
+        blocked={removeKey !== null}
       />
+      {removeKey !== null && (
+        <RemoveModal
+          itemKey={removeKey}
+          pkg={byKey.get(removeKey)}
+          sourceOf={sourceOf}
+          onCancel={() => setRemoveKey(null)}
+          onQueued={removalQueued}
+        />
+      )}
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
     </>
   );
 }

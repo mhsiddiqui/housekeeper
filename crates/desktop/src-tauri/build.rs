@@ -2,7 +2,18 @@
 //! (`capabilities/default.json`) has to name each command it may call.
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let manifest = tauri_build::AppManifest::new().commands(&["last_scan", "scan"]);
+    let manifest = tauri_build::AppManifest::new().commands(&[
+        "last_scan",
+        "scan",
+        "plan_removal",
+        "remove",
+        "downloads",
+        "inspect_file",
+        "install",
+        "tasks",
+        "cancel_task",
+        "history",
+    ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())
 }

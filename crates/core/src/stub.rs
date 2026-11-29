@@ -231,6 +231,9 @@ impl Platform for TestPlatform {
             warnings: Vec::new(),
         }))
     }
+    fn download_dir(&self, _: &Host) -> Option<PathBuf> {
+        Some(Path::new(HOME).join("Downloads"))
+    }
 }
 
 /// `path` is the `PATH`, which is also where commands are looked for.

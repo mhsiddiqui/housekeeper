@@ -1,0 +1,205 @@
+// How removals, installs, tasks and the history read, without React.
+
+import { formatSize } from "./library";
+import type {
+  ChangeOutcome,
+  FilesSummary,
+  Fit,
+  HistoryEntry,
+  Leftover,
+  LeftoverKind,
+  LockHolder,
+  Step,
+  StepOutcome,
+  Task,
+  TaskState,
+  Tier,
+} from "./types";
+
+/** A step in words: who runs it, what it does, and the command when it runs one. */
+export interface StepText {
+  who: string;
+  text: string;
+  command: string | null;
+}
+
+export function describeStep(step: Step): StepText {
+  const who = step.by === "helper" ? "Administrator (asks for your password)" : "You";
+  const { action } = step;
+  switch (action.kind) {
+    case "run":
+      return { who, text: "Run a command", command: commandLine(action.argv) };
+    case "trash":
+      return { who, text: `Move ${action.path} to the Trash`, command: null };
+    case "remove-packages":
+      return { who, text: `${action.tool} removes ${listText(action.packages)}`, command: commandLine(action.argv) };
+    case "move":
+      return { who, text: `Move ${action.from} to ${action.to}`, command: null };
+    case "write-file":
+      return { who, text: `Write ${action.path}`, command: null };
+    case "install-package-file":
+      return { who, text: `${action.tool} installs ${action.file}`, command: commandLine(action.argv) };
+  }
+}
+
+/** `argv` as one line, quoting arguments that are empty or hold spaces or quotes, as the CLI prints it. */
+export function commandLine(argv: string[]): string {
+  return argv
+    .map((arg) => (arg === "" || /[\s'"]/.test(arg) ? `'${arg.replace(/'/g, `'\\''`)}'` : arg))
+    .join(" ");
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+export function listText(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** How an item is removed, in words. */
+export const TIER_TEXT: Record<Tier, string> = {
+  "own-uninstaller": "With its own uninstaller",
+  "package-manager": "Through its package manager",
+  "format-convention": "As its format's convention says: the file and what was made for it",
+  recipe: "With a reviewed recipe",
+  manifest: "From the record made when it was installed",
+  unknown: "Not known: nothing records how it was installed",
+};
+
+export const LEFTOVER_KIND_TEXT: Record<LeftoverKind, string> = {
+  config: "Settings",
+  cache: "Cache",
+  data: "Data",
+  state: "History and state",
+};
+
+/** `2.1 MB`, or `at least 2.1 MB` when only part of the folder was measured. */
+export function leftoverSize(folder: Leftover): string {
+  if (folder.size_bytes === null) return "size unknown";
+  const size = formatSize(folder.size_bytes);
+  return folder.size_complete ? size : `at least ${size}`;
+}
+
+/** `1,204 files recorded by its source, 85.3 MB; 3 of them already missing`. */
+export function filesText(files: FilesSummary): string {
+  const count = `${files.count.toLocaleString("en-US")} file${files.count === 1 ? "" : "s"}`;
+  const where = files.from.kind === "recorded" ? "recorded by its source" : `in ${files.from.path}`;
+  const missing = files.missing > 0 ? `; ${files.missing.toLocaleString("en-US")} of them already missing` : "";
+  return `${count} ${where}, ${formatSize(files.size_bytes)}${missing}`;
+}
+
+/** Whether a downloaded file suits this computer, in words. */
+export function fitText(fit: Fit): string {
+  switch (fit.kind) {
+    case "fits":
+      return "Fits this system";
+    case "other-system":
+      return `Made for another system (${listText(fit.families)})`;
+    case "source-missing":
+      return `Its source is missing (${fit.reason})`;
+    case "other-arch":
+      return `Built for another processor (${fit.arch})`;
+  }
+}
+
+export const OUTCOME_TEXT: Record<ChangeOutcome, string> = {
+  done: "Done",
+  failed: "Failed",
+  "not-done": "Not done",
+};
+
+export function stepOutcomeText(outcome: StepOutcome): string {
+  switch (outcome.state) {
+    case "done":
+      return "Done";
+    case "failed":
+      return `Failed: ${outcome.reason}`;
+    case "skipped":
+      return `Skipped: ${outcome.reason}`;
+  }
+}
+
+/** `Waiting for apt (process 4242) to let go of /var/lib/dpkg/lock-frontend`, saying less when less is known. */
+function waitingText(holder: LockHolder): string {
+  const program = holder.program ?? (holder.pid !== null ? "process" : "another program");
+  const pid = holder.pid === null ? "" : holder.program === null ? ` ${holder.pid}` : ` (process ${holder.pid})`;
+  return `Waiting for ${program}${pid} to let go of ${holder.lock}`;
+}
+
+/** Where a task is, in words. */
+export function taskStateText(state: TaskState): string {
+  switch (state.state) {
+    case "queued":
+      return "Waiting its turn";
+    case "checking":
+      return "Checking the plan again";
+    case "waiting":
+      return waitingText(state.holder);
+    case "running":
+      return "Running…";
+    case "finished":
+      return OUTCOME_TEXT[state.outcome];
+    case "refused":
+      return `Not done: changed since you reviewed it (${state.reason})`;
+    case "cancelled":
+      return "Cancelled before it started";
+  }
+}
+
+/** Not over yet: what the Activity badge counts. */
+export function isActive(task: Task): boolean {
+  const { state } = task.state;
+  return state === "queued" || state === "checking" || state === "waiting" || state === "running";
+}
+
+export function activeCount(tasks: Task[]): number {
+  return tasks.filter(isActive).length;
+}
+
+/** Can still be cancelled: it has not started. */
+export function isCancellable(task: Task): boolean {
+  return task.state.state === "queued" || task.state.state === "waiting";
+}
+
+/** How far along a state is: queued, then on its way, then over. A state never goes back to an earlier stage. */
+function stage(state: TaskState): number {
+  switch (state.state) {
+    case "queued":
+      return 0;
+    case "checking":
+    case "waiting":
+    case "running":
+      return 1;
+    default:
+      return 2;
+  }
+}
+
+/**
+ * The tasks with `incoming` in, oldest first. A task already known keeps its place and takes the incoming state unless
+ * that state is behind the known one (a list fetched before the event arrived).
+ */
+export function mergeTask(tasks: Task[], incoming: Task): Task[] {
+  const index = tasks.findIndex((task) => task.id === incoming.id);
+  if (index < 0) return [...tasks, incoming].sort((a, b) => a.queued_at - b.queued_at || a.id - b.id);
+  if (stage(incoming.state) < stage(tasks[index].state)) return tasks;
+  const next = [...tasks];
+  next[index] = incoming;
+  return next;
+}
+
+/** The tasks, newest first. */
+export function newestTasksFirst(tasks: Task[]): Task[] {
+  return [...tasks].sort((a, b) => b.queued_at - a.queued_at || b.id - a.id);
+}
+
+/** The history, newest first; entries at the same second keep the file's order reversed (the later one first). */
+export function newestEntriesFirst(entries: HistoryEntry[]): HistoryEntry[] {
+  return [...entries].reverse().sort((a, b) => b.at - a.at);
+}
+
+/** The local date and time, `YYYY-MM-DD HH:MM`. */
+export function formatDateTime(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}

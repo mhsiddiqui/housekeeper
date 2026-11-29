@@ -102,6 +102,12 @@ pub trait Platform: Send + Sync {
     fn recognise_file(&self, _host: &Host, _path: &Path) -> Result<Option<Recognised>, SourceError> {
         Ok(None)
     }
+
+    /// The folder the user's downloads go to (logical, absolute), where installer files usually wait; `None` when the
+    /// system names none.
+    fn download_dir(&self, _host: &Host) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The absolute directories of the `PATH`, in order, without repeats.

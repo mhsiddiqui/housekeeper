@@ -74,3 +74,4 @@ links back.
 | [0058](0058-release-0.3.0.md) | Prepare release 0.3.0 | — | #48 |
 | [0059](0059-release-0.3.0-published.md) | Release 0.3.0 published and checked | — | #49 |
 | [0060](0060-desktop-shell.md) | Start the desktop app with the Library view | 6.1 | #50 |
+| [0061](0061-desktop-remove-install.md) | Remove and install from the desktop app, with Activity and History | 6.2 | #51 |

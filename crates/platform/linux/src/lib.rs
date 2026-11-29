@@ -211,6 +211,11 @@ impl Platform for LinuxPlatform {
     fn recognise_file(&self, host: &Host, path: &Path) -> Result<Option<Recognised>, SourceError> {
         formats::recognise(&self.formats, host, path)
     }
+
+    /// The folder `xdg-user-dirs` names for downloads, else `~/Downloads`.
+    fn download_dir(&self, host: &Host) -> Option<PathBuf> {
+        xdg::download_dir(host)
+    }
 }
 
 /// The file system hierarchy's own folders, and the ones packages install into: never trashed by the root helper,

@@ -13,8 +13,8 @@ It is a front door to the native tools, not a replacement for them: it reads wha
 changes something, it asks them to do it.
 
 > **Status:** early development. Housekeeper lists software, removes it, and installs downloaded package files,
-> Flatpak and Snap files and AppImages. The desktop app is being built: so far it lists what is installed, built from
-> source (see [Build from source](#build-from-source)); see the [build plan](docs/planning/plan.md).
+> Flatpak and Snap files and AppImages. The desktop app is being built: it lists, removes and installs, built from
+> source for now (see [Build from source](#build-from-source)); see the [build plan](docs/planning/plan.md).
 
 ## Why
 Linux software arrives through many channels, and each keeps its own list. `apt list --installed` knows nothing about
@@ -423,7 +423,11 @@ npm run tauri build -- --no-bundle
 
 It opens on the list of everything installed, the same as `housekeeper list`: search, filters by source, sorting, and
 the details of each item. It shows the last scan at once and scans again in the background, naming the sources whose
-package database changed since. It changes nothing yet.
+package database changed since. "Remove…" in an item's details shows the same plan as `housekeeper remove --dry-run`
+(steps, what else would go, leftover folders to tick), and "Install from file" takes a file you drop on the window or
+one of the installer files in your Downloads, as `housekeeper inspect` and `install` would. Changes run one at a time;
+Activity follows them and History lists every change made so far. Steps that need root use the root helper that
+Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps fail and say so.
 
 ## Roadmap
 The [build plan](docs/planning/plan.md) has the details. Done: the inventory, identity and ownership (`who`, `show`,
