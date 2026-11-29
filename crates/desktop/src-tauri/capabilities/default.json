@@ -1,7 +1,20 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: read the last scan, scan again, and hear about each source as it finishes. Nothing else.",
+  "description": "The main window: read and refresh the scan, plan and queue removals and installs (carried out only as reviewed), follow and cancel them, read the history, and hear about each as it changes. Nothing else.",
   "windows": ["main"],
-  "permissions": ["allow-last-scan", "allow-scan", "core:event:allow-listen", "core:event:allow-unlisten"]
+  "permissions": [
+    "allow-last-scan",
+    "allow-scan",
+    "allow-plan-removal",
+    "allow-remove",
+    "allow-downloads",
+    "allow-inspect-file",
+    "allow-install",
+    "allow-tasks",
+    "allow-cancel-task",
+    "allow-history",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
 }

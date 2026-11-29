@@ -1,0 +1,114 @@
+import { useState } from "react";
+import { errorMessage } from "./api";
+import { formatDateTime, isCancellable, newestTasksFirst, taskStateText } from "./changes";
+import { StepList } from "./Plan";
+import type { Task, TaskState } from "./types";
+
+function mark(state: TaskState): { glyph: string; tone: string } {
+  switch (state.state) {
+    case "queued":
+      return { glyph: "○", tone: "dim" };
+    case "checking":
+    case "running":
+      return { glyph: "◐", tone: "run" };
+    case "waiting":
+      return { glyph: "⏸", tone: "warn" };
+    case "finished":
+      if (state.outcome === "done") return { glyph: "✓", tone: "ok" };
+      if (state.outcome === "failed") return { glyph: "✕", tone: "err" };
+      return { glyph: "–", tone: "dim" };
+    case "refused":
+    case "cancelled":
+      return { glyph: "–", tone: "dim" };
+  }
+}
+
+/** Every change since the app started, newest first. `error`: the list could not be fetched at start. */
+export function Activity(props: { tasks: Task[]; error: string | null; onCancel: (id: number) => Promise<void> }) {
+  const { tasks, onCancel } = props;
+  const [cancelling, setCancelling] = useState<Set<number>>(new Set());
+  const [errors, setErrors] = useState<Map<number, string>>(new Map());
+
+  const cancel = async (id: number) => {
+    setCancelling((ids) => new Set(ids).add(id));
+    setErrors((map) => {
+      const next = new Map(map);
+      next.delete(id);
+      return next;
+    });
+    try {
+      await onCancel(id);
+    } catch (error) {
+      setErrors((map) => new Map(map).set(id, errorMessage(error)));
+    } finally {
+      setCancelling((ids) => {
+        const next = new Set(ids);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  return (
+    <>
+      <h1>Activity</h1>
+      <p className="sub">The removals and installs you started, one at a time, newest first.</p>
+      {props.error && (
+        <div className="callout err" role="alert">
+          <b>Changes made earlier in this session could not be listed.</b> {props.error}
+        </div>
+      )}
+      {tasks.length === 0 ? (
+        <div className="list">
+          <div className="empty">Nothing yet. Removals and installs you start appear here.</div>
+        </div>
+      ) : (
+        <div className="list" role="list" aria-label="Changes">
+          {newestTasksFirst(tasks).map((task) => {
+            const { glyph, tone } = mark(task.state);
+            const error = errors.get(task.id);
+            return (
+              <div className="task" role="listitem" key={task.id}>
+                <span className={`st-ico tone-${tone}`} aria-hidden="true">
+                  {glyph}
+                </span>
+                <div className="grow">
+                  <div className="title">
+                    {task.title} <span className="pill">{task.change === "remove" ? "Remove" : "Install"}</span>
+                  </div>
+                  <div className={`task-state tone-${tone}`}>{taskStateText(task.state)}</div>
+                  <div className="desc">
+                    Queued {formatDateTime(task.queued_at)} · <span className="mono">{task.item}</span>
+                  </div>
+                  {task.state.state === "finished" && task.entry && (
+                    <StepList steps={task.entry.steps} label={`Steps of ${task.title}`} />
+                  )}
+                  {task.history_error && (
+                    <div className="callout warn">
+                      <b>It is missing from the history.</b> {task.history_error}
+                    </div>
+                  )}
+                  {error && (
+                    <div className="callout err" role="alert">
+                      <b>It could not be cancelled.</b> {error}
+                    </div>
+                  )}
+                </div>
+                {isCancellable(task) && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => void cancel(task.id)}
+                    disabled={cancelling.has(task.id)}
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}

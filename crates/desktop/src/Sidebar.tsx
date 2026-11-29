@@ -1,7 +1,11 @@
+import type { ReactNode } from "react";
 import logo from "../src-tauri/icons/icon-small.svg";
 import { formatSize, sizeBySource, sourceColour, type SourceFilter } from "./library";
 import { SourceDot } from "./parts";
 import type { Package, SourceInfo, SystemInfo } from "./types";
+
+/** The page's views; the Library is the one with the drawer. */
+export type View = "library" | "install" | "activity" | "history";
 
 interface Props {
   system: SystemInfo | null;
@@ -11,10 +15,16 @@ interface Props {
   sources: SourceInfo[];
   sourceOf: (id: string) => SourceInfo;
   filter: SourceFilter;
+  /** Picks a source in the Library, which it also shows. */
   onFilter: (filter: SourceFilter) => void;
+  view: View;
+  onView: (view: View) => void;
+  /** Tasks not over yet, for Activity's badge. */
+  activeTasks: number;
 }
 
-export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter }: Props) {
+export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter, view, onView, activeTasks }: Props) {
+  const library = view === "library";
   const counts = new Map<string, number>();
   for (const pkg of shown) counts.set(pkg.source, (counts.get(pkg.source) ?? 0) + 1);
   const sizes = sizeBySource(shown);
@@ -27,11 +37,11 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter }: 
         <img className="logo" src={logo} alt="" />
         Housekeeper
       </div>
-      <nav aria-label="Library">
+      <nav aria-label="Views">
         <button
           type="button"
-          className={`nav-item${filter.kind === "all" ? " active" : ""}`}
-          aria-current={filter.kind === "all" ? "page" : undefined}
+          className={`nav-item${library && filter.kind === "all" ? " active" : ""}`}
+          aria-current={library && filter.kind === "all" ? "page" : undefined}
           onClick={() => onFilter({ kind: "all" })}
         >
           <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
@@ -45,7 +55,7 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter }: 
         {sources
           .filter((source) => counts.has(source.id))
           .map((source) => {
-            const active = filter.kind === "source" && filter.id === source.id;
+            const active = library && filter.kind === "source" && filter.id === source.id;
             return (
               <button
                 type="button"
@@ -60,6 +70,23 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter }: 
               </button>
             );
           })}
+        <NavItem label="Install from file" current={view === "install"} onClick={() => onView("install")}>
+          <path d="M12 3v12" />
+          <path d="M7 10l5 5 5-5" />
+          <path d="M4 20h16" />
+        </NavItem>
+        <NavItem
+          label="Activity"
+          current={view === "activity"}
+          onClick={() => onView("activity")}
+          badge={activeTasks > 0 ? activeTasks : undefined}
+        >
+          <path d="M3 12h4l3-8 4 16 3-8h4" />
+        </NavItem>
+        <NavItem label="History" current={view === "history"} onClick={() => onView("history")}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </NavItem>
       </nav>
       {system && (
         <div className="sidebar-foot">
@@ -80,5 +107,33 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter }: 
         </div>
       )}
     </aside>
+  );
+}
+
+function NavItem(props: {
+  label: string;
+  current: boolean;
+  onClick: () => void;
+  badge?: number;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={`nav-item${props.current ? " active" : ""}`}
+      aria-current={props.current ? "page" : undefined}
+      onClick={props.onClick}
+    >
+      <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+        {props.children}
+      </svg>
+      <span className="lbl">{props.label}</span>
+      {props.badge !== undefined && (
+        <span className="badge">
+          {props.badge}
+          <span className="sr-only"> not finished</span>
+        </span>
+      )}
+    </button>
   );
 }

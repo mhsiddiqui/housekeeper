@@ -8,7 +8,7 @@ import {
   packageKey,
   REASON_LABELS,
 } from "./library";
-import { SourceBadge, Tile } from "./parts";
+import { CodeSpans, SourceBadge, Tile } from "./parts";
 import type { AppGroup, Package, SourceInfo } from "./types";
 
 interface Props {
@@ -20,9 +20,13 @@ interface Props {
   sourceOf: (id: string) => SourceInfo;
   onOpen: (key: string) => void;
   onClose: () => void;
+  /** Opens the removal review for the package shown. */
+  onRemove: (key: string) => void;
+  /** A dialog over the drawer is open. */
+  blocked: boolean;
 }
 
-export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose }: Props) {
+export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, blocked }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const key = pkg ? packageKey(pkg) : null;
   useEffect(() => {
@@ -47,7 +51,7 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose 
         aria-modal="true"
         aria-labelledby="drawer-title"
         aria-hidden={!open}
-        inert={!open}
+        inert={!open || blocked}
       >
         {pkg && (
           <>
@@ -84,6 +88,11 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose 
                 </div>
               )}
               <Details pkg={pkg} source={sourceOf(pkg.source)} />
+            </div>
+            <div className="drawer-foot">
+              <button type="button" className="btn danger" onClick={() => onRemove(packageKey(pkg))}>
+                Remove…
+              </button>
             </div>
           </>
         )}
@@ -149,14 +158,5 @@ function Details({ pkg, source }: { pkg: Package; source: SourceInfo }) {
           </Fragment>
         ))}
     </dl>
-  );
-}
-
-/** Text in which `backquoted` parts are code, as sources write their evidence. */
-function CodeSpans({ text }: { text: string }) {
-  return (
-    <>
-      {text.split("`").map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))}
-    </>
   );
 }

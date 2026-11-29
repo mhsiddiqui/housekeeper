@@ -184,7 +184,7 @@ function StaleNote({ stale, scanning, sourceOf }: { stale: Stale; scanning: bool
 
 function ScanError({ error, scanning, onRetry }: { error: string; scanning: boolean; onRetry: () => void }) {
   return (
-    <div className="callout err" role="alert">
+    <div className="callout err with-action" role="alert">
       <span className="grow">
         <b>The scan failed.</b> {error}
       </span>

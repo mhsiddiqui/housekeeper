@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import {
+  activeCount,
+  describeStep,
+  leftoverSize,
+  mergeTask,
+  newestEntriesFirst,
+  taskStateText,
+} from "./changes";
+import type { HistoryEntry, Leftover, Task, TaskState } from "./types";
+
+function task(id: number, state: TaskState, queued_at = 1_700_000_000 + id): Task {
+  return { id, change: "remove", item: `dpkg:app${id}`, title: `App ${id}`, queued_at, state, entry: null, history_error: null };
+}
+
+describe("steps in words", () => {
+  it("says who runs each step", () => {
+    expect(describeStep({ by: "user", action: { kind: "trash", path: "/home/u/.cache/x" } })).toEqual({
+      who: "You",
+      text: "Move /home/u/.cache/x to the Trash",
+      command: null,
+    });
+    expect(describeStep({ by: "helper", action: { kind: "run", argv: ["/opt/x/uninstall"] } }).who).toBe(
+      "Administrator (asks for your password)",
+    );
+  });
+
+  it("names the tool and the packages it removes, with its command", () => {
+    const step = describeStep({
+      by: "helper",
+      action: { kind: "remove-packages", tool: "apt", packages: ["slack-desktop", "libfoo", "libbar"], argv: ["apt-get", "remove", "slack-desktop"] },
+    });
+    expect(step.text).toBe("apt removes slack-desktop, libfoo and libbar");
+    expect(step.command).toBe("apt-get remove slack-desktop");
+  });
+
+  it("quotes arguments with spaces in the command", () => {
+    const step = describeStep({ by: "user", action: { kind: "run", argv: ["/opt/My App/uninstall", "--quiet", ""] } });
+    expect(step.command).toBe("'/opt/My App/uninstall' --quiet ''");
+  });
+
+  it("describes moving, writing and installing a package file", () => {
+    expect(describeStep({ by: "user", action: { kind: "move", from: "/a", to: "/b" } }).text).toBe("Move /a to /b");
+    expect(describeStep({ by: "user", action: { kind: "write-file", path: "/a.desktop", contents: "" } }).text).toBe(
+      "Write /a.desktop",
+    );
+    const install = describeStep({
+      by: "helper",
+      action: { kind: "install-package-file", tool: "dnf", file: "/d/x.rpm", argv: ["dnf", "install", "/d/x.rpm"] },
+    });
+    expect(install).toEqual({
+      who: "Administrator (asks for your password)",
+      text: "dnf installs /d/x.rpm",
+      command: "dnf install /d/x.rpm",
+    });
+  });
+});
+
+describe("task state in words", () => {
+  const lock = "/var/lib/dpkg/lock-frontend";
+
+  it("names the program holding the lock and its process", () => {
+    expect(taskStateText({ state: "waiting", holder: { lock, pid: 4242, program: "unattended-upgr" } })).toBe(
+      `Waiting for unattended-upgr (process 4242) to let go of ${lock}`,
+    );
+  });
+
+  it("says what it can when the holder is partly or not known", () => {
+    expect(taskStateText({ state: "waiting", holder: { lock, pid: 4242, program: null } })).toBe(
+      `Waiting for process 4242 to let go of ${lock}`,
+    );
+    expect(taskStateText({ state: "waiting", holder: { lock, pid: null, program: "apt" } })).toBe(
+      `Waiting for apt to let go of ${lock}`,
+    );
+    expect(taskStateText({ state: "waiting", holder: { lock, pid: null, program: null } })).toBe(
+      `Waiting for another program to let go of ${lock}`,
+    );
+  });
+
+  it("explains a refusal and the other states", () => {
+    expect(taskStateText({ state: "refused", reason: "a newer version is installed" })).toBe(
+      "Not done: changed since you reviewed it (a newer version is installed)",
+    );
+    expect(taskStateText({ state: "queued" })).toBe("Waiting its turn");
+    expect(taskStateText({ state: "finished", outcome: "not-done" })).toBe("Not done");
+  });
+});
+
+describe("activity", () => {
+  it("counts the tasks not over yet for the badge", () => {
+    const tasks = [
+      task(1, { state: "finished", outcome: "done" }),
+      task(2, { state: "running" }),
+      task(3, { state: "waiting", holder: { lock: "l", pid: null, program: null } }),
+      task(4, { state: "checking" }),
+      task(5, { state: "queued" }),
+      task(6, { state: "cancelled" }),
+      task(7, { state: "refused", reason: "r" }),
+    ];
+    expect(activeCount(tasks)).toBe(4);
+  });
+
+  it("replaces a task's state in place and adds new tasks in order", () => {
+    let tasks = [task(1, { state: "running" }), task(2, { state: "queued" })];
+    tasks = mergeTask(tasks, task(1, { state: "finished", outcome: "done" }));
+    tasks = mergeTask(tasks, task(3, { state: "queued" }));
+    expect(tasks.map((t) => [t.id, t.state.state])).toEqual([
+      [1, "finished"],
+      [2, "queued"],
+      [3, "queued"],
+    ]);
+  });
+
+  it("keeps a newer state when an older one arrives late", () => {
+    const finished = [task(1, { state: "finished", outcome: "failed" })];
+    expect(mergeTask(finished, task(1, { state: "running" }))).toBe(finished);
+    const running = [task(1, { state: "running" })];
+    expect(mergeTask(running, task(1, { state: "queued" }))[0].state.state).toBe("running");
+  });
+
+  it("places a task learnt from an event before the list among the others by when it was queued", () => {
+    let tasks = [task(3, { state: "running" })];
+    for (const fetched of [task(1, { state: "cancelled" }), task(2, { state: "queued" })]) tasks = mergeTask(tasks, fetched);
+    expect(tasks.map((t) => t.id)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("history", () => {
+  const entry = (title: string, at: number): HistoryEntry => ({
+    at,
+    change: "install",
+    item: `dpkg:${title}`,
+    title,
+    steps: [],
+    outcome: "done",
+  });
+
+  it("lists the newest first, and the later of two at the same second first", () => {
+    const entries = [entry("a", 100), entry("b", 300), entry("c", 200), entry("d", 300)];
+    expect(newestEntriesFirst(entries).map((e) => e.title)).toEqual(["d", "b", "c", "a"]);
+  });
+});
+
+describe("leftover sizes", () => {
+  const folder = (size_bytes: number | null, size_complete: boolean): Leftover => ({
+    path: "/home/u/.cache/x",
+    kind: "cache",
+    size_bytes,
+    size_complete,
+    unseen_copies: false,
+  });
+
+  it("says at least when only part of the folder was measured", () => {
+    expect(leftoverSize(folder(2_100_000, true))).toBe("2.1 MB");
+    expect(leftoverSize(folder(2_100_000, false))).toBe("at least 2.1 MB");
+    expect(leftoverSize(folder(null, false))).toBe("size unknown");
+  });
+});

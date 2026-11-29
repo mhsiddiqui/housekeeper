@@ -94,3 +94,185 @@ export interface StoredScan {
   /** IDs of the sources whose database changed since the scan was saved. */
   changed: string[];
 }
+
+// Removing and installing (chunk 6.2). The page never sends a plan: it shows a review and carries it out by its number.
+
+/** `helper`: Housekeeper's root helper, which asks for an administrator's password. */
+export type Actor = "user" | "helper";
+
+export type Action =
+  | { kind: "run"; argv: string[] }
+  | { kind: "trash"; path: string }
+  | { kind: "remove-packages"; tool: string; packages: string[]; argv: string[] }
+  | { kind: "move"; from: string; to: string }
+  | { kind: "write-file"; path: string; contents: string }
+  | { kind: "install-package-file"; tool: string; file: string; argv: string[] };
+
+export interface Step {
+  by: Actor;
+  action: Action;
+}
+
+export type Tier = "own-uninstaller" | "package-manager" | "format-convention" | "recipe" | "manifest" | "unknown";
+
+export interface RemovalPlan {
+  tier: Tier;
+  steps: Step[];
+  blockers?: string[];
+  restart?: boolean;
+  /** `removes`: every package that would go. */
+  simulation?: { by: string; removes: string[]; refused?: string[] };
+}
+
+export type LeftoverKind = "config" | "cache" | "data" | "state";
+
+export interface Leftover {
+  path: string;
+  kind: LeftoverKind;
+  size_bytes: number | null;
+  /** False when only part of it was measured: the size is a lower bound. */
+  size_complete: boolean;
+  /** Other installed items that may use it. */
+  also_used_by?: string[];
+  /** A language package: copies Housekeeper cannot see may use it. */
+  unseen_copies: boolean;
+}
+
+/** A line in a shell startup file; listed, never edited. */
+export interface ShellLine {
+  file: string;
+  line: number;
+  text: string;
+}
+
+export interface FilesSummary {
+  from: { kind: "recorded" } | { kind: "location"; path: string };
+  count: number;
+  missing: number;
+  size_bytes: number;
+}
+
+export interface RemovalReview {
+  review: number;
+  package: Package;
+  source: SourceInfo;
+  also_installed: Package[];
+  shared: Shared[];
+  /** `null`: the source cannot tell. */
+  needed_by: Package[] | null;
+  files: FilesSummary | null;
+  /** `null`: the source could not plan it (the warnings say why). */
+  removal: RemovalPlan | null;
+  /** Why it cannot be removed; removing is then not offered. */
+  refusal: string | null;
+  leftovers: { folders: Leftover[]; shell_lines: ShellLine[] };
+  /** Indexes of the folders ticked by default (D38). */
+  preselected: number[];
+  warnings: string[];
+}
+
+export interface FileFormat {
+  id: string;
+  title: string;
+}
+
+export interface Downloaded {
+  path: string;
+  name: string;
+  format: FileFormat;
+  size_bytes: number;
+  /** Unix seconds. */
+  modified: number | null;
+}
+
+export interface FilePackage {
+  name: string | null;
+  version: string | null;
+  title: string | null;
+  arch: string | null;
+  origin: string | null;
+}
+
+export type Fit =
+  | { kind: "fits" }
+  | { kind: "other-system"; families: string[] }
+  | { kind: "source-missing"; reason: string }
+  | { kind: "other-arch"; arch: string };
+
+export interface InstallPlan {
+  steps: Step[];
+  blockers?: string[];
+  cautions?: string[];
+  restart?: boolean;
+  /** The installed version it replaces. */
+  replaces?: string;
+  simulation?: { by: string; installs?: string[]; needs?: string[]; removes?: string[]; refused?: string[] };
+}
+
+export interface Inspection {
+  path: string;
+  sha256: string;
+  format: FileFormat;
+  evidence: string;
+  source: SourceInfo | null;
+  package: FilePackage | null;
+  fit: Fit;
+  install: InstallPlan | null;
+  warnings: string[];
+}
+
+export interface FileReview {
+  review: number;
+  inspection: Inspection;
+  title: string;
+  refusal: string | null;
+}
+
+/** Who holds a package manager's lock. */
+export interface LockHolder {
+  lock: string;
+  pid: number | null;
+  program: string | null;
+}
+
+export type StepOutcome = { state: "done" } | { state: "failed"; reason: string } | { state: "skipped"; reason: string };
+
+export type Change = "remove" | "install";
+export type ChangeOutcome = "done" | "failed" | "not-done";
+
+export interface HistoryEntry {
+  /** Unix seconds. */
+  at: number;
+  change: Change;
+  item: string;
+  title: string;
+  file?: string;
+  steps: { step: Step; outcome: StepOutcome }[];
+  outcome: ChangeOutcome;
+}
+
+export type TaskState =
+  | { state: "queued" }
+  /** Checking the plan again against the live system (D37). */
+  | { state: "checking" }
+  /** Another program holds the package manager's lock. */
+  | { state: "waiting"; holder: LockHolder }
+  | { state: "running" }
+  /** The task's entry holds each step. */
+  | { state: "finished"; outcome: ChangeOutcome }
+  /** Changed since it was reviewed; nothing was done. */
+  | { state: "refused"; reason: string }
+  /** Cancelled before it started; nothing was done. */
+  | { state: "cancelled" };
+
+export interface Task {
+  id: number;
+  change: Change;
+  item: string;
+  title: string;
+  /** Unix seconds. */
+  queued_at: number;
+  state: TaskState;
+  entry: HistoryEntry | null;
+  history_error: string | null;
+}

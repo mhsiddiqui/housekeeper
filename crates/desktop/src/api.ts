@@ -2,7 +2,24 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Scan, SourceReport, StoredScan } from "./types";
+import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
+import type {
+  Downloaded,
+  FileReview,
+  HistoryEntry,
+  RemovalReview,
+  Scan,
+  SourceReport,
+  StoredScan,
+  Task,
+} from "./types";
+
+/** Tauri rejects with whatever the command returned as its error, usually a string. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return JSON.stringify(error);
+}
 
 /** The last stored scan, or `null` before the first one. */
 export function lastScan(): Promise<StoredScan | null> {
@@ -17,4 +34,54 @@ export function scan(): Promise<Scan> {
 /** Calls `cb` with each source's report as it finishes during `scan`. */
 export function onScanProgress(cb: (report: SourceReport) => void): Promise<UnlistenFn> {
   return listen<SourceReport>("scan-progress", (event) => cb(event.payload));
+}
+
+/** Plans removing the item `key` (`source:id`). Slow: it scans, simulates and measures leftovers. */
+export function planRemoval(key: string): Promise<RemovalReview> {
+  return invoke<RemovalReview>("plan_removal", { key });
+}
+
+/** Queues the reviewed removal, with the leftover folders picked (indexes into `leftovers.folders`). */
+export function remove(review: number, leftovers: number[]): Promise<Task> {
+  return invoke<Task>("remove", { review, leftovers });
+}
+
+/** Installer files in the user's download folder, newest first. */
+export function downloads(): Promise<Downloaded[]> {
+  return invoke<Downloaded[]>("downloads");
+}
+
+/** Reads the installer at `path` (absolute) and plans installing it. */
+export function inspectFile(path: string): Promise<FileReview> {
+  return invoke<FileReview>("inspect_file", { path });
+}
+
+/** Queues the reviewed install. */
+export function install(review: number): Promise<Task> {
+  return invoke<Task>("install", { review });
+}
+
+/** Every change since the app started, oldest first. */
+export function tasks(): Promise<Task[]> {
+  return invoke<Task[]>("tasks");
+}
+
+/** Cancels a task that is queued or waiting for a lock. */
+export function cancelTask(id: number): Promise<Task> {
+  return invoke<Task>("cancel_task", { id });
+}
+
+/** The history file, oldest first. */
+export function history(): Promise<HistoryEntry[]> {
+  return invoke<HistoryEntry[]>("history");
+}
+
+/** Calls `cb` with a task each time its state changes. */
+export function onTask(cb: (task: Task) => void): Promise<UnlistenFn> {
+  return listen<Task>("task", (event) => cb(event.payload));
+}
+
+/** Calls `cb` as files are dragged over the window and dropped on it. */
+export function onDragDrop(cb: (event: DragDropEvent) => void): Promise<UnlistenFn> {
+  return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
 }

@@ -1,0 +1,297 @@
+//! Changes the page asked for (D51). The page never sends a plan: the backend keeps every review it made, the page
+//! names one by its number, and a review is spent once it is carried out. Changes run one at a time, in the order they
+//! were asked for, on one worker thread; each is checked against the live system again just before it starts (D37).
+
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
+use housekeeper_core::{Cancel, Details, Event, Housekeeper, Inspection, Leftover, LockHolder};
+use serde::Serialize;
+
+/// How many reviews are kept; the oldest is forgotten first. A forgotten review has to be made again.
+const KEPT_REVIEWS: usize = 32;
+
+/// What the user reviewed, as the backend planned it.
+pub enum Reviewed {
+    Removal(Box<Details>),
+    Install(Box<Inspection>),
+}
+
+/// Reviews waiting to be carried out, by number.
+#[derive(Default)]
+pub struct Reviews {
+    last: u64,
+    held: VecDeque<(u64, Reviewed)>,
+}
+
+impl Reviews {
+    /// Keeps `reviewed` and gives its number.
+    pub fn keep(&mut self, reviewed: Reviewed) -> u64 {
+        self.last += 1;
+        if self.held.len() == KEPT_REVIEWS {
+            self.held.pop_front();
+        }
+        self.held.push_back((self.last, reviewed));
+        self.last
+    }
+
+    /// The review numbered `id`, which is spent by taking it.
+    pub fn take(&mut self, id: u64) -> Option<Reviewed> {
+        let at = self.held.iter().position(|(held, _)| *held == id)?;
+        self.held.remove(at).map(|(_, reviewed)| reviewed)
+    }
+}
+
+/// Where a change is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum TaskState {
+    /// Waiting for the changes asked for before it.
+    Queued,
+    /// Its plan is being checked against the live system again.
+    Checking,
+    /// Another program holds the package manager's lock.
+    Waiting {
+        holder: LockHolder,
+    },
+    Running,
+    /// It ran, or was stopped before it started while waiting for a lock; `entry` says how each step went.
+    Finished {
+        outcome: ChangeOutcome,
+    },
+    /// The system changed since the review, so nothing was done.
+    Refused {
+        reason: String,
+    },
+    /// Cancelled before it started; nothing was done.
+    Cancelled,
+}
+
+/// One change the page asked for.
+#[derive(Debug, Clone, Serialize)]
+pub struct Task {
+    pub id: u64,
+    pub change: Change,
+    /// The item's `source:id`, or the file being installed.
+    pub item: String,
+    pub title: String,
+    /// Seconds since the Unix epoch.
+    pub queued_at: i64,
+    pub state: TaskState,
+    /// As written to the history, once it ran.
+    pub entry: Option<HistoryEntry>,
+    pub history_error: Option<String>,
+}
+
+/// A task's work, for the worker.
+pub struct Work {
+    id: u64,
+    reviewed: Reviewed,
+    leftovers: Vec<Leftover>,
+    cancel: Cancel,
+}
+
+/// Every task since the app started, and the line of work waiting for the worker.
+pub struct Changes {
+    tasks: Mutex<Vec<(Task, Cancel)>>,
+    line: Mutex<Sender<Work>>,
+}
+
+impl Changes {
+    /// The changes, and the end of the line the worker takes them from.
+    pub fn new() -> (Self, Receiver<Work>) {
+        let (line, work) = std::sync::mpsc::channel();
+        let changes = Self {
+            tasks: Mutex::new(Vec::new()),
+            line: Mutex::new(line),
+        };
+        (changes, work)
+    }
+
+    fn tasks(&self) -> MutexGuard<'_, Vec<(Task, Cancel)>> {
+        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every task, oldest first.
+    pub fn list(&self) -> Vec<Task> {
+        self.tasks().iter().map(|(task, _)| task.clone()).collect()
+    }
+
+    /// Queues `reviewed` (with the leftover folders the user ticked, for a removal) and gives its task.
+    pub fn queue(&self, reviewed: Reviewed, leftovers: Vec<Leftover>) -> Result<Task, String> {
+        let (change, item, title) = match &reviewed {
+            Reviewed::Removal(details) => (
+                Change::Remove,
+                details.package.key(),
+                details.package.display_name().to_string(),
+            ),
+            Reviewed::Install(inspection) => (
+                Change::Install,
+                inspection.path.display().to_string(),
+                inspection.display_name(),
+            ),
+        };
+        let cancel = Cancel::default();
+        let task = {
+            let mut tasks = self.tasks();
+            let task = Task {
+                id: tasks.len() as u64 + 1,
+                change,
+                item,
+                title,
+                queued_at: unix_now(),
+                state: TaskState::Queued,
+                entry: None,
+                history_error: None,
+            };
+            tasks.push((task.clone(), cancel.clone()));
+            task
+        };
+        let work = Work {
+            id: task.id,
+            reviewed,
+            leftovers,
+            cancel,
+        };
+        self.line
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(work)
+            .map_err(|_| "the worker that carries out changes has stopped".to_string())?;
+        Ok(task)
+    }
+
+    /// Cancels a task that has not started: one waiting its turn is skipped, one waiting for a lock stops waiting.
+    /// A running or finished task cannot be: stopping a package manager halfway can break its database (D41).
+    pub fn cancel(&self, id: u64) -> Result<Task, String> {
+        let mut tasks = self.tasks();
+        let (task, cancel) = tasks
+            .iter_mut()
+            .find(|(task, _)| task.id == id)
+            .ok_or_else(|| format!("there is no change numbered {id}"))?;
+        match task.state {
+            TaskState::Queued => task.state = TaskState::Cancelled,
+            TaskState::Checking | TaskState::Waiting { .. } => {}
+            _ => {
+                return Err(format!(
+                    "{} has started or is over, so it cannot be cancelled",
+                    task.title
+                ));
+            }
+        }
+        cancel.cancel();
+        Ok(task.clone())
+    }
+
+    /// Changes task `id` with `change` and gives it as it is now.
+    fn update(&self, id: u64, change: impl FnOnce(&mut Task)) -> Option<Task> {
+        let mut tasks = self.tasks();
+        let (task, _) = tasks.iter_mut().find(|(task, _)| task.id == id)?;
+        change(task);
+        Some(task.clone())
+    }
+}
+
+/// Carries out the work on the line, one task at a time, until the line closes. `told` hears every task's new state.
+pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, told: impl Fn(&Task) + Sync) {
+    let tell = |id: u64, change: &dyn Fn(&mut Task)| {
+        if let Some(task) = changes.update(id, change) {
+            told(&task);
+        }
+    };
+    for work in line {
+        if work.cancel.is_cancelled() {
+            tell(work.id, &|task| task.state = TaskState::Cancelled);
+            continue;
+        }
+        tell(work.id, &|task| task.state = TaskState::Checking);
+        let checked = match &work.reviewed {
+            Reviewed::Removal(details) => housekeeper.still_as_reviewed(details),
+            Reviewed::Install(inspection) => housekeeper.still_as_inspected(inspection),
+        };
+        if let Err(reason) = checked {
+            tell(work.id, &|task| {
+                task.state = TaskState::Refused { reason: reason.clone() };
+            });
+            continue;
+        }
+        let events = |event: Event| match event {
+            Event::Waiting { holder, .. } => tell(work.id, &|task| {
+                task.state = TaskState::Waiting { holder: holder.clone() };
+            }),
+            Event::Started { .. } => tell(work.id, &|task| task.state = TaskState::Running),
+            Event::Finished { .. } | Event::Cancelled { .. } => {}
+        };
+        let recorded = match &work.reviewed {
+            Reviewed::Removal(details) => housekeeper.remove(details, &work.leftovers, &work.cancel, &events),
+            Reviewed::Install(inspection) => housekeeper.install(inspection, &work.cancel, &events),
+        };
+        tell(work.id, &|task| {
+            task.state = TaskState::Finished {
+                outcome: recorded.entry.outcome,
+            };
+            task.entry = Some(recorded.entry.clone());
+            task.history_error = recorded.history_error.clone();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use housekeeper_core::{Fit, FormatInfo};
+
+    use super::*;
+
+    fn file(name: &str) -> Reviewed {
+        Reviewed::Install(Box::new(Inspection {
+            path: PathBuf::from(format!("/home/user/Downloads/{name}")),
+            sha256: "0".repeat(64),
+            format: FormatInfo {
+                id: "deb".into(),
+                title: "Debian package".into(),
+            },
+            evidence: String::new(),
+            source: None,
+            package: None,
+            fit: Fit::Fits,
+            install: None,
+            warnings: Vec::new(),
+        }))
+    }
+
+    #[test]
+    fn a_review_is_carried_out_once_and_old_ones_are_forgotten() {
+        let mut reviews = Reviews::default();
+        let first = reviews.keep(file("first.deb"));
+        assert!(reviews.take(first).is_some());
+        assert!(reviews.take(first).is_none(), "a review is spent by carrying it out");
+
+        let oldest = reviews.keep(file("oldest.deb"));
+        for at in 0..KEPT_REVIEWS {
+            reviews.keep(file(&format!("{at}.deb")));
+        }
+        assert!(reviews.take(oldest).is_none(), "the oldest review is forgotten first");
+        assert!(reviews.take(oldest + KEPT_REVIEWS as u64).is_some());
+    }
+
+    #[test]
+    fn only_a_change_that_has_not_started_can_be_cancelled() {
+        let (changes, _line) = Changes::new();
+        let waiting = changes.queue(file("waiting.deb"), Vec::new()).unwrap();
+        let over = changes.queue(file("over.deb"), Vec::new()).unwrap();
+        changes.update(over.id, |task| {
+            task.state = TaskState::Finished {
+                outcome: ChangeOutcome::Done,
+            }
+        });
+
+        assert_eq!(changes.cancel(waiting.id).unwrap().state, TaskState::Cancelled);
+        assert!(changes.cancel(over.id).is_err());
+        assert!(changes.cancel(99).is_err());
+        assert_eq!(changes.list().len(), 2);
+    }
+}
