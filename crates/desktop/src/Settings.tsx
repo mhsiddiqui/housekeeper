@@ -1,21 +1,37 @@
+import type { ReactNode } from "react";
 import { SourceDot } from "./parts";
 import type { Settings as SettingsValues, Theme } from "./settings";
 import type { About } from "./types";
 
-const THEME_CHOICES: [Theme, string][] = [
-  ["system", "Follow system"],
-  ["dark", "Dark"],
-  ["light", "Light"],
+const THEME_CHOICES: [Theme, string, ReactNode][] = [
+  [
+    "system",
+    "Follow system",
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </>,
+  ],
+  ["dark", "Dark", <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />],
+  [
+    "light",
+    "Light",
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+    </>,
+  ],
 ];
 
-/** The theme radio group; `name` keeps two groups on the page apart. */
+/** The theme as three buttons in a row, one pressed; still a radio group (arrow keys move between them). `name` keeps
+ *  two groups on the page apart. */
 export function ThemeChoice({ name, value, onChange }: { name: string; value: Theme; onChange: (theme: Theme) => void }) {
   return (
     <fieldset className="choice">
       <legend>Theme</legend>
-      <div className="chk-row">
-        {THEME_CHOICES.map(([theme, label]) => (
-          <label className="toggle" key={theme}>
+      <div className="segmented">
+        {THEME_CHOICES.map(([theme, label, icon]) => (
+          <label key={theme}>
             <input
               type="radio"
               name={name}
@@ -23,6 +39,9 @@ export function ThemeChoice({ name, value, onChange }: { name: string; value: Th
               checked={value === theme}
               onChange={() => onChange(theme)}
             />
+            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+              {icon}
+            </svg>
             {label}
           </label>
         ))}
@@ -80,30 +99,34 @@ export function Settings({ settings, onChange, about, aboutError, onRetryAbout }
 
         <section className="card" aria-labelledby="set-installed">
           <h2 id="set-installed">Installed list</h2>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={settings.showComponents}
-              onChange={(event) => onChange({ showComponents: event.target.checked })}
-            />
+          <label className="setting">
             <span>
               Show components by default
               <small>Libraries, runtimes and dependencies, besides the apps and tools you installed.</small>
             </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="switch"
+              checked={settings.showComponents}
+              onChange={(event) => onChange({ showComponents: event.target.checked })}
+            />
           </label>
           {available.length > 0 && (
             <fieldset className="choice">
               <legend>Sources shown in Installed</legend>
               {available.map(({ info }) => (
-                <label className="check" key={info.id}>
-                  <input
-                    type="checkbox"
-                    checked={!hidden.has(info.id)}
-                    onChange={(event) => setShown(info.id, event.target.checked)}
-                  />
+                <label className="setting" key={info.id}>
                   <span>
                     <SourceDot source={info} /> {info.label}
                   </span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    checked={!hidden.has(info.id)}
+                    onChange={(event) => setShown(info.id, event.target.checked)}
+                  />
                 </label>
               ))}
               <p className="dim note">

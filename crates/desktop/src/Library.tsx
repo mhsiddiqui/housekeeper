@@ -115,6 +115,8 @@ export function Library(props: Props) {
         <label className="toggle">
           <input
             type="checkbox"
+            role="switch"
+            className="switch"
             checked={props.showComponents}
             onChange={(event) => props.onShowComponents(event.target.checked)}
           />

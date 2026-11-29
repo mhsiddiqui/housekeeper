@@ -10,11 +10,15 @@
   on `<html>`. "Follow system" follows `prefers-color-scheme` live. The saved theme is applied in `main.tsx` before
   the first render.
 - **Settings view** (sidebar, gear icon), only what can be changed:
-  - Appearance: follow system, dark or light.
-  - Installed list:
+  - Appearance: follow system, dark or light, as three buttons in a row with icons (a radio group underneath, so the
+    arrow keys and screen readers work as for radios).
+  - Installed list, one row per setting with a switch on the right:
     - Components can be shown by default.
-    - Each available source has a checkbox for showing it in Installed. A hidden source drops out of the counts,
-      chips, table, stats and "installed twice", but it is still scanned and still shows in Activity and History.
+    - Each available source can be shown in Installed or not. A hidden source drops out of the counts, chips, table,
+      stats and "installed twice", but it is still scanned and still shows in Activity and History.
+  - Controls: on/off settings (these and the Library's "Show components") are switches (`role="switch"`); choices of
+    things (a removal's leftover folders) are checkboxes, drawn as a rounded box with the theme's check mark. Both are
+    plain inputs styled with CSS, in both themes; the switch's knob is a gradient, which every engine draws.
   - The two cards are stacked in one column (at most 760 px wide); side by side, the short one left a gap.
   - Settings live in `localStorage`; unreadable values fall back to the defaults (`settings.ts`).
 - **Help & about view** (sidebar, below Settings), what there is to read:
