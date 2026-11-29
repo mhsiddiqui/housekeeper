@@ -11,7 +11,16 @@ the project uses [Semantic Versioning](https://semver.org/).
   sorting by name, size, install date or source, and the details of each item (where it came from, where it lives, its
   commands and menu entries, why it is installed, its other installs). It opens at once on the last scan and scans
   again in the background, showing each source as it finishes and naming the sources whose package database changed
-  since (dpkg and apt, rpm and zypper, pacman, Flatpak, Snap). It changes nothing yet.
+  since (dpkg and apt, rpm and zypper, pacman, Flatpak, Snap).
+- The desktop app removes and installs. "Remove…" in an item's details shows how it would be removed (each step, and
+  whether it needs your administrator password), what the package manager would take along, what blocks it, and the
+  folders it leaves behind, with the caches nothing else uses ticked. It is carried out only as reviewed, checked again
+  just before it starts.
+- The desktop app installs a file you drop on it or pick from your Downloads. It shows what the file is, whether it
+  fits, and the plan, then installs it the same way `housekeeper install` does.
+- The desktop app's Activity view follows each change: waiting its turn, waiting for a busy package manager (and
+  which), running, and how each step went. A change that has not started can be cancelled. Its History view lists
+  every change Housekeeper made or tried, from the app or the CLI.
 - Every scan of all sources (`housekeeper list` without `--source`, `show`) is kept in
   `~/.cache/housekeeper/scan.json` for the desktop app to open on.
 
