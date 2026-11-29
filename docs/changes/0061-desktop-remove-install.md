@@ -1,9 +1,9 @@
 # 0061: Remove and install from the desktop app, with Activity and History
 
 - **Date:** 2026-11-29
-- **Branch / PR:** `feat/desktop-remove-install`
+- **Branch / PR:** `feat/desktop-remove-install`, #51
 - **Plan chunks:** 6.2 (see [plan](../planning/plan.md)); removal was added to 6.2 at the owner's request
-- **Commits:** see the pull request
+- **Commits:** `b29c4af`, `2e73537`, `fa056e4`, and the commit list
 
 ## What changed
 - **Removing an item:**
@@ -72,10 +72,10 @@ unmaintained `proc-macro-error`, and `cargo deny` refuses it. The Downloads list
     --locked`. The latter covers `changes::tests::{a_review_is_carried_out_once_and_old_ones_are_forgotten,
     only_a_change_that_has_not_started_can_be_cancelled}`.
   - `npm run tauri -- build --no-bundle -- --locked`: built.
-  - The lock files did not change.
-- End to end, with the release binary under Xvfb and `HOME` and the XDG folders pointed at a throwaway folder, so
   - The lock files did not change. `cargo deny check` passed on both: `advisories ok, bans ok, licenses ok, sources
     ok`.
+- End to end, with the release binary under Xvfb and `HOME` and the XDG folders pointed at a throwaway folder, so
+  nothing of the real user's changed:
   - The Downloads list showed a `.deb` and a test AppImage, newest first.
   - The `.deb`'s review showed apt as administrator, "Replaces version 0.0.20 installed now", and the caution that
     nothing would change. It was not installed.
