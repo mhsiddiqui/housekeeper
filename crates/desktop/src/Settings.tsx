@@ -81,134 +81,136 @@ export function Settings({ settings, onChange, about, aboutError, onRetryAbout, 
         </div>
       )}
       {!about && !aboutError && <Busy title="Looking at this computer…" />}
-      <div className="set-grid">
-        <section className="card" aria-labelledby="set-appearance">
-          <h2 id="set-appearance">Appearance</h2>
-          <ThemeChoice name="theme" value={settings.theme} onChange={(theme) => onChange({ theme })} />
-        </section>
+      {/* Two stacks of cards whose heights roughly match, then "This computer" across the width: a grid row would
+          leave a gap beside every short card. */}
+      <div className="set-cols">
+        <div className="set-col">
+          <section className="card" aria-labelledby="set-appearance">
+            <h2 id="set-appearance">Appearance</h2>
+            <ThemeChoice name="theme" value={settings.theme} onChange={(theme) => onChange({ theme })} />
+          </section>
 
-        <section className="card" aria-labelledby="set-installed">
-          <h2 id="set-installed">Installed list</h2>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={settings.showComponents}
-              onChange={(event) => onChange({ showComponents: event.target.checked })}
-            />
-            <span>
-              Show components by default
-              <small>Libraries, runtimes and dependencies, besides the apps and tools you installed.</small>
-            </span>
-          </label>
-          {available.length > 0 && (
-            <fieldset className="choice">
-              <legend>Sources shown in Installed</legend>
-              {available.map(({ info }) => (
-                <label className="check" key={info.id}>
-                  <input
-                    type="checkbox"
-                    checked={!hidden.has(info.id)}
-                    onChange={(event) => setShown(info.id, event.target.checked)}
-                  />
-                  <span>
-                    <SourceDot source={info} /> {info.label}
-                  </span>
-                </label>
-              ))}
-              <p className="dim note">
-                Hidden sources are still scanned, and their changes still show in Activity and History.
-              </p>
-            </fieldset>
-          )}
-        </section>
+          <section className="card" aria-labelledby="set-installed">
+            <h2 id="set-installed">Installed list</h2>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={settings.showComponents}
+                onChange={(event) => onChange({ showComponents: event.target.checked })}
+              />
+              <span>
+                Show components by default
+                <small>Libraries, runtimes and dependencies, besides the apps and tools you installed.</small>
+              </span>
+            </label>
+            {available.length > 0 && (
+              <fieldset className="choice">
+                <legend>Sources shown in Installed</legend>
+                {available.map(({ info }) => (
+                  <label className="check" key={info.id}>
+                    <input
+                      type="checkbox"
+                      checked={!hidden.has(info.id)}
+                      onChange={(event) => setShown(info.id, event.target.checked)}
+                    />
+                    <span>
+                      <SourceDot source={info} /> {info.label}
+                    </span>
+                  </label>
+                ))}
+                <p className="dim note">
+                  Hidden sources are still scanned, and their changes still show in Activity and History.
+                </p>
+              </fieldset>
+            )}
+          </section>
 
-        <section className="card" aria-labelledby="set-safety">
-          <h2 id="set-safety">Safety</h2>
-          <ul className="facts">
-            <li>Removed files, and the leftovers you pick, go to the Trash.</li>
-            <li>Nothing changes until you have reviewed it and confirmed.</li>
-            <li>
-              Steps that need root run through Housekeeper's root helper, which asks for an administrator's password every
-              time.
-            </li>
-          </ul>
-          {about && (
-            <p className="fact-line">
-              Root helper: <RootHelperStatus reason={about.root_helper} />
-            </p>
-          )}
-        </section>
+          <section className="card" aria-labelledby="set-help">
+            <h2 id="set-help">Help</h2>
+            <div className="chk-row">
+              <button type="button" className="btn small" onClick={onShortcuts}>
+                Keyboard shortcuts
+              </button>
+              <button type="button" className="btn small" onClick={onSetup}>
+                Run first-time setup again
+              </button>
+            </div>
+            {about && <p className="dim note">Housekeeper {about.version}</p>}
+          </section>
+        </div>
 
-        <section className="card" aria-labelledby="set-privacy">
-          <h2 id="set-privacy">Privacy</h2>
-          <p className="fact-line">
-            Housekeeper makes no network connections, has no account and sends no telemetry. Everything it reads stays on
-            this computer.
-          </p>
-        </section>
-
-        {about && (
-          <section className="card" aria-labelledby="set-computer">
-            <h2 id="set-computer">This computer</h2>
-            <dl className="kv">
-              <dt>System</dt>
-              <dd>{about.system.name}</dd>
-              <dt>Family</dt>
-              <dd>{about.system.family}</dd>
-              <dt>Image-based</dt>
-              <dd>{about.system.image_based ? "Yes" : "No"}</dd>
-              <dt>Architecture</dt>
-              <dd>{about.system.arch}</dd>
-            </dl>
-            <ul className="src-list" aria-label="Sources">
-              {about.sources.map(({ info, availability }) => (
-                <li key={info.id}>
-                  <SourceDot source={info} />
-                  <span>{info.label}</span>
-                  <span className="res">
-                    {availability.state === "available"
-                      ? `available${availability.version ? ` (${availability.version})` : ""}`
-                      : `not available (${availability.reason})`}
-                  </span>
-                </li>
-              ))}
+        <div className="set-col">
+          <section className="card" aria-labelledby="set-safety">
+            <h2 id="set-safety">Safety and privacy</h2>
+            <ul className="facts">
+              <li>Removed files, and the leftovers you pick, go to the Trash.</li>
+              <li>Nothing changes until you have reviewed it and confirmed.</li>
+              <li>
+                Steps that need root run through Housekeeper's root helper, which asks for an administrator's password
+                every time.
+              </li>
+              <li>
+                Housekeeper makes no network connections, has no account and sends no telemetry. Everything it reads
+                stays on this computer.
+              </li>
             </ul>
+            {about && (
+              <p className="fact-line">
+                Root helper: <RootHelperStatus reason={about.root_helper} />
+              </p>
+            )}
           </section>
-        )}
 
-        {about && (
-          <section className="card" aria-labelledby="set-files">
-            <h2 id="set-files">Files Housekeeper keeps</h2>
-            <dl className="files">
-              <dt className="mono selectable">{about.files.history}</dt>
-              <dd>The history of the changes Housekeeper made.</dd>
-              <dt className="mono selectable">{about.files.seen}</dt>
-              <dd>The items it has seen, so leftovers can be named after their app later.</dd>
-              <dt className="mono selectable">{about.files.last_scan}</dt>
-              <dd>The last scan, shown at start while a fresh one runs; safe to delete.</dd>
-            </dl>
+          {about && (
+            <section className="card" aria-labelledby="set-files">
+              <h2 id="set-files">Files Housekeeper keeps</h2>
+              <dl className="files">
+                <dt className="mono selectable">{about.files.history}</dt>
+                <dd>The history of the changes Housekeeper made.</dd>
+                <dt className="mono selectable">{about.files.seen}</dt>
+                <dd>The items it has seen, so leftovers can be named after their app later.</dd>
+                <dt className="mono selectable">{about.files.last_scan}</dt>
+                <dd>The last scan, shown at start while a fresh one runs; safe to delete.</dd>
+              </dl>
+            </section>
+          )}
+
+          <section className="card" aria-labelledby="set-cli">
+            <h2 id="set-cli">Command line</h2>
+            <pre className="cmd">{COMMANDS.join("\n")}</pre>
+            <p className="dim note">The command line uses the same engine as this app.</p>
           </section>
-        )}
-
-        <section className="card" aria-labelledby="set-cli">
-          <h2 id="set-cli">Command line</h2>
-          <pre className="cmd">{COMMANDS.join("\n")}</pre>
-          <p className="dim note">The command line uses the same engine as this app.</p>
-        </section>
-
-        <section className="card" aria-labelledby="set-help">
-          <h2 id="set-help">Help</h2>
-          <div className="chk-row">
-            <button type="button" className="btn small" onClick={onShortcuts}>
-              Keyboard shortcuts
-            </button>
-            <button type="button" className="btn small" onClick={onSetup}>
-              Run first-time setup again
-            </button>
-          </div>
-          {about && <p className="dim note">Housekeeper {about.version}</p>}
-        </section>
+        </div>
       </div>
+
+      {about && (
+        <section className="card set-wide" aria-labelledby="set-computer">
+          <h2 id="set-computer">This computer</h2>
+          <dl className="kv">
+            <dt>System</dt>
+            <dd>{about.system.name}</dd>
+            <dt>Family</dt>
+            <dd>{about.system.family}</dd>
+            <dt>Image-based</dt>
+            <dd>{about.system.image_based ? "Yes" : "No"}</dd>
+            <dt>Architecture</dt>
+            <dd>{about.system.arch}</dd>
+          </dl>
+          <ul className="src-list src-cols" aria-label="Sources">
+            {about.sources.map(({ info, availability }) => (
+              <li key={info.id}>
+                <SourceDot source={info} />
+                <span>{info.label}</span>
+                <span className="res">
+                  {availability.state === "available"
+                    ? `available${availability.version ? ` (${availability.version})` : ""}`
+                    : `not available (${availability.reason})`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </>
   );
 }

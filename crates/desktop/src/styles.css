@@ -266,8 +266,14 @@ select.sel { background: var(--panel); border: 1px solid var(--control); border-
 .hist summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 
 /* ---------- settings, setup, shortcuts ---------- */
-.set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; align-items: start; }
-.set-grid .card h2 { margin-bottom: 10px; }
+/* Two stacks of cards side by side (one below 900px), then a full-width card. */
+.set-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.set-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.set-wide { margin-top: 14px; }
+.set-cols .card h2, .set-wide h2 { margin-bottom: 10px; }
+.src-cols { columns: 2 320px; column-gap: 28px; }
+.src-cols li { break-inside: avoid; }
+@media (max-width: 900px) { .set-cols { grid-template-columns: minmax(0, 1fr); } }
 .choice { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
 .choice legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .chk-row { display: flex; gap: 16px; flex-wrap: wrap; }

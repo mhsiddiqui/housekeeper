@@ -15,12 +15,14 @@
     - Components can be shown by default.
     - Each available source has a checkbox for showing it in Installed. A hidden source drops out of the counts,
       chips, table, stats and "installed twice", but it is still scanned and still shows in Activity and History.
-  - Safety (facts): the root helper's status.
-  - Privacy (facts).
+  - Safety and privacy (facts), with the root helper's status.
   - This computer: the system and every source, available or not and why.
   - Files Housekeeper keeps.
   - The CLI commands.
   - Help: shortcuts, run setup again, and the version.
+  - Layout: two stacks of cards of about equal height (Appearance, Installed list, Help; Safety and privacy, Files,
+    Command line), then "This computer" across the width with its sources in two columns. Below 900 px everything is
+    one column. A plain grid left a gap beside every short card.
   - Settings live in `localStorage`; unreadable values fall back to the defaults (`settings.ts`).
 - **First-run setup:** shown until done. It covers:
   - what Housekeeper does;
