@@ -1,7 +1,7 @@
 # 0060: Start the desktop app with the Library view
 
 - **Date:** 2026-11-29
-- **Branch / PR:** `feat/desktop-shell`
+- **Branch / PR:** `feat/desktop-shell`, #50
 - **Plan chunks:** 6.1 (see [plan](../planning/plan.md))
 - **Commits:** `7018494`, `75d6dd0`, `a7b5d57`, `53494f9`, `181ebae`, and the commit list
 
