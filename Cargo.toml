@@ -2,6 +2,8 @@
 resolver = "3"
 # Operating-system crates live inside the platform crate that picks between them (`crates/platform/<os>`).
 members = ["crates/*", "crates/platform/linux"]
+# The desktop app is its own workspace, with its own lock file and Rust version (decision D50).
+exclude = ["crates/desktop"]
 
 [workspace.package]
 version = "0.3.0"

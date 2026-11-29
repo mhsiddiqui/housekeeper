@@ -1,0 +1,145 @@
+import { describe, expect, it } from "vitest";
+import { formatSize, groupsWithShown, libraryRows, type LibraryOptions } from "./library";
+import type { AppGroup, Package } from "./types";
+
+function pkg(source: string, id: string, fields: Partial<Package> = {}): Package {
+  return {
+    source,
+    id,
+    name: id,
+    title: null,
+    version: "1.0",
+    summary: null,
+    kind: "app",
+    reason: "explicit",
+    scope: "system",
+    size_bytes: null,
+    installed_at: null,
+    origin: null,
+    location: null,
+    commands: [],
+    launchers: [],
+    icon: null,
+    app_ids: [],
+    protected: null,
+    sandboxed: false,
+    ...fields,
+  };
+}
+
+const defaults: LibraryOptions = { showComponents: false, filter: { kind: "all" }, query: "", sort: "name" };
+const label = (source: string) => source;
+const ids = (packages: Package[]) => packages.map((p) => p.id);
+
+describe("which packages are listed", () => {
+  const packages = [
+    pkg("dpkg", "firefox"),
+    pkg("dpkg", "libssl3", { kind: "library" }),
+    pkg("flatpak", "org.gnome.Platform", { kind: "runtime" }),
+    pkg("dpkg", "base-files", { kind: "component" }),
+    pkg("dpkg", "python3-yaml", { reason: "dependency" }),
+    pkg("cargo", "ripgrep", { kind: "unknown", reason: "unknown" }),
+  ];
+
+  it("hides libraries, runtimes, components and dependencies by default", () => {
+    expect(ids(libraryRows(packages, [], defaults, label))).toEqual(["firefox", "ripgrep"]);
+  });
+
+  it("shows everything with Show components", () => {
+    expect(libraryRows(packages, [], { ...defaults, showComponents: true }, label)).toHaveLength(packages.length);
+  });
+
+  it("lists only the picked source", () => {
+    const options: LibraryOptions = { ...defaults, filter: { kind: "source", id: "cargo" } };
+    expect(ids(libraryRows(packages, [], options, label))).toEqual(["ripgrep"]);
+  });
+});
+
+describe("search", () => {
+  const packages = [
+    pkg("flatpak", "org.mozilla.firefox", { name: "firefox", title: "Firefox Web Browser" }),
+    pkg("snap", "code", { summary: "Code editing. Redefined." }),
+    pkg("dpkg", "vim"),
+  ];
+  const search = (query: string) => ids(libraryRows(packages, [], { ...defaults, query }, label));
+
+  it("matches the title case-insensitively", () => {
+    expect(search("web BROWSER")).toEqual(["org.mozilla.firefox"]);
+  });
+
+  it("matches the summary", () => {
+    expect(search("redefined")).toEqual(["code"]);
+  });
+
+  it("matches the package ID", () => {
+    expect(search("mozilla")).toEqual(["org.mozilla.firefox"]);
+  });
+});
+
+describe("sorting", () => {
+  it("puts the largest first and unknown sizes last", () => {
+    const packages = [
+      pkg("dpkg", "unknown-size"),
+      pkg("dpkg", "small", { size_bytes: 1_000 }),
+      pkg("dpkg", "big", { size_bytes: 5_000_000 }),
+    ];
+    expect(ids(libraryRows(packages, [], { ...defaults, sort: "size" }, label))).toEqual([
+      "big",
+      "small",
+      "unknown-size",
+    ]);
+  });
+
+  it("puts the most recently installed first and unknown dates last", () => {
+    const packages = [
+      pkg("dpkg", "never-dated"),
+      pkg("dpkg", "old", { installed_at: 1_600_000_000 }),
+      pkg("dpkg", "new", { installed_at: 1_700_000_000 }),
+    ];
+    expect(ids(libraryRows(packages, [], { ...defaults, sort: "recent" }, label))).toEqual([
+      "new",
+      "old",
+      "never-dated",
+    ]);
+  });
+
+  it("sorts names regardless of case", () => {
+    const packages = [pkg("dpkg", "zsh"), pkg("dpkg", "Audacity"), pkg("dpkg", "btop")];
+    expect(ids(libraryRows(packages, [], defaults, label))).toEqual(["Audacity", "btop", "zsh"]);
+  });
+});
+
+describe("installed more than once", () => {
+  const packages = [
+    pkg("flatpak", "org.mozilla.firefox", { title: "Firefox" }),
+    pkg("snap", "firefox", { title: "Firefox" }),
+    pkg("flatpak", "org.freedesktop.Platform", { kind: "runtime" }),
+    pkg("dpkg", "libfoo", { kind: "library" }),
+  ];
+  const groups: AppGroup[] = [
+    { name: "Firefox", packages: ["flatpak:org.mozilla.firefox", "snap:firefox"], shared: [] },
+    { name: "Platform", packages: ["flatpak:org.freedesktop.Platform", "dpkg:libfoo"], shared: [] },
+  ];
+
+  it("counts only groups with an install that is shown", () => {
+    expect(groupsWithShown(groups, packages, false).map((g) => g.name)).toEqual(["Firefox"]);
+    expect(groupsWithShown(groups, packages, true)).toHaveLength(2);
+  });
+
+  it("lists every copy in those groups", () => {
+    const mixed: AppGroup[] = [{ name: "Foo", packages: ["dpkg:libfoo", "snap:firefox"], shared: [] }];
+    const options: LibraryOptions = { ...defaults, filter: { kind: "twice" } };
+    expect(ids(libraryRows(packages, mixed, options, label))).toEqual(["firefox", "libfoo"]);
+  });
+});
+
+describe("sizes", () => {
+  it("prints bytes below a kilobyte and one decimal above", () => {
+    expect(formatSize(0)).toBe("0 B");
+    expect(formatSize(999)).toBe("999 B");
+    expect(formatSize(1_000)).toBe("1.0 kB");
+    expect(formatSize(999_949)).toBe("999.9 kB");
+    expect(formatSize(171_800_000)).toBe("171.8 MB");
+    expect(formatSize(1_700_000_000)).toBe("1.7 GB");
+  });
+});

@@ -1,0 +1,8 @@
+//! Generates Tauri's context, and permissions for exactly the app's own commands, so the window's capability
+//! (`capabilities/default.json`) has to name each command it may call.
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = tauri_build::AppManifest::new().commands(&["last_scan", "scan"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
+    Ok(())
+}

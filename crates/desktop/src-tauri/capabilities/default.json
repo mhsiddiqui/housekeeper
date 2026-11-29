@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: read the last scan, scan again, and hear about each source as it finishes. Nothing else.",
+  "windows": ["main"],
+  "permissions": ["allow-last-scan", "allow-scan", "core:event:allow-listen", "core:event:allow-unlisten"]
+}

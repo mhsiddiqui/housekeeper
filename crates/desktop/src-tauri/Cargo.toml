@@ -1,0 +1,35 @@
+[package]
+name = "housekeeper-desktop"
+description = "Desktop app of Housekeeper (Tauri 2)"
+version = "0.3.0"
+edition = "2024"
+# Higher than the rest of Housekeeper (1.85): Tauri releases that build with older Rust depend on crates with open
+# security advisories (decision D50).
+rust-version = "1.92"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/mhsiddiqui/housekeeper"
+authors = ["Muhammad Hassan Siddiqi"]
+publish = false
+
+# Its own workspace (D50): the CLI and the root helper keep their Rust version, lock file and static musl build, and
+# their CI jobs need no WebKit.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+housekeeper-core = { path = "../../core" }
+housekeeper-platform = { path = "../../platform" }
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", features = [] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+strip = true
