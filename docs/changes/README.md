@@ -75,3 +75,4 @@ links back.
 | [0059](0059-release-0.3.0-published.md) | Release 0.3.0 published and checked | — | #49 |
 | [0060](0060-desktop-shell.md) | Start the desktop app with the Library view | 6.1 | #50 |
 | [0061](0061-desktop-remove-install.md) | Remove and install from the desktop app, with Activity and History | 6.2 | #51 |
+| [0062](0062-desktop-settings-themes.md) | Settings, first-run setup, light theme and app icons in the desktop app | 6.3 | `feat/desktop-settings-themes` |
