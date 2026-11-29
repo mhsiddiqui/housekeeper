@@ -2,6 +2,7 @@
 //!
 //! See `docs/architecture/README.md` for how platforms, sources and the host fit together.
 
+pub mod cache;
 pub mod carry;
 pub mod command;
 pub mod group;
@@ -28,6 +29,7 @@ pub mod text;
 pub mod trash;
 pub mod who;
 
+pub use cache::StoredScan;
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use group::{AppGroup, Shared};

@@ -13,6 +13,8 @@ If any distribution fails, nothing is attached; fix it, then re-run the workflow
 ## Steps
 1. On a branch `chore/release-X.Y.Z`:
    - set `version = "X.Y.Z"` under `[workspace.package]` in `Cargo.toml` and run `cargo check` to update `Cargo.lock`;
+     set the same `version` in `crates/desktop/src-tauri/Cargo.toml`, its own workspace (D50), and run `cargo check`
+     there to update its `Cargo.lock`;
    - in `CHANGELOG.md`, rename **Unreleased** to `X.Y.Z (YYYY-MM-DD)` and add a new empty **Unreleased** section;
    - add a change record in [docs/changes/](../changes/README.md) for the release.
 2. Open a pull request, wait for CI, merge. Note the merge commit: the release is built from it, even if other pull

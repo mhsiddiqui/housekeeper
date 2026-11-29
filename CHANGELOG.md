@@ -5,6 +5,16 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- The desktop app's first view, built from source for now (`crates/desktop`, Tauri 2): everything installed, the same
+  items as `housekeeper list`, with search, a filter per source, "installed twice", components shown on request,
+  sorting by name, size, install date or source, and the details of each item (where it came from, where it lives, its
+  commands and menu entries, why it is installed, its other installs). It opens at once on the last scan and scans
+  again in the background, showing each source as it finishes and naming the sources whose package database changed
+  since (dpkg and apt, rpm and zypper, pacman, Flatpak, Snap). It changes nothing yet.
+- Every scan of all sources (`housekeeper list` without `--source`, `show`) is kept in
+  `~/.cache/housekeeper/scan.json` for the desktop app to open on.
+
 ## 0.3.0 (2026-11-29)
 
 Housekeeper can now install what you download, the way each format intends: it tells what a file is and whether it

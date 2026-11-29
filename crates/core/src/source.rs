@@ -25,6 +25,14 @@ pub trait Source: Send + Sync {
     /// Everything this source has installed. Only called when `probe` reported the source available.
     fn inventory(&self, host: &Host, scan: &ScanContext<'_>) -> Result<Vec<Package>, SourceError>;
 
+    /// A cheap token that changes whenever what `inventory` reports may have changed: the modification times of the
+    /// package database's files, or the ID of the source's last change (D39). Read before `inventory`, so a change
+    /// made during a scan shows as a change next time. `None` when the source cannot tell cheaply; such a source is
+    /// never reported as changed since a stored scan, only refreshed. Must not read the package database itself.
+    fn fingerprint(&self, _host: &Host) -> Option<String> {
+        None
+    }
+
     /// "Which of these files did you install?", for sources that track individual files (package managers).
     fn owner_lookup(&self) -> Option<&dyn OwnerLookup> {
         None

@@ -9,6 +9,7 @@ use housekeeper_core::{
     PackageKind, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind,
 };
 
+use crate::files::mtime_token;
 use crate::formats::{field, is_compressed, is_tar, machine, path_arg};
 use crate::kernel::protect_running_kernel;
 use crate::owner::{OwnerQuery, args};
@@ -110,6 +111,11 @@ fn read_package_file(host: &Host, path: &Path, _: &[u8]) -> Result<Option<FilePa
 }
 
 impl Source for PacmanSource {
+    /// The `local` database folder under pacman's `DBPath`, which gains and loses an entry on every change.
+    fn fingerprint(&self, host: &Host) -> Option<String> {
+        mtime_token(host, &[local_db(host).ok()?])
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("pacman", "Arch packages", SourceKind::System)
             .evidence("pacman's local database (`local/` under its `DBPath`)")
@@ -405,6 +411,7 @@ fn parse_desc(desc: &str, foreign: &HashSet<String>) -> Result<Package, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::set_mtime;
     use housekeeper_core::Output;
     use housekeeper_core::testing::{FakeRunner, Fixture};
 
@@ -779,5 +786,19 @@ Yet another yogurt. Pacman wrapper and AUR helper written in go.
         assert_eq!(package.name.as_deref(), Some("which"));
         assert_eq!(package.version.as_deref(), Some("2.21-6"));
         assert_eq!(package.arch.as_deref(), Some("x86_64"));
+    }
+
+    #[test]
+    fn fingerprint_changes_with_the_local_database_and_is_none_without_it() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        assert_eq!(PacmanSource::default().fingerprint(&host), None);
+        let local = "/var/lib/pacman/local";
+        fixture.dir(local);
+        set_mtime(&host, local, 1_000);
+        let before = PacmanSource::default().fingerprint(&host);
+        assert!(before.is_some());
+        set_mtime(&host, local, 2_000);
+        assert_ne!(PacmanSource::default().fingerprint(&host), before);
     }
 }

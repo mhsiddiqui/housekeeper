@@ -71,10 +71,10 @@ source, without root and without changing anything.
 | 5.4 ✅ | Archives and scripts: run in the tracked mode (Phase 11) or refuse with an explanation. Refused, with why and what to do instead, until the tracked terminal exists (D49, change 0057) |
 | 5.5 ✅ | Carrying out install plans: the root helper's install operation (the file copied where only root can write and checked against the checksum it was inspected with before installing), `housekeeper install <file>` through the operation queue, history (added in 5.2, as 4.5 did for removal; D47, change 0055) |
 
-## Phase 6: Desktop app (v1 release) ⬜
+## Phase 6: Desktop app (v1 release) 🚧
 | Chunk | Delivers |
 |---|---|
-| 6.1 | Tauri 2 shell, strict CSP, no remote scripts, minimal capabilities; port the mockup's Library view, which opens on the last scan and refreshes it in the background (D39) |
+| 6.1 ✅ | Tauri 2 shell, strict CSP, no remote scripts, minimal capabilities; port the mockup's Library view, which opens on the last scan and refreshes it in the background (D39). Its own Cargo workspace in `crates/desktop` with a React page built by Vite (D50); sources report a fingerprint of their database so the app names what changed since the last scan (change 0060) |
 | 6.2 | Install from file (drag and drop), Activity, History views |
 | 6.3 | First-run setup, settings, accessibility, light/dark themes |
 | 6.4 | Desktop app packaging (the CLI, the root helper and its polkit action are already packaged since 0.4 and 4.1): AUR `PKGBUILD`, AppImage (portable mode) |

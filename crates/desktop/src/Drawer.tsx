@@ -1,0 +1,162 @@
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import {
+  describeShared,
+  displayName,
+  formatDate,
+  formatSize,
+  KIND_LABELS,
+  packageKey,
+  REASON_LABELS,
+} from "./library";
+import { SourceBadge, Tile } from "./parts";
+import type { AppGroup, Package, SourceInfo } from "./types";
+
+interface Props {
+  /** The package to show; kept while closing so the drawer slides out with it. */
+  pkg: Package | undefined;
+  open: boolean;
+  group: AppGroup | undefined;
+  packageOf: (key: string) => Package | undefined;
+  sourceOf: (id: string) => SourceInfo;
+  onOpen: (key: string) => void;
+  onClose: () => void;
+}
+
+export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose }: Props) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const key = pkg ? packageKey(pkg) : null;
+  useEffect(() => {
+    if (open) closeRef.current?.focus();
+  }, [open, key]);
+
+  const others = group
+    ? group.packages
+        .filter((other) => other !== key)
+        .flatMap((other) => {
+          const found = packageOf(other);
+          return found ? [found] : [];
+        })
+    : [];
+
+  return (
+    <>
+      <div className={`scrim${open ? " open" : ""}`} onClick={onClose} aria-hidden="true" />
+      <aside
+        className={`drawer${open ? " open" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="drawer-title"
+        aria-hidden={!open}
+        inert={!open}
+      >
+        {pkg && (
+          <>
+            <div className="drawer-head">
+              <Tile name={displayName(pkg)} />
+              <div>
+                <h2 id="drawer-title">{displayName(pkg)}</h2>
+                <SourceBadge source={sourceOf(pkg.source)} />
+                {pkg.version && <span className="ver">{pkg.version}</span>}
+              </div>
+              <button type="button" className="close-x" ref={closeRef} onClick={onClose} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <div className="drawer-body">
+              {others.length > 0 && group && (
+                <div className="callout warn">
+                  <b>Installed more than once.</b> Also installed as:
+                  <ul>
+                    {others.map((other) => (
+                      <li key={packageKey(other)}>
+                        <button type="button" className="link" onClick={() => onOpen(packageKey(other))}>
+                          {displayName(other)} ({sourceOf(other.source).label})
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {group.shared.length > 0 && <div>They share {describeShared(group.shared)}.</div>}
+                </div>
+              )}
+              {pkg.protected && (
+                <div className="callout info">
+                  <b>Protected.</b> {pkg.protected}
+                </div>
+              )}
+              <Details pkg={pkg} source={sourceOf(pkg.source)} />
+            </div>
+          </>
+        )}
+      </aside>
+    </>
+  );
+}
+
+function Details({ pkg, source }: { pkg: Package; source: SourceInfo }) {
+  const rows: [string, ReactNode, boolean?][] = [
+    [
+      "Source",
+      <>
+        {source.label}
+        {source.evidence && (
+          <span className="dim">
+            {" · "}
+            <CodeSpans text={source.evidence} />
+          </span>
+        )}
+      </>,
+    ],
+    ["Package ID", pkg.id, true],
+    ["Name", pkg.name],
+    ["Summary", pkg.summary],
+    ["Origin", pkg.origin],
+    ["Location", pkg.location, true],
+    ["Commands", pkg.commands.length > 0 ? pkg.commands.join(", ") : null, true],
+    [
+      "Menu entries",
+      pkg.launchers.length > 0 ? (
+        <ul>
+          {pkg.launchers.map((launcher) => (
+            <li key={launcher.id}>
+              {launcher.name} <span className="dim mono">{launcher.id}</span>
+              {launcher.hidden && (
+                <>
+                  {" "}
+                  <span className="pill">hidden</span>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null,
+    ],
+    ["AppStream IDs", pkg.app_ids.length > 0 ? pkg.app_ids.join(", ") : null, true],
+    ["Size", pkg.size_bytes !== null ? formatSize(pkg.size_bytes) : null],
+    ["Scope", pkg.scope === "user" ? "Current user only" : "System-wide"],
+    ["Installed", pkg.installed_at !== null ? formatDate(pkg.installed_at) : null],
+    ["Why installed", REASON_LABELS[pkg.reason]],
+    ["Kind", KIND_LABELS[pkg.kind]],
+    ["Sandboxed", pkg.sandboxed ? "Yes" : "No"],
+  ];
+  return (
+    <dl className="kv">
+      {rows
+        .filter(([, value]) => value !== null && value !== "")
+        .map(([term, value, mono]) => (
+          <Fragment key={term}>
+            <dt>{term}</dt>
+            <dd className={mono ? "mono" : undefined}>{value}</dd>
+          </Fragment>
+        ))}
+    </dl>
+  );
+}
+
+/** Text in which `backquoted` parts are code, as sources write their evidence. */
+function CodeSpans({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("`").map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part))}
+    </>
+  );
+}

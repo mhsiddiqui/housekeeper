@@ -42,6 +42,22 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo deny check                       # https://github.com/EmbarkStudios/cargo-deny
 ```
 
+### The desktop app
+`crates/desktop` is its own Cargo workspace (decision D50): a React page built by Vite, and the Tauri crate in
+`crates/desktop/src-tauri`, which needs Rust 1.92 or newer. You need Node.js 22 and WebKitGTK's development files
+(`sudo apt install libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu, `sudo dnf install webkit2gtk4.1-devel
+librsvg2-devel` on Fedora). CI runs:
+
+```sh
+cd crates/desktop
+npm ci && npm test && npm audit --omit=dev
+(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
+cargo deny --manifest-path src-tauri/Cargo.toml --config ../../deny.toml check
+npm run tauri build -- --no-bundle     # the release binary, src-tauri/target/release/housekeeper-desktop
+```
+
+`npm run tauri dev` starts the app with the page served by Vite, reloading as you edit.
+
 ### Packages on real distributions
 CI builds the packages ([packages.yml](.github/workflows/packages.yml)) and, inside a container per distribution and
 architecture, installs them with the native package manager, checks Housekeeper against the real package database,

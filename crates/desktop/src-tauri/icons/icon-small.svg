@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The same icon drawn for 16-32 px: less margin, a bigger house and keyhole, so they stay readable. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F2A541"/>
+      <stop offset="1" stop-color="#C2416C"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="104" fill="url(#bg)"/>
+  <path d="M256 72 L440 216 L72 216 Z" fill="#fff" stroke="#fff" stroke-width="36" stroke-linejoin="round"/>
+  <rect x="108" y="190" width="296" height="262" rx="26" fill="#fff"/>
+  <circle cx="256" cy="292" r="58" fill="url(#bg)"/>
+  <path d="M228 306 L284 306 L300 410 Q302 422 290 422 L222 422 Q210 422 212 410 Z" fill="url(#bg)"/>
+</svg>

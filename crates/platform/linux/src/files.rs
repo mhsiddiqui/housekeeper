@@ -1,5 +1,5 @@
 //! File helpers shared by the sources that scan the file system for apps: AppImage detection, symlinks, scope and
-//! version-looking words.
+//! version-looking words; and the modification-time tokens package sources fingerprint their databases with.
 
 use std::path::{Path, PathBuf};
 
@@ -44,4 +44,36 @@ pub(crate) fn scope_of(host: &Host, path: &Path) -> Scope {
 pub(crate) fn looks_like_version(word: &str) -> bool {
     let digits = word.strip_prefix(['v', 'V']).unwrap_or(word);
     digits.starts_with(|c: char| c.is_ascii_digit())
+}
+
+/// A token from the modification times of `paths`, with a marker for each missing one so a path appearing or
+/// disappearing changes it too; `None` when none of them exist (a source's `fingerprint`, D39).
+pub(crate) fn mtime_token(host: &Host, paths: &[PathBuf]) -> Option<String> {
+    let mut found = false;
+    let parts: Vec<String> = paths
+        .iter()
+        .map(|path| match host.metadata(path) {
+            Some(meta) => {
+                found = true;
+                meta.modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or_else(
+                        || "?".to_string(),
+                        |d| format!("{}.{:09}", d.as_secs(), d.subsec_nanos()),
+                    )
+            }
+            None => "-".to_string(),
+        })
+        .collect();
+    found.then(|| parts.join(","))
+}
+
+/// Sets the modification time of the fixture file or folder at logical `path` to `secs` after the epoch.
+#[cfg(test)]
+pub(crate) fn set_mtime(host: &Host, path: &str, secs: u64) {
+    std::fs::File::open(host.real_path(path))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+        .unwrap();
 }

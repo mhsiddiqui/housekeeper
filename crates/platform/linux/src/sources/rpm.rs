@@ -11,6 +11,7 @@ use housekeeper_core::{
 use serde::Deserialize;
 
 use super::version_line;
+use crate::files::mtime_token;
 use crate::formats::{path_arg, tab_package};
 use crate::kernel::protect_running_kernel;
 use crate::owner::{OwnerQuery, args};
@@ -23,6 +24,17 @@ pub const ID: SourceId = SourceId::new("rpm");
 /// it, does not overflow for packages over 4 GiB.
 const FORMAT: &str =
     "%{NAME}\\t%{EPOCH}\\t%{VERSION}\\t%{RELEASE}\\t%{ARCH}\\t%{LONGSIZE}\\t%{INSTALLTIME}\\t%{SUMMARY}\\n";
+
+/// The RPM database's main file in every format (sqlite, ndb, Berkeley DB) and location (`/var/lib/rpm` is often a
+/// link to the newer one).
+const RPM_DB_FILES: [&str; 6] = [
+    "/usr/lib/sysimage/rpm/rpmdb.sqlite",
+    "/usr/lib/sysimage/rpm/Packages.db",
+    "/usr/lib/sysimage/rpm/Packages",
+    "/var/lib/rpm/rpmdb.sqlite",
+    "/var/lib/rpm/Packages.db",
+    "/var/lib/rpm/Packages",
+];
 
 /// Packages zypper installed as dependencies (openSUSE).
 const ZYPP_AUTO_INSTALLED: &str = "/var/lib/zypp/AutoInstalled";
@@ -179,6 +191,17 @@ impl RpmSource {
 }
 
 impl Source for RpmSource {
+    /// The RPM database files (sqlite, ndb or Berkeley DB, in either location) and zypper's dependency marks. On
+    /// image-based systems the booted deployment's database changes with layering, so it covers rpm-ostree too.
+    fn fingerprint(&self, host: &Host) -> Option<String> {
+        let paths: Vec<PathBuf> = RPM_DB_FILES
+            .iter()
+            .chain([&ZYPP_AUTO_INSTALLED])
+            .map(PathBuf::from)
+            .collect();
+        mtime_token(host, &paths)
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("rpm", "RPM packages", SourceKind::System)
             .evidence("the RPM database, through `rpm -qa` (and `rpm-ostree status` on image-based systems)")
@@ -470,6 +493,7 @@ fn is_library(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::set_mtime;
     use crate::rpmdb::OFFERS_FORMAT;
     use housekeeper_core::Output;
     use housekeeper_core::testing::{FakeRunner, Fixture};
@@ -1006,5 +1030,20 @@ sudo-1.9.15-5.p5.fc41.x86_64\n"
             assert_eq!(argv(&signed), "zypper --non-interactive install");
             assert!(signed.cautions.is_empty(), "{:?}", signed.cautions);
         }
+    }
+
+    #[test]
+    fn fingerprint_changes_with_the_rpm_database_and_is_none_without_it() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        let source = RpmSource::new(false);
+        assert_eq!(source.fingerprint(&host), None);
+        let db = "/usr/lib/sysimage/rpm/rpmdb.sqlite";
+        fixture.file(db, "");
+        set_mtime(&host, db, 1_000);
+        let before = source.fingerprint(&host);
+        assert!(before.is_some());
+        set_mtime(&host, db, 2_000);
+        assert_ne!(source.fingerprint(&host), before);
     }
 }

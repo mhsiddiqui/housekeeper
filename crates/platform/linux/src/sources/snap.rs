@@ -85,6 +85,19 @@ fn only_architecture(yaml: &str) -> Option<&str> {
 }
 
 impl Source for SnapSource {
+    /// The ID of snapd's latest change (install, refresh, removal…), from its API.
+    fn fingerprint(&self, host: &Host) -> Option<String> {
+        if !host.exists(SOCKET) {
+            return None;
+        }
+        let changes: Vec<Change> = get(&host.real_path(SOCKET), "/v2/changes?select=all").ok()?;
+        changes
+            .iter()
+            .filter_map(|change| change.id.parse::<u64>().ok())
+            .max()
+            .map(|id| id.to_string())
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("snap", "Snap", SourceKind::Universal).evidence("snapd's API (`/v2/snaps`)")
     }
@@ -185,6 +198,12 @@ fn dependants_of(target: &str, snaps: &[Snap], connections: &Connections) -> Vec
     names.sort();
     names.dedup();
     names
+}
+
+/// One entry of `/v2/changes`; snapd numbers them in order, as strings.
+#[derive(Deserialize)]
+struct Change {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -680,5 +699,19 @@ mod tests {
             )]
         );
         assert_eq!(local.cautions.len(), 1);
+    }
+
+    #[test]
+    fn fingerprint_is_the_latest_change_id_and_none_without_snapd() {
+        let fixture = Fixture::new();
+        assert_eq!(SnapSource.fingerprint(&fixture.host(FakeRunner::new())), None);
+        let body = r#"{"type":"sync","status-code":200,"result":[{"id":"9","kind":"install-snap","status":"Done"},
+{"id":"12","kind":"refresh-snap","status":"Done"},{"id":"10","kind":"remove-snap","status":"Done"}]}"#;
+        let server = serve(&fixture, http(body));
+        assert_eq!(
+            SnapSource.fingerprint(&fixture.host(FakeRunner::new())),
+            Some("12".into())
+        );
+        assert!(server.join().unwrap().starts_with("GET /v2/changes?select=all "));
     }
 }
