@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Activity } from "./Activity";
 import {
+  about as fetchAbout,
   cancelTask,
   errorMessage,
   lastScan,
@@ -10,7 +11,8 @@ import {
   scan as runFreshScan,
   tasks as listTasks,
 } from "./api";
-import { activeCount, isActive, mergeTask } from "./changes";
+import { activeCount, isActive, mergeTask, taskStateText } from "./changes";
+import { SetupDialog, ShortcutsDialog } from "./Dialogs";
 import { Drawer } from "./Drawer";
 import { History } from "./History";
 import { Install } from "./Install";
@@ -21,15 +23,30 @@ import {
   isShown,
   libraryRows,
   packageKey,
+  withoutSources,
   type SortKey,
   type SourceFilter,
 } from "./library";
 import { RemoveModal } from "./RemoveModal";
+import { browserStore, followTheme, readSettings, writeSetting, type Settings as SettingsValues } from "./settings";
+import { Settings } from "./Settings";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
-import type { Package, Scan, SourceInfo, SourceReport, Task } from "./types";
+import type { About, Package, Scan, SourceInfo, SourceReport, Task } from "./types";
+
+const store = browserStore();
+
+/** Dialogs over the whole window besides the removal review. */
+type Dialog = "setup" | "shortcuts";
 
 export default function App() {
+  const [settings, setSettings] = useState<SettingsValues>(() => readSettings(store));
+  const [dialog, setDialog] = useState<Dialog | null>(() => (settings.setupDone ? null : "setup"));
+  const [about, setAbout] = useState<About | null>(null);
+  const [aboutError, setAboutError] = useState<string | null>(null);
+  // One status region for the scan and the changes, read out politely.
+  const [announcement, setAnnouncement] = useState("");
+
   const [view, setView] = useState<View>("library");
   const [scan, setScan] = useState<Scan | null>(null);
   const [stale, setStale] = useState<Stale | null>(null);
@@ -38,7 +55,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [filter, setFilter] = useState<SourceFilter>({ kind: "all" });
-  const [showComponents, setShowComponents] = useState(false);
+  const [showComponents, setShowComponents] = useState(settings.showComponents);
   const [sort, setSort] = useState<SortKey>("name");
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -59,19 +76,51 @@ export default function App() {
   const tasksNow = useRef<Task[]>([]);
   const nextToast = useRef(0);
 
+  const changeSettings = useCallback((patch: Partial<SettingsValues>) => {
+    setSettings((current) => ({ ...current, ...patch }));
+    for (const key of Object.keys(patch) as (keyof SettingsValues)[]) writeSetting(store, key, patch[key] as never);
+    if (patch.showComponents !== undefined) {
+      setShowComponents(patch.showComponents);
+      setCursor(0);
+    }
+  }, []);
+
+  useEffect(() => followTheme(settings.theme), [settings.theme]);
+
+  const finishSetup = useCallback(() => {
+    changeSettings({ setupDone: true });
+    setDialog(null);
+  }, [changeSettings]);
+
+  const loadAbout = useCallback(async () => {
+    setAboutError(null);
+    try {
+      setAbout(await fetchAbout());
+    } catch (failure) {
+      setAboutError(errorMessage(failure));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAbout();
+  }, [loadAbout]);
+
   const rescan = useCallback(async () => {
     if (scanningNow.current) return;
     scanningNow.current = true;
     setScanning(true);
     setProgress([]);
+    setAnnouncement("Scanning this computer…");
     let unlisten: UnlistenFn | undefined;
     try {
       unlisten = await onScanProgress((report) => setProgress((reports) => [...reports, report]));
       setScan(await runFreshScan());
       setStale(null);
       setError(null);
+      setAnnouncement("Scan finished.");
     } catch (failure) {
       setError(errorMessage(failure));
+      setAnnouncement("The scan failed.");
     } finally {
       unlisten?.();
       scanningNow.current = false;
@@ -109,6 +158,8 @@ export default function App() {
       if (next === tasksNow.current) return;
       tasksNow.current = next;
       setTasks(next);
+      if (live && (!before || taskStateText(before.state) !== taskStateText(task.state)))
+        setAnnouncement(`${task.title}: ${taskStateText(task.state)}`);
       if (!live || isActive(task) || (before && !isActive(before))) return;
       setHistoryVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
@@ -172,16 +223,28 @@ export default function App() {
     [sources],
   );
   const packages = useMemo(() => scan?.packages ?? [], [scan]);
-  const groups = useMemo(() => scan?.groups ?? [], [scan]);
-  const shown = useMemo(() => packages.filter((pkg) => isShown(pkg, showComponents)), [packages, showComponents]);
-  const rows = useMemo(
-    () => libraryRows(packages, groups, { showComponents, filter, query, sort }, (id) => sourceOf(id).label),
-    [packages, groups, showComponents, filter, query, sort, sourceOf],
+  const hidden = useMemo(() => new Set(settings.hiddenSources), [settings.hiddenSources]);
+  // Installed leaves out the sources hidden in Settings everywhere: counts, chips, rows, stats and groups.
+  const visible = useMemo(() => withoutSources(packages, scan?.groups ?? [], hidden), [packages, scan, hidden]);
+  const shownFilter = useMemo<SourceFilter>(
+    () => (filter.kind === "source" && hidden.has(filter.id) ? { kind: "all" } : filter),
+    [filter, hidden],
   );
-  const groupOf = useMemo(() => groupByKey(groups), [groups]);
+  const shown = useMemo(
+    () => visible.packages.filter((pkg) => isShown(pkg, showComponents)),
+    [visible, showComponents],
+  );
+  const rows = useMemo(
+    () =>
+      libraryRows(visible.packages, visible.groups, { showComponents, filter: shownFilter, query, sort }, (id) =>
+        sourceOf(id).label,
+      ),
+    [visible, showComponents, shownFilter, query, sort, sourceOf],
+  );
+  const groupOf = useMemo(() => groupByKey(visible.groups), [visible]);
   const groupsShown = useMemo(
-    () => groupsWithShown(groups, packages, showComponents),
-    [groups, packages, showComponents],
+    () => groupsWithShown(visible.groups, visible.packages, showComponents),
+    [visible, showComponents],
   );
   const byKey = useMemo(() => new Map(packages.map((pkg) => [packageKey(pkg), pkg])), [packages]);
 
@@ -238,8 +301,8 @@ export default function App() {
   }, [removeKey, openKey]);
 
   useEffect(() => {
-    // The removal review handles its own keys.
-    if (removeKey !== null || view !== "library") return;
+    // Dialogs handle their own keys.
+    if (removeKey !== null || dialog !== null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (openKey !== null) {
@@ -250,7 +313,18 @@ export default function App() {
       }
       if (openKey !== null || event.ctrlKey || event.metaKey || event.altKey) return;
       const target = event.target as HTMLElement;
-      if (target.closest("input, select, textarea")) return;
+      if (target.closest("input, select, textarea, [contenteditable]")) return;
+      if (event.key === "?") {
+        event.preventDefault();
+        setDialog("shortcuts");
+        return;
+      }
+      if (event.key === "/") {
+        event.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
+      if (view !== "library") return;
       const move = (step: number) => {
         event.preventDefault();
         if (rows.length === 0) return;
@@ -258,10 +332,7 @@ export default function App() {
         setCursor(next);
         rowRefs.current[next]?.focus();
       };
-      if (event.key === "/") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      } else if (event.key === "j" || event.key === "ArrowDown") {
+      if (event.key === "j" || event.key === "ArrowDown") {
         move(1);
       } else if (event.key === "k" || event.key === "ArrowUp") {
         move(-1);
@@ -273,7 +344,7 @@ export default function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [removeKey, view, openKey, rows, cursorIndex, closeDrawer, openPackage]);
+  }, [removeKey, dialog, view, openKey, rows, cursorIndex, closeDrawer, openPackage]);
 
   const total = scan?.sources.length;
   const scanLabel = !scanning
@@ -286,13 +357,13 @@ export default function App() {
 
   return (
     <>
-      <div className="window" inert={openKey !== null || removeKey !== null}>
+      <div className="window" inert={openKey !== null || removeKey !== null || dialog !== null}>
         <Sidebar
           system={scan?.system ?? null}
           shown={shown}
           sources={sources}
           sourceOf={sourceOf}
-          filter={filter}
+          filter={shownFilter}
           onFilter={changeFilter}
           view={view}
           onView={setView}
@@ -340,6 +411,16 @@ export default function App() {
               <Activity tasks={tasks} error={tasksError} onCancel={cancel} />
             ) : view === "history" ? (
               <History version={historyVersion} />
+            ) : view === "settings" ? (
+              <Settings
+                settings={settings}
+                onChange={changeSettings}
+                about={about}
+                aboutError={aboutError}
+                onRetryAbout={() => void loadAbout()}
+                onShortcuts={() => setDialog("shortcuts")}
+                onSetup={() => setDialog("setup")}
+              />
             ) : scan ? (
               <Library
                 scan={scan}
@@ -353,7 +434,7 @@ export default function App() {
                 groupOf={groupOf}
                 sources={sources}
                 sourceOf={sourceOf}
-                filter={filter}
+                filter={shownFilter}
                 onFilter={changeFilter}
                 showComponents={showComponents}
                 onShowComponents={(show) => {
@@ -368,6 +449,7 @@ export default function App() {
                 selected={openKey}
                 onOpen={openPackage}
                 rowRefs={rowRefs}
+                hidden={hidden}
               />
             ) : (
               <FirstScan progress={progress} scanning={scanning} error={error} onRetry={() => void rescan()} />
@@ -384,7 +466,7 @@ export default function App() {
         onOpen={openPackage}
         onClose={closeDrawer}
         onRemove={openRemoval}
-        blocked={removeKey !== null}
+        blocked={removeKey !== null || dialog !== null}
       />
       {removeKey !== null && (
         <RemoveModal
@@ -395,7 +477,20 @@ export default function App() {
           onQueued={removalQueued}
         />
       )}
+      {dialog === "setup" && (
+        <SetupDialog
+          about={about}
+          aboutError={aboutError}
+          theme={settings.theme}
+          onTheme={(theme) => changeSettings({ theme })}
+          onDone={finishSetup}
+        />
+      )}
+      {dialog === "shortcuts" && <ShortcutsDialog onClose={() => setDialog(null)} />}
       <Toasts toasts={toasts} onDismiss={dismissToast} />
+      <div className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </div>
     </>
   );
 }

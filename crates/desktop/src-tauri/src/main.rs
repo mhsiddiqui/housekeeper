@@ -4,17 +4,28 @@
 
 mod changes;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
-use housekeeper_core::history::HistoryEntry;
+use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Downloaded, FilesFrom, Host, Housekeeper, Inspection, Leftovers, Lookup, MEASURE_BUDGET, Package, RemovalPlan,
-    Scan, Selection, Shared, SourceId, SourceInfo,
+    Actor, Availability, Downloaded, FilesFrom, Host, Housekeeper, Inspection, Leftovers, Lookup, MEASURE_BUDGET,
+    Package, RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step, SystemInfo,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
+
+/// Why `steps` cannot all be carried out here: one of them is the root helper's, and it cannot be reached.
+fn helper_problem(housekeeper: &Housekeeper, steps: &[Step]) -> Option<String> {
+    if steps.iter().any(|step| step.by == Actor::Helper) {
+        housekeeper.root_helper_problem()
+    } else {
+        None
+    }
+}
 
 /// What the page talks to: Housekeeper on this machine, or why it cannot run here.
 struct Backend {
@@ -102,6 +113,8 @@ struct RemovalReview {
     /// The leftover folders a removal takes unless the user says otherwise (D38).
     preselected: Vec<usize>,
     warnings: Vec<String>,
+    /// Why a step that needs root would fail here (the root helper cannot be reached).
+    root_helper: Option<String>,
 }
 
 /// Why a removal plan cannot be carried out, as the CLI says it (D44).
@@ -148,6 +161,10 @@ async fn plan_removal(backend: State<'_, Handle>, key: String) -> Result<Removal
             leftovers: details.leftovers.clone(),
             preselected,
             warnings: details.warnings.clone(),
+            root_helper: details
+                .removal
+                .as_ref()
+                .and_then(|plan| helper_problem(housekeeper, &plan.steps)),
         };
         let number = backend.reviews().keep(Reviewed::Removal(details));
         Ok(RemovalReview {
@@ -195,6 +212,8 @@ struct FileReview {
     title: String,
     /// Why it cannot be installed; `install` refuses it.
     refusal: Option<String>,
+    /// Why a step that needs root would fail here (the root helper cannot be reached).
+    root_helper: Option<String>,
 }
 
 /// Inspects the file at `path` (absolute) and keeps its install plan for `install`.
@@ -206,18 +225,23 @@ async fn inspect_file(backend: State<'_, Handle>, path: String) -> Result<FileRe
         if !path.is_absolute() {
             return Err(format!("{} is not an absolute path", path.display()));
         }
-        let inspection = backend
-            .housekeeper()?
+        let housekeeper = backend.housekeeper()?;
+        let inspection = housekeeper
             .inspect(&path)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("{} is no installer format Housekeeper knows", path.display()))?;
         let (title, refusal) = (inspection.display_name(), inspection.refusal());
+        let root_helper = inspection
+            .install
+            .as_ref()
+            .and_then(|plan| helper_problem(housekeeper, &plan.steps));
         let review = backend.reviews().keep(Reviewed::Install(Box::new(inspection.clone())));
         Ok(FileReview {
             review,
             inspection,
             title,
             refusal,
+            root_helper,
         })
     })
     .await
@@ -233,6 +257,71 @@ fn install(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
         return Err(format!("{} cannot be installed: {why}", inspection.display_name()));
     }
     backend.changes.queue(Reviewed::Install(inspection), Vec::new())
+}
+
+/// One source of this system, and whether it is here.
+#[derive(Serialize)]
+struct SourceAvailability {
+    info: SourceInfo,
+    availability: Availability,
+}
+
+/// What the first-run setup and Settings show about Housekeeper on this computer.
+#[derive(Serialize)]
+struct About {
+    version: &'static str,
+    system: SystemInfo,
+    sources: Vec<SourceAvailability>,
+    /// Why steps that need root cannot run here; `None` when they can.
+    root_helper: Option<String>,
+    files: KeptFiles,
+}
+
+/// Housekeeper's version, the system, which sources are here, whether the root helper can be reached, and where
+/// Housekeeper keeps its files. Reads no package database.
+#[tauri::command]
+async fn about(backend: State<'_, Handle>) -> Result<About, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        Ok(About {
+            version: env!("CARGO_PKG_VERSION"),
+            system: housekeeper.system().clone(),
+            sources: housekeeper
+                .probe()
+                .into_iter()
+                .map(|(info, availability)| SourceAvailability { info, availability })
+                .collect(),
+            root_helper: housekeeper.root_helper_problem(),
+            files: housekeeper.kept_files(),
+        })
+    })
+    .await
+}
+
+/// How many icons one call answers, so a page cannot make the backend read without end.
+const ICONS_PER_CALL: usize = 512;
+
+/// The icons named (icon-theme names or absolute paths, as launchers give them) that were found, as `data:` URIs.
+#[tauri::command]
+async fn icons(backend: State<'_, Handle>, names: Vec<String>) -> Result<HashMap<String, String>, String> {
+    if names.len() > ICONS_PER_CALL {
+        return Err(format!("ask for at most {ICONS_PER_CALL} icons at a time"));
+    }
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let base64 = base64::engine::general_purpose::STANDARD;
+        Ok(names
+            .into_iter()
+            .filter_map(|name| {
+                let icon = housekeeper.icon(&name)?;
+                let uri = format!("data:{};base64,{}", icon.media_type, base64.encode(&icon.bytes));
+                Some((name, uri))
+            })
+            .collect())
+    })
+    .await
 }
 
 /// Every change asked for since the app started, oldest first.
@@ -297,7 +386,9 @@ fn main() -> Result<(), tauri::Error> {
             install,
             tasks,
             cancel_task,
-            history
+            history,
+            about,
+            icons
         ])
         .run(tauri::generate_context!())
 }

@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type {
+  About,
   Downloaded,
   FileReview,
   HistoryEntry,
@@ -79,6 +80,16 @@ export function history(): Promise<HistoryEntry[]> {
 /** Calls `cb` with a task each time its state changes. */
 export function onTask(cb: (task: Task) => void): Promise<UnlistenFn> {
   return listen<Task>("task", (event) => cb(event.payload));
+}
+
+/** Housekeeper's version, this computer, its sources, the root helper and Housekeeper's own files. Quick. */
+export function about(): Promise<About> {
+  return invoke<About>("about");
+}
+
+/** `data:` URIs for the icon names or paths it found (at most 512 names per call); names not found are absent. */
+export function icons(names: string[]): Promise<Record<string, string>> {
+  return invoke<Record<string, string>>("icons", { names });
 }
 
 /** Calls `cb` as files are dragged over the window and dropped on it. */

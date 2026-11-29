@@ -9,10 +9,10 @@ export interface Toast {
 /** How long a toast stays, in milliseconds. */
 const TOAST_MS = 7000;
 
-/** Short notes in the corner that go away on their own; screen readers announce them. */
+/** Short notes in the corner that go away on their own; the page's one status region announces what they say. */
 export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
   return (
-    <div className="toasts" role="status" aria-live="polite">
+    <div className="toasts">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}

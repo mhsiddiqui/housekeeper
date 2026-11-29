@@ -19,6 +19,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+base64 = "0.23"
 housekeeper-core = { path = "../../core" }
 housekeeper-platform = { path = "../../platform" }
 serde = { version = "1", features = ["derive"] }

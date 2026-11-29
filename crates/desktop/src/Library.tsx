@@ -1,10 +1,12 @@
 import type { ReactNode, RefObject } from "react";
 import {
+  countBySource,
   displayName,
   formatDate,
   formatSize,
   isCommandLineOnly,
   knownSize,
+  packageIcon,
   packageKey,
   relativeTime,
   type SortKey,
@@ -44,12 +46,13 @@ interface Props {
   selected: string | null;
   onOpen: (key: string) => void;
   rowRefs: RefObject<(HTMLButtonElement | null)[]>;
+  /** Sources hidden in Settings: their problems are not listed here either. */
+  hidden: ReadonlySet<string>;
 }
 
 export function Library(props: Props) {
   const { scan, shown, rows, sources, filter, onFilter } = props;
-  const counts = new Map<string, number>();
-  for (const pkg of shown) counts.set(pkg.source, (counts.get(pkg.source) ?? 0) + 1);
+  const counts = countBySource(shown);
   const size = knownSize(shown);
 
   return (
@@ -63,7 +66,7 @@ export function Library(props: Props) {
           with rpm-ostree, which applies after a restart.
         </div>
       )}
-      <Problems scan={scan} />
+      <Problems scan={scan} hidden={props.hidden} />
       <div className="stats">
         <div className="stat">
           <b>{shown.length}</b>
@@ -173,7 +176,7 @@ function Header() {
 
 function StaleNote({ stale, scanning, sourceOf }: { stale: Stale; scanning: boolean; sourceOf: (id: string) => SourceInfo }) {
   return (
-    <div className="callout info" role="status">
+    <div className="callout info">
       Showing the scan from {relativeTime(stale.savedAt, Date.now() / 1000)}.{scanning && " Refreshing…"}
       {stale.changed.length > 0 && (
         <> Changed since then: {stale.changed.map((id) => sourceOf(id).label).join(", ")}.</>
@@ -195,10 +198,11 @@ function ScanError({ error, scanning, onRetry }: { error: string; scanning: bool
   );
 }
 
-/** Sources that failed, their warnings, and the scan's own warnings. */
-function Problems({ scan }: { scan: Scan }) {
+/** Sources that failed, their warnings, and the scan's own warnings; sources hidden in Settings say nothing. */
+function Problems({ scan, hidden }: { scan: Scan; hidden: ReadonlySet<string> }) {
   const lines: string[] = [];
   for (const source of scan.sources) {
+    if (hidden.has(source.id)) continue;
     if (source.status.state === "failed") lines.push(`${source.label}: ${source.status.error}`);
     if (source.status.state === "ok")
       for (const warning of source.status.warnings ?? []) lines.push(`${source.label}: ${warning}`);
@@ -239,17 +243,17 @@ interface RowProps {
 function Row({ pkg, source, twice, cursor, selected, onFocus, onOpen, buttonRef }: RowProps) {
   const name = displayName(pkg);
   const kindShown = pkg.kind === "runtime" || pkg.kind === "library" || pkg.kind === "component";
+  // Its accessible name is its text, as shown: the app, its pills, ID, source, version, size, scope and date.
   return (
     <button
       type="button"
       ref={buttonRef}
       className={`tr row${cursor ? " cursor" : ""}${selected ? " selected" : ""}`}
-      aria-label={`${name}, ${source.label}${pkg.version ? `, version ${pkg.version}` : ""}`}
       onFocus={onFocus}
       onClick={onOpen}
     >
       <span className="app-cell">
-        <Tile name={name} />
+        <Tile name={name} icon={packageIcon(pkg)} />
         <span className="app-text">
           <span className="app-name">
             <span className="title">{name}</span>

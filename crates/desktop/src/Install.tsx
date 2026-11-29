@@ -2,8 +2,8 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, typ
 import { downloads as listDownloads, errorMessage, inspectFile, install, onDragDrop } from "./api";
 import { fitText } from "./changes";
 import { formatDate, formatSize } from "./library";
-import { Busy, CodeSpans, ListCallout, SourceBadge, Tile } from "./parts";
-import { PackageList, StepList } from "./Plan";
+import { Busy, CodeSpans, ListCallout, RootHelperWarning, SourceBadge, Tile } from "./parts";
+import { PackageList, Simulated, StepList } from "./Plan";
 import type { Downloaded, FileReview, Task } from "./types";
 
 type Phase =
@@ -124,7 +124,7 @@ export function Install({ onQueued, version }: { onQueued: (task: Task) => void;
             <div className="big" aria-hidden="true">
               ⇣
             </div>
-            <h3>{dragging ? "Let go to read it" : "Drop an installer here"}</h3>
+            <h2>{dragging ? "Let go to read it" : "Drop an installer here"}</h2>
             <div className="muted">
               Housekeeper reads it and shows what installing it would do. Nothing changes until you choose Install.
             </div>
@@ -217,10 +217,10 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack }
       <div className="plan-head">
         <Tile name={review.title} />
         <div>
-          <h3 ref={headingRef} tabIndex={-1}>
+          <h2 ref={headingRef} tabIndex={-1}>
             {review.title}
             {pkg?.version && <span className="ver"> {pkg.version}</span>}
-          </h3>
+          </h2>
           {inspection.source && <SourceBadge source={inspection.source} />}
         </div>
       </div>
@@ -247,10 +247,20 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack }
           <StepList steps={plan.steps.map((step) => ({ step }))} label="Steps, in order" />
           {plan.simulation && (
             <>
-              <PackageList title={`${plan.simulation.by} would install`} packages={plan.simulation.installs} />
+              <PackageList
+                title={<Simulated by={plan.simulation.by} what="would install" />}
+                packages={plan.simulation.installs}
+              />
               <PackageList title="Needed from your repositories" packages={plan.simulation.needs} />
-              <PackageList title={`${plan.simulation.by} would remove`} packages={plan.simulation.removes} />
-              <ListCallout tone="err" title={`${plan.simulation.by} refuses`} items={plan.simulation.refused ?? []} />
+              <PackageList
+                title={<Simulated by={plan.simulation.by} what="would remove" />}
+                packages={plan.simulation.removes}
+              />
+              <ListCallout
+                tone="err"
+                title={<Simulated by={plan.simulation.by} what="refuses" />}
+                items={plan.simulation.refused ?? []}
+              />
             </>
           )}
           {(plan.cautions ?? []).map((caution, index) => (
@@ -262,6 +272,7 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack }
         </>
       )}
       <ListCallout tone="warn" title="Worth knowing" items={inspection.warnings} />
+      <RootHelperWarning reason={review.root_helper} />
       {error && (
         <div className="callout err" role="alert">
           <b>It was not queued.</b> {error}

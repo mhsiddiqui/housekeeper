@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import logo from "../src-tauri/icons/icon-small.svg";
-import { formatSize, sizeBySource, sourceColour, type SourceFilter } from "./library";
+import { countBySource, formatSize, sizeBySource, sourceColour, type SourceFilter } from "./library";
 import { SourceDot } from "./parts";
 import type { Package, SourceInfo, SystemInfo } from "./types";
 
 /** The page's views; the Library is the one with the drawer. */
-export type View = "library" | "install" | "activity" | "history";
+export type View = "library" | "install" | "activity" | "history" | "settings";
 
 interface Props {
   system: SystemInfo | null;
@@ -25,8 +25,7 @@ interface Props {
 
 export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter, view, onView, activeTasks }: Props) {
   const library = view === "library";
-  const counts = new Map<string, number>();
-  for (const pkg of shown) counts.set(pkg.source, (counts.get(pkg.source) ?? 0) + 1);
+  const counts = countBySource(shown);
   const sizes = sizeBySource(shown);
   let total = 0;
   for (const bytes of sizes.values()) total += bytes;
@@ -87,18 +86,28 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter, vi
           <circle cx="12" cy="12" r="9" />
           <path d="M12 7v5l3 2" />
         </NavItem>
+        <NavItem label="Settings" current={view === "settings"} onClick={() => onView("settings")}>
+          <circle cx="12" cy="12" r="3" />
+          <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1" />
+        </NavItem>
       </nav>
       {system && (
         <div className="sidebar-foot">
           <div className="name">{system.name}</div>
           <div>{[system.family, system.image_based ? "image-based" : null, system.arch].filter(Boolean).join(" · ")}</div>
           {total > 0 && (
-            <div className="bar">
+            <div
+              className="bar"
+              role="img"
+              aria-label={`Disk used by source: ${[...sizes]
+                .map(([id, bytes]) => `${sourceOf(id).label} ${formatSize(bytes)}`)
+                .join(", ")}`}
+            >
               {[...sizes].map(([id, bytes]) => (
                 <i
                   key={id}
                   title={`${sourceOf(id).label}: ${formatSize(bytes)}`}
-                  style={{ width: `${(bytes / total) * 100}%`, background: sourceColour(sourceOf(id)) }}
+                  style={{ width: `${(bytes / total) * 100}%`, "--src": sourceColour(sourceOf(id)) } as CSSProperties}
                 />
               ))}
             </div>
