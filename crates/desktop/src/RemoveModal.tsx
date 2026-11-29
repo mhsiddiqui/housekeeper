@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { errorMessage, planRemoval, remove } from "./api";
 import { filesText, LEFTOVER_KIND_TEXT, leftoverSize, listText, TIER_TEXT } from "./changes";
-import { displayName, packageKey } from "./library";
-import { Busy, ListCallout, SourceBadge, Tile } from "./parts";
-import { PackageList, StepList } from "./Plan";
+import { displayName, packageIcon, packageKey } from "./library";
+import { Busy, ListCallout, Modal, RootHelperWarning, SourceBadge, Tile } from "./parts";
+import { PackageList, Simulated, StepList } from "./Plan";
 import type { Package, RemovalReview, SourceInfo, Task } from "./types";
 
 /** How many of the items that need it are named before "and N more". */
@@ -30,10 +30,6 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
   const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    cancelRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
     let current = true;
     planRemoval(itemKey).then(
       (review) => {
@@ -52,6 +48,7 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
 
   const review = phase.kind === "review" ? phase.review : null;
   const title = review ? displayName(review.package) : pkg ? displayName(pkg) : itemKey;
+  const icon = review ? packageIcon(review.package) : pkg ? packageIcon(pkg) : null;
   const source = review ? review.source : pkg ? sourceOf(pkg.source) : null;
 
   const submit = async () => {
@@ -66,86 +63,66 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
     }
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!submitting) onCancel();
-  };
-
+  // Where focus goes after it closes is the caller's: the drawer may close with it.
   return (
-    <div
-      className="modal-wrap"
-      onClick={(event) => {
-        if (event.target === event.currentTarget && !submitting) onCancel();
-      }}
-    >
-      <div
-        className="modal wide"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="remove-title"
-        aria-busy={phase.kind === "planning" || submitting}
-        onKeyDown={onKeyDown}
-      >
-        <div className="modal-head">
-          <Tile name={title} />
-          <div>
-            <h3 id="remove-title">Remove {title}?</h3>
-            {source && <SourceBadge source={source} />}
-          </div>
-        </div>
-        <div className="modal-body">
-          {phase.kind === "planning" && (
-            <Busy
-              title="Planning the removal…"
-              detail="Housekeeper checks with the package manager what it would take."
-            />
-          )}
-          {phase.kind === "failed" && (
-            <div className="callout err" role="alert">
-              <b>Housekeeper could not plan the removal.</b> {phase.error}
-            </div>
-          )}
-          {review && (
-            <ReviewBody
-              review={review}
-              ticked={ticked}
-              onTick={(index, on) =>
-                setTicked((previous) => {
-                  const next = new Set(previous);
-                  if (on) next.add(index);
-                  else next.delete(index);
-                  return next;
-                })
-              }
-              disabled={submitting}
-            />
-          )}
-          {submitError && (
-            <div className="callout err" role="alert">
-              <b>It was not queued.</b> {submitError}
-            </div>
-          )}
-        </div>
-        <div className="actions">
-          <button type="button" className="btn" ref={cancelRef} onClick={onCancel} disabled={submitting}>
-            Cancel
-          </button>
-          {review && (
-            <button
-              type="button"
-              className="btn danger"
-              onClick={() => void submit()}
-              disabled={review.refusal !== null || submitting}
-              title={review.refusal ?? undefined}
-            >
-              {submitting ? "Queuing…" : "Remove"}
-            </button>
-          )}
+    <Modal labelledBy="remove-title" onClose={onCancel} busy={submitting} wide initialFocus={cancelRef} restoreFocus={false}>
+      <div className="modal-head">
+        <Tile name={title} icon={icon} />
+        <div>
+          <h2 id="remove-title">Remove {title}?</h2>
+          {source && <SourceBadge source={source} />}
         </div>
       </div>
-    </div>
+      <div className="modal-body">
+        {phase.kind === "planning" && (
+          <Busy
+            title="Planning the removal…"
+            detail="Housekeeper checks with the package manager what it would take."
+          />
+        )}
+        {phase.kind === "failed" && (
+          <div className="callout err" role="alert">
+            <b>Housekeeper could not plan the removal.</b> {phase.error}
+          </div>
+        )}
+        {review && (
+          <ReviewBody
+            review={review}
+            ticked={ticked}
+            onTick={(index, on) =>
+              setTicked((previous) => {
+                const next = new Set(previous);
+                if (on) next.add(index);
+                else next.delete(index);
+                return next;
+              })
+            }
+            disabled={submitting}
+          />
+        )}
+        {submitError && (
+          <div className="callout err" role="alert">
+            <b>It was not queued.</b> {submitError}
+          </div>
+        )}
+      </div>
+      <div className="actions">
+        <button type="button" className="btn" ref={cancelRef} onClick={onCancel} disabled={submitting}>
+          Cancel
+        </button>
+        {review && (
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() => void submit()}
+            disabled={review.refusal !== null || submitting}
+            title={review.refusal ?? undefined}
+          >
+            {submitting ? "Queuing…" : "Remove"}
+          </button>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -186,12 +163,12 @@ function ReviewBody({ review, ticked, onTick, disabled }: BodyProps) {
           {plan.simulation && (
             <>
               <PackageList
-                title={`${plan.simulation.by} would remove`}
+                title={<Simulated by={plan.simulation.by} what="would remove" />}
                 packages={plan.simulation.removes}
               />
               <ListCallout
                 tone="err"
-                title={`${plan.simulation.by} refuses`}
+                title={<Simulated by={plan.simulation.by} what="refuses" />}
                 items={plan.simulation.refused ?? []}
               />
             </>
@@ -249,6 +226,7 @@ function ReviewBody({ review, ticked, onTick, disabled }: BodyProps) {
         </>
       )}
       <ListCallout tone="warn" title="Worth knowing" items={review.warnings} />
+      <RootHelperWarning reason={review.root_helper} />
     </>
   );
 }

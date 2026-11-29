@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: read and refresh the scan, plan and queue removals and installs (carried out only as reviewed), follow and cancel them, read the history, and hear about each as it changes. Nothing else.",
+  "description": "The main window: read and refresh the scan, plan and queue removals and installs (carried out only as reviewed), follow and cancel them, read the history, read what is installed here and where Housekeeper keeps its files, read app icons, and hear about each change as it happens. Nothing else.",
   "windows": ["main"],
   "permissions": [
     "allow-last-scan",
@@ -14,6 +14,8 @@
     "allow-tasks",
     "allow-cancel-task",
     "allow-history",
+    "allow-about",
+    "allow-icons",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

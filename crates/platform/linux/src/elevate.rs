@@ -15,8 +15,10 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(STEP_TIMEOUT.as_secs() + 15 * 
 
 pub(crate) struct Pkexec;
 
-impl RootHelper for Pkexec {
-    fn ask(&self, host: &Host, request: &HelperRequest) -> Result<HelperReply, String> {
+impl Pkexec {
+    /// How the helper is started: directly when Housekeeper runs as root, through `pkexec` otherwise; or why it cannot
+    /// be.
+    fn command(host: &Host) -> Result<Cmd, String> {
         if host.metadata(HELPER).is_none() {
             return Err(format!(
                 "Housekeeper's root helper is not installed ({HELPER}); the packages install it"
@@ -25,13 +27,23 @@ impl RootHelper for Pkexec {
         let as_root = host
             .read_to_string("/proc/self/status")
             .is_ok_and(|status| effective_uid(&status) == Some("0"));
-        let cmd = if as_root {
-            Cmd::new(HELPER)
+        if as_root {
+            Ok(Cmd::new(HELPER))
         } else if host.has_program("pkexec") {
-            Cmd::new("pkexec").arg(HELPER)
+            Ok(Cmd::new("pkexec").arg(HELPER))
         } else {
-            return Err("pkexec is not installed (it comes with polkit), so nothing can be changed as root".into());
-        };
+            Err("pkexec is not installed (it comes with polkit), so nothing can be changed as root".into())
+        }
+    }
+}
+
+impl RootHelper for Pkexec {
+    fn unavailable(&self, host: &Host) -> Option<String> {
+        Self::command(host).err()
+    }
+
+    fn ask(&self, host: &Host, request: &HelperRequest) -> Result<HelperReply, String> {
+        let cmd = Self::command(host)?;
         let input = serde_json::to_vec(request).map_err(|e| e.to_string())?;
         let output = host
             .run(&cmd.stdin(input).timeout(ASK_TIMEOUT))
@@ -111,5 +123,8 @@ mod tests {
         bare.file("/proc/self/status", "Uid:\t1000\t1000\t1000\t1000\n");
         let reason = Pkexec.ask(&bare.host(FakeRunner::new()), &request()).unwrap_err();
         assert!(reason.contains("not installed"), "{reason}");
+        assert_eq!(Pkexec.unavailable(&bare.host(FakeRunner::new())), Some(reason));
+        let host = user.host(FakeRunner::new().program("pkexec"));
+        assert_eq!(Pkexec.unavailable(&host), None, "installed, and pkexec is here");
     }
 }

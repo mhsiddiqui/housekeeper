@@ -9,6 +9,7 @@ pub mod group;
 pub mod helper;
 pub mod history;
 pub mod host;
+pub mod icon;
 mod identity;
 pub mod inspect;
 pub mod install;
@@ -37,6 +38,7 @@ pub use helper::{
     HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageInstall, PackageRemoval, RootHelper, carry_out,
 };
 pub use host::{Entry, FileType, Host};
+pub use icon::{ICON_LIMIT, Icon};
 pub use inspect::{Downloaded, FilePackage, Fit, FormatInfo, InspectError, Inspection, Recognised};
 pub use install::{FileInstaller, InstallFile, InstallPlan, InstallSimulation, InstallSimulator};
 pub use inventory::{Housekeeper, Scan, Selection, SourceReport, SourceStatus};

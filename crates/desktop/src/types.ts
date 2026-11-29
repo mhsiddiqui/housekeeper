@@ -95,6 +95,23 @@ export interface StoredScan {
   changed: string[];
 }
 
+// Settings and first-run setup (chunk 6.3).
+
+export type Availability = { state: "available"; version: string | null } | { state: "unavailable"; reason: string };
+
+/** What the backend can tell about itself and this computer without reading any package database. */
+export interface About {
+  /** Housekeeper's version. */
+  version: string;
+  system: SystemInfo;
+  /** Every source of this system, in order. */
+  sources: { info: SourceInfo; availability: Availability }[];
+  /** `null`: steps that need root can run. Otherwise why they cannot. */
+  root_helper: string | null;
+  /** Where Housekeeper keeps its own files. */
+  files: { history: string; seen: string; last_scan: string };
+}
+
 // Removing and installing (chunk 6.2). The page never sends a plan: it shows a review and carries it out by its number.
 
 /** `helper`: Housekeeper's root helper, which asks for an administrator's password. */
@@ -169,6 +186,8 @@ export interface RemovalReview {
   /** Indexes of the folders ticked by default (D38). */
   preselected: number[];
   warnings: string[];
+  /** Set when a step runs through the root helper and the helper cannot be reached: why. */
+  root_helper: string | null;
 }
 
 export interface FileFormat {
@@ -226,6 +245,8 @@ export interface FileReview {
   inspection: Inspection;
   title: string;
   refusal: string | null;
+  /** Set when a step runs through the root helper and the helper cannot be reached: why. */
+  root_helper: string | null;
 }
 
 /** Who holds a package manager's lock. */

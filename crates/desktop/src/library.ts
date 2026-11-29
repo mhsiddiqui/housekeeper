@@ -114,6 +114,37 @@ export function groupByKey(groups: AppGroup[]): Map<string, AppGroup> {
   return byKey;
 }
 
+/**
+ * The scan without the sources hidden in Settings: their packages go, and so do their copies in groups; a group left
+ * with one copy is no longer "installed more than once".
+ */
+export function withoutSources(
+  packages: Package[],
+  groups: AppGroup[],
+  hidden: ReadonlySet<string>,
+): { packages: Package[]; groups: AppGroup[] } {
+  if (hidden.size === 0) return { packages, groups };
+  const keep = (key: string) => !hidden.has(key.slice(0, key.indexOf(":")));
+  return {
+    packages: packages.filter((pkg) => !hidden.has(pkg.source)),
+    groups: groups
+      .map((group) => ({ ...group, packages: group.packages.filter(keep) }))
+      .filter((group) => group.packages.length > 1),
+  };
+}
+
+/** How many packages each source has, in first-seen order. */
+export function countBySource(packages: Package[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const pkg of packages) counts.set(pkg.source, (counts.get(pkg.source) ?? 0) + 1);
+  return counts;
+}
+
+/** The icon to show for a package: its own, otherwise its first menu entry's. */
+export function packageIcon(pkg: Package): string | null {
+  return pkg.icon ?? pkg.launchers.find((launcher) => !launcher.hidden && launcher.icon)?.icon ?? null;
+}
+
 /** The total of the known sizes, and how many packages had one. */
 export function knownSize(packages: Package[]): { bytes: number; known: number } {
   let bytes = 0;

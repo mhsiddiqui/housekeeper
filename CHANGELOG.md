@@ -21,6 +21,12 @@ the project uses [Semantic Versioning](https://semver.org/).
 - The desktop app's Activity view follows each change: waiting its turn, waiting for a busy package manager (and
   which), running, and how each step went. A change that has not started can be cancelled. Its History view lists
   every change Housekeeper made or tried, from the app or the CLI.
+- The desktop app shows apps' own icons and has a light theme as well as the dark one (or follows the system's).
+  Settings has the theme, which sources Installed shows and whether components show. Help & about has the keyboard
+  shortcuts, every `housekeeper` command, the root helper's status, this computer's sources and where Housekeeper
+  keeps its files. A welcome on first start says what it found and whether changes that need an administrator can be
+  made here. `?` lists the keyboard shortcuts.
+- A removal or install whose plan needs the root helper warns before it starts when the helper is not installed.
 - Every scan of all sources (`housekeeper list` without `--source`, `show`) is kept in
   `~/.cache/housekeeper/scan.json` for the desktop app to open on.
 

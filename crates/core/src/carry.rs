@@ -17,6 +17,9 @@ use crate::show::{Details, Lookup};
 use crate::source::SourceError;
 use crate::trash::{TrashError, trash};
 
+/// Why a system without a root helper cannot carry out steps that need root.
+const NO_HELPER: &str = "this system has no way to reach Housekeeper's root helper";
+
 /// What came of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
@@ -253,10 +256,18 @@ impl Housekeeper {
         }
     }
 
+    /// Why steps run by the root helper cannot be carried out on this machine, or `None` when they can be.
+    pub fn root_helper_problem(&self) -> Option<String> {
+        match self.platform.root_helper() {
+            None => Some(NO_HELPER.into()),
+            Some(helper) => helper.unavailable(&self.host),
+        }
+    }
+
     fn ask_helper(&self, operation: HelperOperation) -> StepOutcome {
         let Some(helper) = self.platform.root_helper() else {
             return StepOutcome::Failed {
-                reason: "this system has no way to reach Housekeeper's root helper".into(),
+                reason: NO_HELPER.into(),
             };
         };
         let request = HelperRequest {

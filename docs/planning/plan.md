@@ -76,7 +76,7 @@ source, without root and without changing anything.
 |---|---|
 | 6.1 ✅ | Tauri 2 shell, strict CSP, no remote scripts, minimal capabilities; port the mockup's Library view, which opens on the last scan and refreshes it in the background (D39). Its own Cargo workspace in `crates/desktop` with a React page built by Vite (D50); sources report a fingerprint of their database so the app names what changed since the last scan (change 0060) |
 | 6.2 ✅ | Removing an item from the app (its plan, simulation and leftovers reviewed, carried out as reviewed through the root helper where it needs root), install from file (drag and drop, or the installer files in Downloads), Activity, History views (D51, change 0061) |
-| 6.3 | First-run setup, settings, accessibility, light/dark themes |
+| 6.3 ✅ | First-run setup, settings, accessibility, light/dark themes; apps' own icons (D52, change 0062) |
 | 6.4 | Desktop app packaging (the CLI, the root helper and its polkit action are already packaged since 0.4 and 4.1): AUR `PKGBUILD`, AppImage (portable mode) |
 
 **v1 = Phases 1–6**: see every app, remove it the right way, install downloaded files.

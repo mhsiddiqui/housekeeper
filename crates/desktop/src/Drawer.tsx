@@ -5,10 +5,11 @@ import {
   formatDate,
   formatSize,
   KIND_LABELS,
+  packageIcon,
   packageKey,
   REASON_LABELS,
 } from "./library";
-import { CodeSpans, SourceBadge, Tile } from "./parts";
+import { CodeSpans, SmallIcon, SourceBadge, Tile } from "./parts";
 import type { AppGroup, Package, SourceInfo } from "./types";
 
 interface Props {
@@ -45,7 +46,7 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
   return (
     <>
       <div className={`scrim${open ? " open" : ""}`} onClick={onClose} aria-hidden="true" />
-      <aside
+      <div
         className={`drawer${open ? " open" : ""}`}
         role="dialog"
         aria-modal="true"
@@ -56,7 +57,7 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
         {pkg && (
           <>
             <div className="drawer-head">
-              <Tile name={displayName(pkg)} />
+              <Tile name={displayName(pkg)} icon={packageIcon(pkg)} />
               <div>
                 <h2 id="drawer-title">{displayName(pkg)}</h2>
                 <SourceBadge source={sourceOf(pkg.source)} />
@@ -96,7 +97,7 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
             </div>
           </>
         )}
-      </aside>
+      </div>
     </>
   );
 }
@@ -127,7 +128,7 @@ function Details({ pkg, source }: { pkg: Package; source: SourceInfo }) {
         <ul>
           {pkg.launchers.map((launcher) => (
             <li key={launcher.id}>
-              {launcher.name} <span className="dim mono">{launcher.id}</span>
+              <SmallIcon icon={launcher.icon} /> {launcher.name} <span className="dim mono">{launcher.id}</span>
               {launcher.hidden && (
                 <>
                   {" "}

@@ -65,6 +65,12 @@ pub enum HelperOperation {
 pub trait RootHelper: Send + Sync {
     /// The helper's reply to `request`, or why it could not be asked (not installed, authentication refused).
     fn ask(&self, host: &Host, request: &HelperRequest) -> Result<HelperReply, String>;
+
+    /// Why the helper cannot be asked at all on this machine (it is not installed, nothing can start it as root), or
+    /// `None` when it can. Asks nothing and changes nothing.
+    fn unavailable(&self, _host: &Host) -> Option<String> {
+        None
+    }
 }
 
 /// The effective user ID in a Linux `/proc/<pid>/status`: the second number of its `Uid:` line (real, effective, saved,

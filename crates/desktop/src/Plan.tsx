@@ -1,6 +1,8 @@
 // The steps of a plan, before or after they ran: the removal review, the file review, Activity and History.
 
+import type { ReactNode } from "react";
 import { describeStep, stepOutcomeText } from "./changes";
+import { CodeSpans } from "./parts";
 import type { Step, StepOutcome } from "./types";
 
 const OUTCOME_MARK: Record<StepOutcome["state"], string> = { done: "✓", failed: "✕", skipped: "–" };
@@ -32,7 +34,7 @@ export function StepList({ steps, label }: { steps: { step: Step; outcome?: Step
 }
 
 /** What a package manager said the change takes, in a short labelled mono list. */
-export function PackageList({ title, packages }: { title: string; packages: string[] | undefined }) {
+export function PackageList({ title, packages }: { title: ReactNode; packages: string[] | undefined }) {
   if (!packages || packages.length === 0) return null;
   return (
     <>
@@ -42,6 +44,15 @@ export function PackageList({ title, packages }: { title: string; packages: stri
           <div key={name}>{name}</div>
         ))}
       </div>
+    </>
+  );
+}
+
+/** `by` ("`apt-get --simulate remove`"), with its command shown as code, then `what` ("would remove"). */
+export function Simulated({ by, what }: { by: string; what: string }) {
+  return (
+    <>
+      <CodeSpans text={by} /> {what}
     </>
   );
 }

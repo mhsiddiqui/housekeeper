@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { formatSize, groupsWithShown, libraryRows, type LibraryOptions } from "./library";
+import {
+  countBySource,
+  formatSize,
+  groupsWithShown,
+  libraryRows,
+  packageIcon,
+  withoutSources,
+  type LibraryOptions,
+} from "./library";
 import type { AppGroup, Package } from "./types";
 
 function pkg(source: string, id: string, fields: Partial<Package> = {}): Package {
@@ -130,6 +138,47 @@ describe("installed more than once", () => {
     const mixed: AppGroup[] = [{ name: "Foo", packages: ["dpkg:libfoo", "snap:firefox"], shared: [] }];
     const options: LibraryOptions = { ...defaults, filter: { kind: "twice" } };
     expect(ids(libraryRows(packages, mixed, options, label))).toEqual(["firefox", "libfoo"]);
+  });
+});
+
+describe("sources hidden in Settings", () => {
+  const packages = [
+    pkg("flatpak", "org.mozilla.firefox", { title: "Firefox" }),
+    pkg("snap", "firefox", { title: "Firefox" }),
+    pkg("snap", "spotify"),
+    pkg("dpkg", "vim"),
+  ];
+  const groups: AppGroup[] = [
+    { name: "Firefox", packages: ["flatpak:org.mozilla.firefox", "snap:firefox"], shared: [] },
+  ];
+  const visible = withoutSources(packages, groups, new Set(["snap"]));
+
+  it("drops the source's items from the rows and the counts", () => {
+    expect(ids(libraryRows(visible.packages, visible.groups, defaults, label))).toEqual(["org.mozilla.firefox", "vim"]);
+    expect([...countBySource(visible.packages)]).toEqual([
+      ["flatpak", 1],
+      ["dpkg", 1],
+    ]);
+  });
+
+  it("no longer counts an app as installed twice when its other copy is hidden", () => {
+    expect(groupsWithShown(visible.groups, visible.packages, false)).toEqual([]);
+    const options: LibraryOptions = { ...defaults, filter: { kind: "twice" } };
+    expect(libraryRows(visible.packages, visible.groups, options, label)).toEqual([]);
+  });
+
+  it("changes nothing when no source is hidden", () => {
+    expect(withoutSources(packages, groups, new Set())).toEqual({ packages, groups });
+  });
+});
+
+describe("icons", () => {
+  it("uses the first shown menu entry's icon when the package has none", () => {
+    const launcher = { id: "a.desktop", name: "A", icon: "a-icon", path: "/a.desktop", program: null, hidden: false };
+    const hidden = { ...launcher, id: "b.desktop", icon: "b-icon", hidden: true };
+    expect(packageIcon(pkg("dpkg", "a", { launchers: [hidden, launcher] }))).toBe("a-icon");
+    expect(packageIcon(pkg("dpkg", "a", { icon: "own", launchers: [launcher] }))).toBe("own");
+    expect(packageIcon(pkg("dpkg", "a", { launchers: [hidden] }))).toBeNull();
   });
 });
 

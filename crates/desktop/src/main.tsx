@@ -1,7 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { applyTheme, browserStore, readSettings } from "./settings";
 import "./styles.css";
+
+// Before anything renders, so the first frame already has the chosen theme.
+applyTheme(readSettings(browserStore()).theme);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
