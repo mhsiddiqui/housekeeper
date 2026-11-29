@@ -61,12 +61,63 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --all-features --no-deps --locked
 
-  # Security advisories, licences and dependency sources (deny.toml).
+  # Security advisories, licences and dependency sources (deny.toml), for both workspaces.
   dependencies:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: crates/desktop/src-tauri/Cargo.toml
+
+  # The desktop app (crates/desktop): its own Cargo workspace and lock file, a React page built by Vite, and WebKitGTK
+  # to build against (D50). Ends with the release build, which embeds the built page in the binary.
+  desktop:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: crates/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/desktop/src-tauri
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/desktop/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # What ships inside the app; build tools only run here.
+      - run: npm audit --omit=dev --audit-level=moderate
+      - run: cargo fmt --check
+        working-directory: crates/desktop/src-tauri
+      - run: cargo clippy --all-targets --locked
+        working-directory: crates/desktop/src-tauri
+      - run: cargo test --locked
+        working-directory: crates/desktop/src-tauri
+      - run: npm run tauri -- build --no-bundle -- --locked
+
+  # The oldest Rust the desktop app promises to build with (`rust-version` in crates/desktop/src-tauri/Cargo.toml).
+  desktop-msrv:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: crates/desktop/src-tauri
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@1.92
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/desktop/src-tauri
+      - run: cargo check --all-targets --locked
 
   packages:
     uses: ./.github/workflows/packages.yml
@@ -75,7 +126,7 @@ jobs:
   # `packages`) succeeded. Failed, cancelled or skipped jobs make it red, so the ruleset never needs the matrix names.
   ci-ok:
     if: always()
-    needs: [lint, test, msrv, docs, dependencies, packages]
+    needs: [lint, test, msrv, docs, dependencies, desktop, desktop-msrv, packages]
     runs-on: ubuntu-24.04
     steps:
       - name: Every job succeeded

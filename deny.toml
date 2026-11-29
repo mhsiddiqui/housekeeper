@@ -8,9 +8,21 @@ all-features = true
 yanked = "deny"
 
 [licenses]
-# Dependencies: permissive licences, all compatible with distributing Housekeeper under GPL-3.0-or-later.
-allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+# Dependencies: licences compatible with distributing Housekeeper under GPL-3.0-or-later. Permissive ones, and for the
+# desktop app's Tauri (decision D50) MPL-2.0 (`cssparser`, `selectors`; GPL-compatible through its secondary-licence
+# clause), BSD-3-Clause (`brotli`), Zlib and Apache-2.0 with the LLVM exception.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "Unicode-3.0",
+  "BSD-3-Clause",
+  "Zlib",
+  "MPL-2.0",
+]
 confidence-threshold = 0.9
+# One list for both workspaces (D50): a licence only the desktop app's dependencies use is not unused.
+unused-allowed-license = "allow"
 
 [licenses.private]
 # Housekeeper's own crates (GPL-3.0-or-later, publish = false) are not dependencies; only third-party crates are checked.
