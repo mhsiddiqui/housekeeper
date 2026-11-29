@@ -1,9 +1,9 @@
 # 0062: Settings, first-run setup, light theme and app icons in the desktop app
 
 - **Date:** 2026-11-29
-- **Branch / PR:** `feat/desktop-settings-themes`
+- **Branch / PR:** `feat/desktop-settings-themes`, #52
 - **Plan chunks:** 6.3 (see [plan](../planning/plan.md))
-- **Commits:** see the pull request
+- **Commits:** `5515d3c`, `dc681d5`, `a13c3e4`, and the commit list
 
 ## What changed
 - **Themes:** every colour the page uses is a CSS variable, in one dark set and one light set, chosen by `data-theme`
