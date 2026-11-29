@@ -3,7 +3,7 @@
 - **Date:** 2026-11-29
 - **Branch / PR:** `feat/desktop-shell`, #50
 - **Plan chunks:** 6.1 (see [plan](../planning/plan.md))
-- **Commits:** `7018494`, `75d6dd0`, `a7b5d57`, `53494f9`, `181ebae`, and the commit list
+- **Commits:** `7018494`, `75d6dd0`, `a7b5d57`, `53494f9`, `181ebae`, `ded6182`, and the commit list
 
 ## What changed
 - **Desktop app** in `crates/desktop` (decision D50, new):
