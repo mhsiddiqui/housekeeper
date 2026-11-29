@@ -432,8 +432,9 @@ one of the installer files in your Downloads, as `housekeeper inspect` and `inst
 Activity follows them and History lists every change made so far. Steps that need root use the root helper that
 Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps fail and say so,
 and the app warns before you start one. On first start it says what it found on this computer and whether that
-helper is ready. Settings has the theme (follow the system, dark or light), which sources Installed shows, and where
-Housekeeper keeps its files; `?` lists the keyboard shortcuts.
+helper is ready. Settings has the theme (follow the system, dark or light) and which sources Installed shows; Help &
+about has the keyboard shortcuts (`?` anywhere), the command line, this computer's sources and where Housekeeper keeps
+its files.
 
 ## Roadmap
 The [build plan](docs/planning/plan.md) has the details. Done: the inventory, identity and ownership (`who`, `show`,

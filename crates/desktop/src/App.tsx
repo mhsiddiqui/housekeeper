@@ -30,6 +30,7 @@ import {
 import { RemoveModal } from "./RemoveModal";
 import { browserStore, followTheme, readSettings, writeSetting, type Settings as SettingsValues } from "./settings";
 import { Settings } from "./Settings";
+import { Help } from "./Help";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
 import type { About, Package, Scan, SourceInfo, SourceReport, Task } from "./types";
@@ -418,7 +419,12 @@ export default function App() {
                 about={about}
                 aboutError={aboutError}
                 onRetryAbout={() => void loadAbout()}
-                onShortcuts={() => setDialog("shortcuts")}
+              />
+            ) : view === "help" ? (
+              <Help
+                about={about}
+                aboutError={aboutError}
+                onRetryAbout={() => void loadAbout()}
                 onSetup={() => setDialog("setup")}
               />
             ) : scan ? (

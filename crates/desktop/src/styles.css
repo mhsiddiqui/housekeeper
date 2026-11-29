@@ -274,6 +274,14 @@ select.sel { background: var(--panel); border: 1px solid var(--control); border-
 .src-cols { columns: 2 320px; column-gap: 28px; }
 .src-cols li { break-inside: avoid; }
 @media (max-width: 900px) { .set-cols { grid-template-columns: minmax(0, 1fr); } }
+.set-stack { display: flex; flex-direction: column; gap: 14px; max-width: 760px; }
+.set-stack .card h2 { margin-bottom: 10px; }
+.cli-list { margin: 10px 0 0; }
+.cli-list > div { display: grid; grid-template-columns: minmax(0, 300px) 1fr; gap: 4px 16px; padding: 6px 0; border-top: 1px solid var(--line); }
+.cli-list > div:first-child { border-top: 0; }
+.cli-list dt { font-size: 12.5px; }
+.cli-list dd { margin: 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 900px) { .cli-list > div { grid-template-columns: minmax(0, 1fr); } }
 .choice { border: 0; margin: 0 0 10px; padding: 0; min-width: 0; }
 .choice legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .chk-row { display: flex; gap: 16px; flex-wrap: wrap; }

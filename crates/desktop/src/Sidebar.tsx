@@ -5,7 +5,7 @@ import { SourceDot } from "./parts";
 import type { Package, SourceInfo, SystemInfo } from "./types";
 
 /** The page's views; the Library is the one with the drawer. */
-export type View = "library" | "install" | "activity" | "history" | "settings";
+export type View = "library" | "install" | "activity" | "history" | "settings" | "help";
 
 interface Props {
   system: SystemInfo | null;
@@ -89,6 +89,11 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter, vi
         <NavItem label="Settings" current={view === "settings"} onClick={() => onView("settings")}>
           <circle cx="12" cy="12" r="3" />
           <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1" />
+        </NavItem>
+        <NavItem label="Help & about" current={view === "help"} onClick={() => onView("help")}>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6" />
+          <path d="M12 17h.01" />
         </NavItem>
       </nav>
       {system && (

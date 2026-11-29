@@ -9,21 +9,23 @@
 - **Themes:** every colour the page uses is a CSS variable, in one dark set and one light set, chosen by `data-theme`
   on `<html>`. "Follow system" follows `prefers-color-scheme` live. The saved theme is applied in `main.tsx` before
   the first render.
-- **Settings view** (sidebar, gear icon):
+- **Settings view** (sidebar, gear icon), only what can be changed:
   - Appearance: follow system, dark or light.
   - Installed list:
     - Components can be shown by default.
     - Each available source has a checkbox for showing it in Installed. A hidden source drops out of the counts,
       chips, table, stats and "installed twice", but it is still scanned and still shows in Activity and History.
-  - Safety and privacy (facts), with the root helper's status.
-  - This computer: the system and every source, available or not and why.
-  - Files Housekeeper keeps.
-  - The CLI commands.
-  - Help: shortcuts, run setup again, and the version.
-  - Layout: two stacks of cards of about equal height (Appearance, Installed list, Help; Safety and privacy, Files,
-    Command line), then "This computer" across the width with its sources in two columns. Below 900 px everything is
-    one column. A plain grid left a gap beside every short card.
+  - The two cards are stacked in one column (at most 760 px wide); side by side, the short one left a gap.
   - Settings live in `localStorage`; unreadable values fall back to the defaults (`settings.ts`).
+- **Help & about view** (sidebar, below Settings), what there is to read:
+  - Keyboard shortcuts, on the page (the same list as the `?` dialog).
+  - Getting started: show the welcome again, and the version.
+  - Safety and privacy (facts), with the root helper's status.
+  - Files Housekeeper keeps.
+  - Command line: every `housekeeper` command with what it is for, `--json` on all of them, and `--help`.
+  - This computer: the system and every source, available or not and why, in two columns.
+  - Layout: two stacks of cards of about equal height, then the command line and this computer across the width.
+    Below 900 px everything is one column.
 - **First-run setup:** shown until done. It covers:
   - what Housekeeper does;
   - what it found on this system;
@@ -31,7 +33,7 @@
   - privacy;
   - the theme.
 
-  It can be run again from Settings.
+  It can be shown again from Help & about.
 - **Keyboard shortcuts dialog:** `?`. `/` now focuses search from every view.
 - **App icons:**
   - Each icon name is asked of the backend once, in batches of at most 512, and kept for the session (`icons.ts`).

@@ -81,14 +81,36 @@ export function SetupDialog({ about, aboutError, theme, onTheme, onDone }: Setup
   );
 }
 
-const SHORTCUTS: [string[], string][] = [
+/** The keyboard shortcuts the page has: the keys (any of them) and what they do. */
+export const SHORTCUTS: [string[], string][] = [
   [["/"], "Search installed apps"],
   [["j", "↓"], "Next app in Installed"],
   [["k", "↑"], "Previous app in Installed"],
   [["Enter"], "Open the details of the current app"],
   [["Esc"], "Close the details or a dialog"],
-  [["?"], "Show this list"],
+  [["?"], "Show the keyboard shortcuts"],
 ];
+
+/** Each shortcut and what it does, as the shortcuts dialog and Help & about show them. */
+export function ShortcutList({ shortcuts }: { shortcuts: [string[], string][] }) {
+  return (
+    <dl className="keys">
+      {shortcuts.map(([keys, what]) => (
+        <div className="kbd-row" key={what}>
+          <dt>{what}</dt>
+          <dd>
+            {keys.map((key, index) => (
+              <span key={key}>
+                {index > 0 && " or "}
+                <kbd>{key}</kbd>
+              </span>
+            ))}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 /** The keyboard shortcuts the page has. */
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
@@ -98,21 +120,7 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
         <h2 id="keys-title">Keyboard shortcuts</h2>
       </div>
       <div className="modal-body">
-        <dl className="keys">
-          {SHORTCUTS.map(([keys, what]) => (
-            <div className="kbd-row" key={what}>
-              <dt>{what}</dt>
-              <dd>
-                {keys.map((key, index) => (
-                  <span key={key}>
-                    {index > 0 && " or "}
-                    <kbd>{key}</kbd>
-                  </span>
-                ))}
-              </dd>
-            </div>
-          ))}
-        </dl>
+        <ShortcutList shortcuts={SHORTCUTS} />
         <p className="dim note">Every control can also be reached with Tab.</p>
       </div>
       <div className="actions">
