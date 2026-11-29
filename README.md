@@ -13,7 +13,8 @@ It is a front door to the native tools, not a replacement for them: it reads wha
 changes something, it asks them to do it.
 
 > **Status:** early development. Housekeeper lists software, removes it, and installs downloaded package files,
-> Flatpak and Snap files and AppImages. The desktop app is next; see the [build plan](docs/planning/plan.md).
+> Flatpak and Snap files and AppImages. The desktop app is being built: so far it lists what is installed, built from
+> source (see [Build from source](#build-from-source)); see the [build plan](docs/planning/plan.md).
 
 ## Why
 Linux software arrives through many channels, and each keeps its own list. `apt list --installed` knows nothing about
@@ -248,14 +249,17 @@ done:     as you: move /home/me/.cache/housekeeper to the Trash
   item's own install folder (nvm's `export NVM_DIR="$HOME/.nvm"`). They are not edited yet; remove them by hand.
 
 ### What Housekeeper keeps
-Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`), and nothing leaves
-the computer:
+Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and one in
+`~/.cache/housekeeper` (or `$XDG_CACHE_HOME/housekeeper`), and nothing leaves the computer:
 
 - `history.jsonl`: every change it carried out or tried, with each step and how it went. `housekeeper history` lists
   them (`--json` prints them whole).
 - `seen.jsonl`: every item a scan found (its ID, name, AppStream and menu-entry IDs) with when it was first and last
   seen. Each `list` or `show` refreshes it. An item that is no longer installed stays with its last date, so that the
   folders it left behind can still be named after it was removed some other way; one not seen for a year is dropped.
+- `scan.json`: the last scan of every source, which the desktop app shows at once when it starts while it scans
+  again. Each `list` (without `--source`) or `show` replaces it, and so does the app's own scan. Nothing that changes
+  the system uses it; deleting it is harmless.
 
 ### Who installed this?
 `housekeeper who` takes a command on your `PATH` or a path to a file, follows its symlinks, and names the source
@@ -378,8 +382,9 @@ which keeps the groups it shows and their installs.
   does nothing else.
 - **Housekeeper deletes nothing itself.** Packages are removed by their own tool (apt, dnf, Flatpak, npm…), and
   leftover folders and AppImages go to the Trash, where you can restore them. Housekeeper writes only its own files in
-  `~/.local/state/housekeeper`: the history of every change and the record of items each scan saw; and, while it
-  installs a package file, the root helper's copy of it in `/var/cache/housekeeper`, removed afterwards.
+  `~/.local/state/housekeeper` (the history of every change and the record of items each scan saw) and
+  `~/.cache/housekeeper` (the last scan); and, while it installs a package file, the root helper's copy of it in
+  `/var/cache/housekeeper`, removed afterwards.
 - **Nothing leaves the machine.** Housekeeper makes no network connections, and has no account and no telemetry.
 
 ## Supported distributions
@@ -405,6 +410,20 @@ cargo build --release -p housekeeper-cli
 `scripts/package.sh` builds the same static packages as a release (it needs the `x86_64-unknown-linux-musl` Rust
 target and [nfpm](https://nfpm.goreleaser.com)). Running the checks and contributing are described in
 [CONTRIBUTING.md](CONTRIBUTING.md).
+
+The desktop app is not packaged yet. To try it you need Rust 1.92 or newer, Node.js 22 and WebKitGTK's development
+files (`sudo apt install libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu):
+
+```sh
+cd crates/desktop
+npm ci
+npm run tauri build -- --no-bundle
+./src-tauri/target/release/housekeeper-desktop
+```
+
+It opens on the list of everything installed, the same as `housekeeper list`: search, filters by source, sorting, and
+the details of each item. It shows the last scan at once and scans again in the background, naming the sources whose
+package database changed since. It changes nothing yet.
 
 ## Roadmap
 The [build plan](docs/planning/plan.md) has the details. Done: the inventory, identity and ownership (`who`, `show`,

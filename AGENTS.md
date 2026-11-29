@@ -7,11 +7,12 @@ Housekeeper shows every app installed on a Linux machine, whatever installed it,
 the way its own installer intended. Rust workspace: `crates/core` (no OS knowledge), `crates/platform` (picks the OS
 crate for front ends) with one crate per operating system inside it, today `crates/platform/linux` (one `Source` per
 way software gets installed), `crates/cli` (the `housekeeper` command) and `crates/helper` (the root helper, the only
-part that runs as root).
+part that runs as root). The desktop app, `crates/desktop` (a React page built by Vite, and its Tauri crate in
+`crates/desktop/src-tauri`), is its own Cargo workspace with its own lock file (D50).
 
 ## Before you start
 1. Read [docs/README.md](docs/README.md), then:
-   - [docs/architecture/README.md](docs/architecture/README.md): crates, traits and decisions D1–D49. Do not contradict
+   - [docs/architecture/README.md](docs/architecture/README.md): crates, traits and decisions D1–D50. Do not contradict
      a decision; if one must change, change it there in the same branch and say why.
    - [docs/planning/plan.md](docs/planning/plan.md): find the chunk you are working on and its status.
    - The latest records in [docs/changes/](docs/changes/README.md): what was done last and what was left open.
@@ -61,15 +62,19 @@ The full "which document to update" table is in [docs/README.md](docs/README.md#
 - **All machine access goes through `Host`**: logical absolute paths (`host.read_to_string`, `host.read_dir`, …) and
   `host.run`/`run_ok` with `Cmd` (argv only, never a shell, always a timeout). No direct `std::fs` or
   `std::process` in sources.
-- **Changes only through reviewed paths.** Housekeeper writes nothing but its own state files (`Host::write_atomic`,
-  `Host::append` under `$XDG_STATE_HOME/housekeeper`, D42); everything else it changes goes through a reviewed plan,
-  the operation queue and, for root, the helper (D4, D40, D41). Sources stay read-only.
+- **Changes only through reviewed paths.** Housekeeper writes nothing but its own files (`Host::write_atomic`,
+  `Host::append`): state under `$XDG_STATE_HOME/housekeeper` (D42) and the last scan under
+  `$XDG_CACHE_HOME/housekeeper` (D39); everything else it changes goes through a reviewed plan, the operation queue
+  and, for root, the helper (D4, D40, D41). Sources stay read-only.
 - Prefer stable machine interfaces and files over parsing human output (D1, D12). Each source reports its own failure
   instead of failing the scan (D14).
-- Rust 1.85 is the minimum (`rust-version`): no features newer than that (for example no let-chains).
+- Rust 1.85 is the minimum (`rust-version`): no features newer than that (for example no let-chains). The desktop
+  app's crate alone needs 1.92 (D50); core and the platform crates it uses stay at 1.85.
 - `clippy -D warnings` clean, `rustfmt` (max width 120), no `unwrap`/`expect` outside tests, no dead code, no TODOs.
-- New dependencies need a reason in the change record and must pass `cargo deny` (permissive, GPL-compatible
-  licences only). Housekeeper itself is GPL-3.0-or-later (D21); never copy code from GPL-incompatible projects.
+- New dependencies need a reason in the change record and must pass `cargo deny` (GPL-compatible licences listed in
+  `deny.toml`; MPL-2.0 only for what Tauri needs, D50). Housekeeper itself is GPL-3.0-or-later (D21); never copy code
+  from GPL-incompatible projects. The desktop page's npm dependencies are kept to what it needs (React and
+  `@tauri-apps/api` ship; the rest only builds and tests it) and `npm audit --omit=dev` must pass.
 - No sign-in or telemetry (D15).
 - Tests use `housekeeper_core::testing::{Fixture, FakeRunner}`; follow `crates/platform/linux/src/sources/dpkg.rs`.
 
@@ -82,6 +87,14 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo deny check
+```
+The desktop app (needs Node.js 22, and WebKitGTK: `libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu):
+```sh
+cd crates/desktop
+npm ci && npm test && npm audit --omit=dev
+(cd src-tauri && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
+cargo deny --manifest-path src-tauri/Cargo.toml --config ../../deny.toml check
+npm run tauri dev                  # run it; `npm run tauri build -- --no-bundle` for the release binary
 ```
 Packages on a real distribution (what CI does for every supported release, x86_64 and aarch64):
 ```sh

@@ -73,3 +73,4 @@ links back.
 | [0057](0057-refuse-archives-and-scripts.md) | Refuse archives, scripts and installer programs, saying why | 5.4 | #47 |
 | [0058](0058-release-0.3.0.md) | Prepare release 0.3.0 | — | #48 |
 | [0059](0059-release-0.3.0-published.md) | Release 0.3.0 published and checked | — | #49 |
+| [0060](0060-desktop-shell.md) | Start the desktop app with the Library view | 6.1 | `feat/desktop-shell` |
