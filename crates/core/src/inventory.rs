@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cache;
 use crate::group::{AppGroup, group};
 use crate::history;
 use crate::host::Host;
@@ -44,6 +45,9 @@ pub struct SourceReport {
     pub info: SourceInfo,
     pub status: SourceStatus,
     pub elapsed_ms: u64,
+    /// The source's [`fingerprint`](Source::fingerprint), read just before its packages, when it has one (D39).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,8 +111,8 @@ impl Housekeeper {
     /// Reads every selected source in parallel, then attaches each launcher of the application menu, each command a
     /// package database lists and each catalog entry to its package, derives kinds, titles, icons and AppStream IDs
     /// from them, and groups the apps installed more than once. A source that fails or panics is reported, not fatal.
-    /// The record of items seen is updated with what the scan found (D39); a record that cannot be written is a
-    /// warning.
+    /// The record of items seen is updated with what the scan found (D39), and a scan of every source is stored as the
+    /// last scan ([`last_scan`](Self::last_scan)); a record that cannot be written is a warning.
     pub fn scan(&self, selection: &Selection<'_>) -> Scan {
         self.scan_with(selection, |_, _| {})
     }
@@ -128,6 +132,12 @@ impl Housekeeper {
         if let Err(e) = history::remember(&self.host, &scan, now) {
             scan.warnings
                 .push(format!("could not update the record of installed items: {e}"));
+        }
+        if matches!(selection, Selection::All) {
+            if let Err(e) = cache::store(&self.host, &scan, now) {
+                scan.warnings
+                    .push(format!("could not store this scan for next time: {e}"));
+            }
         }
         scan
     }
@@ -175,6 +185,7 @@ impl Housekeeper {
                                 error: "internal error while reading this source".into(),
                             },
                             elapsed_ms: 0,
+                            fingerprint: None,
                         };
                         (report, Vec::new())
                     })
@@ -218,10 +229,12 @@ impl Housekeeper {
 fn scan_one(source: &dyn Source, host: &Host, all: &[Arc<dyn Source>]) -> (SourceReport, Vec<Package>) {
     let started = Instant::now();
     let info = source.info();
+    let mut fingerprint = None;
     let (status, packages) = match catch_unwind(AssertUnwindSafe(|| source.probe(host))) {
         Err(_) => (failed("internal error while probing this source"), Vec::new()),
         Ok(Availability::Unavailable { reason }) => (SourceStatus::Unavailable { reason }, Vec::new()),
         Ok(Availability::Available { version }) => {
+            fingerprint = read_fingerprint(source, host);
             let context = ScanContext::new(all);
             match catch_unwind(AssertUnwindSafe(|| source.inventory(host, &context))) {
                 Err(_) => (failed("internal error while reading this source"), Vec::new()),
@@ -241,8 +254,14 @@ fn scan_one(source: &dyn Source, host: &Host, all: &[Arc<dyn Source>]) -> (Sourc
         info,
         status,
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        fingerprint,
     };
     (report, packages)
+}
+
+/// The source's fingerprint; a source that panics while giving it has none.
+pub(crate) fn read_fingerprint(source: &dyn Source, host: &Host) -> Option<String> {
+    catch_unwind(AssertUnwindSafe(|| source.fingerprint(host))).unwrap_or(None)
 }
 
 fn failed(error: impl Into<String>) -> SourceStatus {

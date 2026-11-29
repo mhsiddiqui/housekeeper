@@ -210,6 +210,7 @@ mod tests {
             info: SourceInfo::new(source, source, SourceKind::System),
             status,
             elapsed_ms: 0,
+            fingerprint: None,
         }
     }
 

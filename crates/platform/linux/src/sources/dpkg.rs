@@ -10,6 +10,7 @@ use housekeeper_core::{
 };
 
 use super::version_line;
+use crate::files::mtime_token;
 use crate::formats::{path_arg, tab_package};
 use crate::kernel::protect_running_kernel;
 use crate::owner::{OwnerQuery, args};
@@ -24,6 +25,9 @@ ${Installed-Size}\\t${Section}\\t${Priority}\\t${Essential}\\t${Protected}\\t${b
 /// Per package: id, name, status, and the relations that make it need other packages, tab-separated.
 const RELATIONS_FORMAT: &str =
     "--showformat=${binary:Package}\\t${Package}\\t${db:Status-Abbrev}\\t${Provides}\\t${Depends}\\t${Pre-Depends}\\n";
+
+/// dpkg's database of installed packages, rewritten on every change.
+const DPKG_STATUS: &str = "/var/lib/dpkg/status";
 
 /// Packages apt marked as installed automatically (as dependencies).
 const APT_EXTENDED_STATES: &str = "/var/lib/apt/extended_states";
@@ -96,6 +100,11 @@ fn read_deb(host: &Host, path: &Path, _: &[u8]) -> Result<Option<FilePackage>, S
 }
 
 impl Source for DpkgSource {
+    /// dpkg's status file and apt's marks (the install reason).
+    fn fingerprint(&self, host: &Host) -> Option<String> {
+        mtime_token(host, &[PathBuf::from(DPKG_STATUS), PathBuf::from(APT_EXTENDED_STATES)])
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("dpkg", "Debian packages", SourceKind::System)
             .evidence("dpkg's database, through `dpkg-query --show`")
@@ -350,6 +359,7 @@ fn protection(essential: &str, protected: &str, priority: &str) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::set_mtime;
     use housekeeper_core::testing::{FakeRunner, Fixture};
 
     const LISTING: &str = "\
@@ -704,5 +714,22 @@ old-mailer\told-mailer\trc \t\tlibc6 (>= 2.17), mail-transport-agent\t
                 plan.blockers
             );
         }
+    }
+
+    #[test]
+    fn fingerprint_changes_with_the_status_file_or_apt_marks_and_is_none_without_dpkg() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        let source = DpkgSource::default();
+        assert_eq!(source.fingerprint(&host), None);
+        fixture.file(DPKG_STATUS, "Package: bash\n");
+        set_mtime(&host, DPKG_STATUS, 1_000);
+        let before = source.fingerprint(&host);
+        assert!(before.is_some());
+        set_mtime(&host, DPKG_STATUS, 2_000);
+        let after = source.fingerprint(&host);
+        assert_ne!(after, before);
+        fixture.file(APT_EXTENDED_STATES, EXTENDED_STATES);
+        assert_ne!(source.fingerprint(&host), after);
     }
 }

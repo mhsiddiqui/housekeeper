@@ -95,6 +95,11 @@ impl Host {
         self.dir_from_var("XDG_STATE_HOME", ".local/state")
     }
 
+    /// `$XDG_CACHE_HOME`, defaulting to `~/.cache`: what can be rebuilt, such as the last scan.
+    pub fn cache_home(&self) -> PathBuf {
+        self.dir_from_var("XDG_CACHE_HOME", ".cache")
+    }
+
     /// Real path of a logical path. Only for code that must hand a path to the OS (sockets, mmap).
     pub fn real_path(&self, logical: impl AsRef<Path>) -> PathBuf {
         let relative: PathBuf = logical

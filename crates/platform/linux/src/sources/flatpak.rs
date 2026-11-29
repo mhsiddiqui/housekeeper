@@ -10,6 +10,7 @@ use housekeeper_core::{
 };
 
 use super::version_line;
+use crate::files::mtime_token;
 use crate::formats::{field, nothing_inside, path_arg};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
 
@@ -23,6 +24,9 @@ const APP_RUNTIME_COLUMNS: &str = "--columns=application,arch,branch,installatio
 
 /// Where the default system installation keeps its refs.
 const SYSTEM_DIR: &str = "/var/lib/flatpak";
+
+/// The file Flatpak touches in an installation on every change.
+const CHANGED: &str = ".changed";
 
 pub struct FlatpakSource;
 
@@ -111,6 +115,19 @@ impl Source for FlatpakSource {
     /// app's XDG folders there, so the shared `~/.config` and friends are not its (packages are sandboxed).
     fn leftover_roots(&self, host: &Host) -> Vec<(PathBuf, LeftoverKind)> {
         vec![(host.home().join(".var/app"), LeftoverKind::Data)]
+    }
+
+    /// Each installation's `.changed` file, which Flatpak touches on every change, or the installation folder itself
+    /// when it has none.
+    fn fingerprint(&self, host: &Host) -> Option<String> {
+        let paths: Vec<PathBuf> = [PathBuf::from(SYSTEM_DIR), host.data_home().join("flatpak")]
+            .into_iter()
+            .map(|dir| {
+                let changed = dir.join(CHANGED);
+                if host.exists(&changed) { changed } else { dir }
+            })
+            .collect();
+        mtime_token(host, &paths)
     }
 
     fn inventory(&self, host: &Host, _: &ScanContext<'_>) -> Result<Vec<Package>, SourceError> {
@@ -302,6 +319,7 @@ fn non_empty(field: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::set_mtime;
     use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
 
     // Sizes use a no-break space between number and unit, as flatpak prints them.
@@ -588,5 +606,19 @@ org.gnome.Builder\tx86_64\tstable\tsystem\torg.gnome.Platform/x86_64/47
                 ["it is downloaded from https://dl.flathub.org/repo/, with the runtime it needs"]
             );
         }
+    }
+
+    #[test]
+    fn fingerprint_follows_the_changed_files_and_is_none_without_installations() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        assert_eq!(FlatpakSource.fingerprint(&host), None);
+        let changed = "/var/lib/flatpak/.changed";
+        fixture.file(changed, "");
+        set_mtime(&host, changed, 1_000);
+        let before = FlatpakSource.fingerprint(&host);
+        assert!(before.is_some());
+        set_mtime(&host, changed, 2_000);
+        assert_ne!(FlatpakSource.fingerprint(&host), before);
     }
 }
