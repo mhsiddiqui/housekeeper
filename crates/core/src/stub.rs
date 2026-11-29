@@ -234,6 +234,13 @@ impl Platform for TestPlatform {
     fn download_dir(&self, _: &Host) -> Option<PathBuf> {
         Some(Path::new(HOME).join("Downloads"))
     }
+    /// `<HOME>/icons/<name>.png`, `.svg` or `.xpm`, whichever exists.
+    fn icon_file(&self, host: &Host, name: &str) -> Option<PathBuf> {
+        ["png", "svg", "xpm"]
+            .iter()
+            .map(|ext| Path::new(HOME).join("icons").join(format!("{name}.{ext}")))
+            .find(|path| host.exists(path))
+    }
 }
 
 /// `path` is the `PATH`, which is also where commands are looked for.

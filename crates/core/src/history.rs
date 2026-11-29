@@ -168,10 +168,30 @@ pub fn remember(host: &Host, scan: &Scan, now: i64) -> Result<(), SourceError> {
     host.write_atomic(seen_file(host), &text)
 }
 
+/// Where Housekeeper keeps its own files (D39, D42).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFiles {
+    /// Every change it carried out or tried.
+    pub history: PathBuf,
+    /// Every item a scan found, kept after it is gone.
+    pub seen: PathBuf,
+    /// The last scan of every source; safe to delete.
+    pub last_scan: PathBuf,
+}
+
 impl Housekeeper {
     /// Every change Housekeeper carried out or tried, oldest first.
     pub fn history(&self) -> Result<Vec<HistoryEntry>, SourceError> {
         history(&self.host)
+    }
+
+    /// Where Housekeeper keeps its own files. Reads nothing.
+    pub fn kept_files(&self) -> KeptFiles {
+        KeptFiles {
+            history: history_file(&self.host),
+            seen: seen_file(&self.host),
+            last_scan: crate::cache::file(&self.host),
+        }
     }
 }
 

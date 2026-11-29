@@ -10,6 +10,7 @@ pub mod distro;
 mod elevate;
 mod files;
 mod formats;
+mod icons;
 mod kernel;
 mod lock;
 mod owner;
@@ -215,6 +216,11 @@ impl Platform for LinuxPlatform {
     /// The folder `xdg-user-dirs` names for downloads, else `~/Downloads`.
     fn download_dir(&self, host: &Host) -> Option<PathBuf> {
         xdg::download_dir(host)
+    }
+
+    /// In `hicolor` (the user's, then each XDG data directory's), then `/usr/share/pixmaps`.
+    fn icon_file(&self, host: &Host, name: &str) -> Option<PathBuf> {
+        icons::icon_file(host, name)
     }
 }
 

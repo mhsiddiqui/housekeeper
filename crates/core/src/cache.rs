@@ -19,7 +19,7 @@ pub struct StoredScan {
     pub scan: Scan,
 }
 
-fn file(host: &Host) -> PathBuf {
+pub(crate) fn file(host: &Host) -> PathBuf {
     host.cache_home().join("housekeeper").join("scan.json")
 }
 

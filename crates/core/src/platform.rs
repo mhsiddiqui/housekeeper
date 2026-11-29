@@ -108,6 +108,12 @@ pub trait Platform: Send + Sync {
     fn download_dir(&self, _host: &Host) -> Option<PathBuf> {
         None
     }
+
+    /// The image file of the icon `name` (logical, absolute): a name in the icon theme (`firefox`) or an absolute path,
+    /// as launchers give it. `None` when there is none.
+    fn icon_file(&self, _host: &Host, _name: &str) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// The absolute directories of the `PATH`, in order, without repeats.
