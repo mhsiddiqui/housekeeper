@@ -4,12 +4,22 @@
 #
 #   scripts/test-appimage.sh <dist-dir>
 #
-# Needs xvfb-run. Runs the AppImage without FUSE (APPIMAGE_EXTRACT_AND_RUN), as CI runners have none.
+# Needs xvfb-run, and the graphics and font libraries a desktop has, which AppImages leave to the system (the AppImage
+# project's exclude list: libfontconfig1 libfreetype6 libfribidi0 libharfbuzz0b libx11-6 libx11-xcb1 libxcb1 libgl1
+# libegl1 libgles2 libdrm2 libgbm1 libwayland-client0 libexpat1 on Debian and Ubuntu). Runs the AppImage without FUSE
+# (APPIMAGE_EXTRACT_AND_RUN), as CI runners have none.
 set -eu
 
 dist=$(cd "${1:?usage: test-appimage.sh <dist-dir>}" && pwd)
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
+# Fails with the app's output, also as a CI annotation (job logs need admin rights to read; annotations do not).
+fail() {
+  echo "FAIL: $*" >&2
+  if [ -n "${GITHUB_ACTIONS:-}" ] && [ -s "${log:-}" ]; then
+    printf '::error title=AppImage::%s%%0A%s\n' "$*" "$(tail -n 25 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+  fi
+  exit 1
+}
 one() { set -- $1; [ -e "$1" ] || fail "no file matching $1"; echo "$1"; }
 
 appimage=$(one "$dist/*.AppImage")

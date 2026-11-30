@@ -63,10 +63,11 @@ there the package installs the command line only. A server installed with `--no-
 command without the desktop's libraries; on a system that turns recommended packages off (as openSUSE's container
 images do), add `--recommends` to `zypper install` (or `--setopt=install_weak_deps=True` to `dnf install`) for the app.
 
-**AppImage.** `housekeeper-*-x86_64.AppImage` is the desktop app in one file, with its own libraries, for any
-distribution: `chmod +x` it and run it. It installs no root helper, so it can show everything and remove or install
-what you own (Flatpaks, npm, pipx, AppImages…), but steps that need root fail and say so unless Housekeeper's package
-is installed too.
+**AppImage.** `housekeeper-*-x86_64.AppImage` is the desktop app in one file, with WebKitGTK and GTK inside, for any
+desktop distribution: `chmod +x` it and run it. Like every AppImage it uses the system's own graphics and font
+libraries (X11 or Wayland, OpenGL, fontconfig, HarfBuzz), which every desktop has. It installs no root helper, so it
+can show everything and remove or install what you own (Flatpaks, npm, pipx, AppImages…), but steps that need root
+fail and say so unless Housekeeper's package is installed too.
 
 **Tarball.** The command is one statically linked binary, so it runs on any distribution, old or new:
 

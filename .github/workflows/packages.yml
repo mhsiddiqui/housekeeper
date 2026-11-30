@@ -157,7 +157,8 @@ jobs:
           path: dist
       - run: sh scripts/test-homebrew.sh dist
 
-  # The AppImage starts on its own, with only its own libraries and a display: a desktop with no Housekeeper package.
+  # The AppImage starts on its own, with its own libraries, a display, and the graphics and font libraries every
+  # desktop has: a desktop with no Housekeeper package.
   test-appimage:
     name: test (appimage, ${{ matrix.arch }})
     needs: build
@@ -172,7 +173,13 @@ jobs:
         with:
           name: packages-${{ matrix.arch }}
           path: dist
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends xvfb xauth
+      # The libraries AppImages leave to the system (the AppImage project's exclude list), which a CI runner, being a
+      # server, partly lacks.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth libfontconfig1 libfreetype6 libfribidi0 \
+            libharfbuzz0b libx11-6 libx11-xcb1 libxcb1 libgl1 libegl1 libgles2 libdrm2 libgbm1 libwayland-client0 \
+            libexpat1
       - run: sh scripts/test-appimage.sh dist
 
   # The AUR's PKGBUILD builds and installs from this checkout's source on Arch Linux.

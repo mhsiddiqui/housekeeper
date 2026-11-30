@@ -90,13 +90,20 @@ WebKitGTK 4.1. A container check found two such systems among the supported ones
 - **AppImage:** `scripts/test-appimage.sh` passed on this machine for the AppImage from the host build and for the
   one from the Ubuntu 22.04 build. Each started under Xvfb, was still running after 45 s, and its page had the backend
   store a scan.
+  - In CI both `test-appimage` jobs failed at first. The cause was reproduced in a bare `ubuntu:24.04` container: the
+    AppImage left `libfontconfig.so.1` and the rest of the AppImage project's exclude list to the system, and a
+    runner, being a server, lacks some of them. That list is fontconfig, freetype, fribidi, HarfBuzz, X11, xcb,
+    GL/EGL/GLES, drm, gbm, Wayland's client library and expat.
+  - The job now installs them, as a desktop has them, and the README says the AppImage uses them.
+  - With them installed, `test-appimage.sh` passed in that container.
+  - The test now also reports its output as a CI annotation, since job logs need admin rights to read.
 - **AUR:** `scripts/test-aur.sh` in an `archlinux:latest` container passed. `makepkg` built from the checkout, core's
   tests ran, it installed (the icon cache and MIME hooks ran), every library resolved, and it was removed.
 
 ## Known limits and follow-ups
 - **Not run locally:**
   - aarch64 builds and tests, which only run in CI.
-  - The AppImage on other distributions.
+  - The AppImage on other distributions than Ubuntu (host and container).
 - **No desktop app on AlmaLinux and RHEL 9 and 10:** they have no WebKitGTK 4.1. The CLI is unchanged there.
 - **The AppImage is large** because it carries WebKitGTK. It has no root helper by design (D16).
 - **AUR publishing is by hand** at release, from the maintainer's account.
