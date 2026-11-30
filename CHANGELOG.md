@@ -27,6 +27,14 @@ the project uses [Semantic Versioning](https://semver.org/).
   keeps its files. A welcome on first start says what it found and whether changes that need an administrator can be
   made here. `?` lists the keyboard shortcuts.
 - A removal or install whose plan needs the root helper warns before it starts when the helper is not installed.
+- The packages (`.deb`, `.rpm`, Arch) now hold the desktop app too, with its menu entry, metainfo for software
+  centres and its icon. apt, dnf and zypper install the WebKitGTK it needs with it, as a recommended package; on
+  Arch, install `webkit2gtk-4.1` with it. It runs on Debian 12 and newer, Ubuntu 22.04 and newer, Fedora, openSUSE
+  Leap 16 and Tumbleweed, and Arch; AlmaLinux and RHEL have no WebKitGTK 4.1, so the package gives them the command
+  line only, as before.
+- The desktop app as an AppImage for any distribution, portable: it works without installing anything, and steps
+  that need root fail and say so unless Housekeeper's package is installed too.
+- An AUR `PKGBUILD` (`packaging/aur`) that builds Housekeeper from source on Arch Linux.
 - Every scan of all sources (`housekeeper list` without `--source`, `show`) is kept in
   `~/.cache/housekeeper/scan.json` for the desktop app to open on.
 

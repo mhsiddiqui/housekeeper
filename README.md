@@ -13,8 +13,8 @@ It is a front door to the native tools, not a replacement for them: it reads wha
 changes something, it asks them to do it.
 
 > **Status:** early development. Housekeeper lists software, removes it, and installs downloaded package files,
-> Flatpak and Snap files and AppImages. The desktop app is being built: it lists, removes and installs, built from
-> source for now (see [Build from source](#build-from-source)); see the [build plan](docs/planning/plan.md).
+> Flatpak and Snap files and AppImages, from the command line or its desktop app; see the
+> [build plan](docs/planning/plan.md).
 
 ## Why
 Linux software arrives through many channels, and each keeps its own list. `apt list --installed` knows nothing about
@@ -37,15 +37,17 @@ Ubuntu does not show up as a second system.
 
 ## Install
 Download the package for your distribution from the
-[latest release](https://github.com/mhsiddiqui/housekeeper/releases/latest) and install it with your package manager:
+[latest release](https://github.com/mhsiddiqui/housekeeper/releases/latest) and install it with your package manager.
+It holds the `housekeeper` command, its root helper and the desktop app (`housekeeper-desktop`, in your application
+menu as **Housekeeper**):
 
 | Distribution | Command |
 |---|---|
 | Debian, Ubuntu, Linux Mint, Pop!_OS | `sudo apt install ./housekeeper_*_amd64.deb` |
 | Fedora, RHEL, AlmaLinux, Rocky Linux | `sudo dnf install ./housekeeper-*.x86_64.rpm` |
 | openSUSE Leap, Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./housekeeper-*.x86_64.rpm` |
-| Arch Linux, EndeavourOS, Manjaro | `sudo pacman -U ./housekeeper-*-x86_64.pkg.tar.zst` |
-| Fedora Silverblue and anything else | the tarball, see below |
+| Arch Linux, EndeavourOS, Manjaro | `sudo pacman -U ./housekeeper-*-x86_64.pkg.tar.zst`, then `sudo pacman -S --needed webkit2gtk-4.1` for the desktop app; or build it from the AUR (`packaging/aur/PKGBUILD`) |
+| Fedora Silverblue and anything else | the AppImage for the desktop app, the tarball for the command, see below |
 
 On 64-bit ARM (aarch64), take the files named `arm64` or `aarch64` instead. The packages are not signed yet; check
 what you downloaded against the release's checksums:
@@ -54,7 +56,19 @@ what you downloaded against the release's checksums:
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-**Tarball.** Every build is one statically linked binary, so it runs on any distribution, old or new:
+**The desktop app** needs WebKitGTK 4.1, which the `.deb` and `.rpm` packages recommend, so apt, dnf and zypper
+install it with them (on Arch, install `webkit2gtk-4.1` as above). It runs on Debian 12 and newer, Ubuntu 22.04 and
+newer, Fedora, openSUSE Leap 16 and Tumbleweed, and Arch. AlmaLinux and RHEL 9 and 10 have no WebKitGTK 4.1, so
+there the package installs the command line only. A server installed with `--no-install-recommends` keeps the
+command without the desktop's libraries; on a system that turns recommended packages off (as openSUSE's container
+images do), add `--recommends` to `zypper install` (or `--setopt=install_weak_deps=True` to `dnf install`) for the app.
+
+**AppImage.** `housekeeper-*-x86_64.AppImage` is the desktop app in one file, with its own libraries, for any
+distribution: `chmod +x` it and run it. It installs no root helper, so it can show everything and remove or install
+what you own (Flatpaks, npm, pipx, AppImages…), but steps that need root fail and say so unless Housekeeper's package
+is installed too.
+
+**Tarball.** The command is one statically linked binary, so it runs on any distribution, old or new:
 
 ```sh
 tar -xzf housekeeper-*-x86_64-linux.tar.gz
@@ -66,10 +80,12 @@ action, which `housekeeper remove` and `housekeeper install` use for what needs 
 for an administrator's password each time, and it does nothing but remove checked, installed packages through the
 system's own package tool, install a package file of the system's own format that is still the file you inspected,
 and move a checked file outside every home folder (an AppImage in `/opt`) to root's Trash. The tarball carries both
-files; Housekeeper uses the helper only where the packages put it, so install them there by hand to use it.
+files, and the desktop app with its menu entry and icons (`share/`); Housekeeper uses the helper only where the
+packages put it, so install them there by hand to use it.
 
 **Uninstall** the same way you installed: `sudo apt remove housekeeper`, `sudo dnf remove housekeeper`,
-`sudo zypper remove housekeeper`, `sudo pacman -R housekeeper`, or delete `~/.local/bin/housekeeper`.
+`sudo zypper remove housekeeper`, `sudo pacman -R housekeeper`, delete the AppImage, or delete
+`~/.local/bin/housekeeper`.
 
 ## Use
 ```sh
@@ -410,12 +426,12 @@ cargo build --release -p housekeeper-cli
 ./target/release/housekeeper list
 ```
 
-`scripts/package.sh` builds the same static packages as a release (it needs the `x86_64-unknown-linux-musl` Rust
-target and [nfpm](https://nfpm.goreleaser.com)). Running the checks and contributing are described in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+`scripts/build-desktop.sh` then `scripts/package.sh` build the same packages and AppImage as a release (they need
+the `x86_64-unknown-linux-musl` Rust target, [nfpm](https://nfpm.goreleaser.com), and what the desktop app needs
+below). Running the checks and contributing are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The desktop app is not packaged yet. To try it you need Rust 1.92 or newer, Node.js 22 and WebKitGTK's development
-files (`sudo apt install libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu):
+To build only the desktop app you need Rust 1.92 or newer, Node.js 22 and WebKitGTK's development files
+(`sudo apt install libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu):
 
 ```sh
 cd crates/desktop
@@ -424,28 +440,26 @@ npm run tauri build -- --no-bundle
 ./src-tauri/target/release/housekeeper-desktop
 ```
 
-It opens on the list of everything installed, the same as `housekeeper list`: search, filters by source, sorting, and
-the details of each item. It shows the last scan at once and scans again in the background, naming the sources whose
-package database changed since. "Remove…" in an item's details shows the same plan as `housekeeper remove --dry-run`
-(steps, what else would go, leftover folders to tick), and "Install from file" takes a file you drop on the window or
-one of the installer files in your Downloads, as `housekeeper inspect` and `install` would. Changes run one at a time;
-Activity follows them and History lists every change made so far. Steps that need root use the root helper that
-Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps fail and say so,
-and the app warns before you start one. On first start it says what it found on this computer and whether that
-helper is ready. Settings has the theme (follow the system, dark or light) and which sources Installed shows; Help &
-about has the keyboard shortcuts (`?` anywhere), the command line, this computer's sources and where Housekeeper keeps
-its files.
+The desktop app opens on the list of everything installed, the same as `housekeeper list`: search, filters by source,
+sorting, and the details of each item. It shows the last scan at once and scans again in the background, naming the
+sources whose package database changed since. "Remove…" in an item's details shows the same plan as `housekeeper
+remove --dry-run` (steps, what else would go, leftover folders to tick), and "Install from file" takes a file you drop
+on the window or one of the installer files in your Downloads, as `housekeeper inspect` and `install` would. Changes
+run one at a time; Activity follows them and History lists every change made so far. Steps that need root use the
+root helper that Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps
+fail and say so, and the app warns before you start one. On first start it says what it found on this computer and
+whether that helper is ready. Settings has the theme (follow the system, dark or light) and which sources Installed
+shows; Help & about has the keyboard shortcuts (`?` anywhere), the command line, this computer's sources and where
+Housekeeper keeps its files.
 
 ## Roadmap
 The [build plan](docs/planning/plan.md) has the details. Done: the inventory, identity and ownership (`who`, `show`,
 duplicates), removal planning (the way each installer intended, simulated, protected packages blocked, leftovers
 listed), removing safely (`housekeeper remove`: a root helper started through polkit, an operation queue that waits
-for busy package managers, leftovers moved to the Trash, a history), and installing downloaded files (`housekeeper
-inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why).
-Next, in order:
-
-1. **Desktop app** (v1).
-2. Updates, environment and PATH, discovery, cleanup, and a tracked terminal for install scripts.
+for busy package managers, leftovers moved to the Trash, a history), installing downloaded files (`housekeeper
+inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
+and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1). Next: updates, environment
+and PATH, discovery, cleanup, and a tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

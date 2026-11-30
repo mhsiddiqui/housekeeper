@@ -12,7 +12,7 @@ part that runs as root). The desktop app, `crates/desktop` (a React page built b
 
 ## Before you start
 1. Read [docs/README.md](docs/README.md), then:
-   - [docs/architecture/README.md](docs/architecture/README.md): crates, traits and decisions D1–D52. Do not contradict
+   - [docs/architecture/README.md](docs/architecture/README.md): crates, traits and decisions D1–D53. Do not contradict
      a decision; if one must change, change it there in the same branch and say why.
    - [docs/planning/plan.md](docs/planning/plan.md): find the chunk you are working on and its status.
    - The latest records in [docs/changes/](docs/changes/README.md): what was done last and what was left open.
@@ -98,8 +98,11 @@ npm run tauri dev                  # run it; `npm run tauri build -- --no-bundle
 ```
 Packages on a real distribution (what CI does for every supported release, x86_64 and aarch64):
 ```sh
+scripts/build-desktop.sh           # the desktop app and its AppImage, into dist-desktop/
 scripts/package.sh                 # needs the musl target and nfpm
-docker run --rm -v "$PWD:/w:ro" -w /w fedora:latest sh scripts/test-package.sh dist
+docker run --rm -v "$PWD:/w:ro" -w /w fedora:latest sh -c 'sh scripts/test-package.sh dist && sh scripts/test-desktop.sh dist'
+sh scripts/test-appimage.sh dist   # needs xvfb-run
+docker run --rm -v "$PWD:/w" -w /w archlinux:latest sh -c 'pacman -Syu --noconfirm --needed base-devel git rust nodejs npm webkit2gtk-4.1 gtk3 polkit sudo && sh scripts/test-aur.sh'
 ```
 If `cc` on your `PATH` is not the system C compiler (a wrapper script, for example), prefix Cargo commands with
 `CC=/usr/bin/cc CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/bin/cc`.

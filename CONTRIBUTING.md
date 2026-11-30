@@ -59,15 +59,25 @@ npm run tauri build -- --no-bundle     # the release binary, src-tauri/target/re
 `npm run tauri dev` starts the app with the page served by Vite, reloading as you edit.
 
 ### Packages on real distributions
-CI builds the packages ([packages.yml](.github/workflows/packages.yml)) and, inside a container per distribution and
-architecture, installs them with the native package manager, checks Housekeeper against the real package database,
-and removes them again ([scripts/test-package.sh](scripts/test-package.sh)). To reproduce one locally:
+CI builds the desktop app on Ubuntu 22.04 and the packages ([packages.yml](.github/workflows/packages.yml)) and, inside
+a container per distribution and architecture, installs them with the native package manager, checks Housekeeper
+against the real package database and removes them again ([scripts/test-package.sh](scripts/test-package.sh)), then
+installs them again with the libraries they recommend and checks the desktop app finds them all
+([scripts/test-desktop.sh](scripts/test-desktop.sh)). It also starts the AppImage on a virtual display
+([scripts/test-appimage.sh](scripts/test-appimage.sh)) and builds the AUR package from the checkout
+([scripts/test-aur.sh](scripts/test-aur.sh)). To reproduce them locally:
 
 ```sh
 rustup target add x86_64-unknown-linux-musl   # once
+scripts/build-desktop.sh                       # the desktop app and its AppImage, into dist-desktop/
 scripts/package.sh                             # needs nfpm: https://nfpm.goreleaser.com
-docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" fedora:latest sh /scripts/test-package.sh /dist
+docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" fedora:latest \
+  sh -c 'sh /scripts/test-package.sh /dist && sh /scripts/test-desktop.sh /dist'
+sh scripts/test-appimage.sh dist               # needs xvfb-run
 ```
+
+A desktop app built on a newer system than the one you test on fails `test-desktop.sh` (its glibc is too old); CI
+builds it on Ubuntu 22.04 for that reason (decision D53).
 
 ## Code
 - Read [docs/architecture/README.md](docs/architecture/README.md) first. A new way of installing software is one new
