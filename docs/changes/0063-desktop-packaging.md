@@ -3,7 +3,7 @@
 - **Date:** 2026-11-30
 - **Branch / PR:** `feat/desktop-packaging`, #53
 - **Plan chunks:** 6.4 (see [plan](../planning/plan.md)); Phase 6, the v1 desktop app, is complete
-- **Commits:** `8f80771`, `ab66a71`, `8dfc1cb`, and the commit list
+- **Commits:** `8f80771`, `ab66a71`, `8dfc1cb`, `dc1e5a9`, `ff52167`, and the commit lists
 
 ## What changed
 - **One package per format** (`packaging/nfpm.yaml`; decision D53, new). The `.deb`, `.rpm` and Arch packages hold
