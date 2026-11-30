@@ -5,8 +5,14 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.4.0 (2026-11-30)
+
+Housekeeper now has a desktop app. It shows everything installed, whatever installed it. It removes and installs
+with the same reviewed plans as the command line, and follows each change as it runs. It comes in the `.deb`, `.rpm`
+and Arch packages, as an AppImage for any distribution, and as an AUR `PKGBUILD`.
+
 ### Added
-- The desktop app's first view, built from source for now (`crates/desktop`, Tauri 2): everything installed, the same
+- The desktop app (`crates/desktop`, Tauri 2). Its Installed view shows everything installed, the same
   items as `housekeeper list`, with search, a filter per source, "installed twice", components shown on request,
   sorting by name, size, install date or source, and the details of each item (where it came from, where it lives, its
   commands and menu entries, why it is installed, its other installs). It opens at once on the last scan and scans
