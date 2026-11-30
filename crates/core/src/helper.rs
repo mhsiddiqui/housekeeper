@@ -1,11 +1,11 @@
 //! What Housekeeper's root helper does (decisions D4, D25, D31, D40, D47): one typed operation in, one reply out.
 //!
 //! The helper binary reads a [`HelperRequest`] as JSON on its standard input, hands it to [`carry_out`] and prints the
-//! [`HelperReply`]. Everything it is given is checked here: the package tool must be this system's, every package name
-//! must be a plain name the package database lists as installed, and the helper builds the command itself; a path to
-//! trash must be a plain one, no package's, and not part of the system; a package file is installed from the helper's
-//! own copy, only when the copy is the file that was inspected and a package of the system's own format. Nothing from
-//! the caller ever becomes an option or a shell string.
+//! [`HelperReply`]. Everything it is given is checked here: the package tool must be this system's (or a source's own
+//! tool that needs root, D54), every package name must be a plain name the package database lists as installed, and the
+//! helper builds the command itself; a path to trash must be a plain one, no package's, and not part of the system; a
+//! package file is installed from the helper's own copy, only when the copy is the file that was inspected and a package
+//! of the system's own format. Nothing from the caller ever becomes an option or a shell string.
 
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -140,6 +140,18 @@ pub trait PackageInstall: PackageRemoval {
     /// The command that installs the file at `file` (logical, absolute): the tool's fixed arguments, then the file's
     /// path. May read the file (whether it is signed) to pick the arguments.
     fn install_command(&self, host: &Host, file: &Path) -> Result<Vec<String>, SourceError>;
+
+    /// The name ending of a file kept beside a package file that installing it needs too (snap's `assert`: the
+    /// store's signatures). The helper copies it beside its own copy when there is one.
+    fn companion(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// A command to run before [`install_command`](Self::install_command) for the file at `file` (snap acknowledges
+    /// the signatures beside it), or `None`.
+    fn before_install(&self, _host: &Host, _file: &Path) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// Checks `request` against `platform` and carries it out on `host`.
@@ -219,16 +231,45 @@ fn trash_system_path(platform: &dyn Platform, host: &Host, path: &Path) -> Helpe
     }
 }
 
-fn remove_packages(platform: &dyn Platform, host: &Host, tool: &str, packages: &[String]) -> HelperReply {
-    let Some(removal) = platform.package_removal() else {
-        return HelperReply::refused("this system has no package tool Housekeeper can remove packages with");
-    };
-    if tool != removal.tool() {
-        return HelperReply::refused(format!(
+/// The package tool named `tool`: the system's, or a source's own that needs root (D54).
+fn removal_tool<'a>(platform: &'a dyn Platform, tool: &str) -> Result<&'a dyn PackageRemoval, String> {
+    let found = platform
+        .package_removal()
+        .into_iter()
+        .chain(platform.sources().iter().filter_map(|source| source.package_removal()))
+        .find(|removal| removal.tool() == tool);
+    match (found, platform.package_removal()) {
+        (Some(removal), _) => Ok(removal),
+        (None, Some(system)) => Err(format!(
             "this system's packages are removed with {}, not {tool}",
-            removal.tool()
-        ));
+            system.tool()
+        )),
+        (None, None) => Err("this system has no package tool Housekeeper can remove packages with".into()),
     }
+}
+
+/// The package tool named `tool` that installs package files: the system's, or a source's own that needs root (D54).
+fn install_tool<'a>(platform: &'a dyn Platform, tool: &str) -> Result<&'a dyn PackageInstall, String> {
+    let found = platform
+        .package_install()
+        .into_iter()
+        .chain(platform.sources().iter().filter_map(|source| source.package_install()))
+        .find(|install| install.tool() == tool);
+    match (found, platform.package_install()) {
+        (Some(install), _) => Ok(install),
+        (None, Some(system)) => Err(format!(
+            "this system's packages are installed with {}, not {tool}",
+            system.tool()
+        )),
+        (None, None) => Err("this system has no package tool Housekeeper can install packages with".into()),
+    }
+}
+
+fn remove_packages(platform: &dyn Platform, host: &Host, tool: &str, packages: &[String]) -> HelperReply {
+    let removal = match removal_tool(platform, tool) {
+        Ok(removal) => removal,
+        Err(reason) => return HelperReply::refused(reason),
+    };
     if packages.is_empty() || packages.len() > MAX_PACKAGES {
         return HelperReply::refused(format!(
             "a request removes 1 to {MAX_PACKAGES} packages, not {}",
@@ -250,18 +291,14 @@ fn remove_packages(platform: &dyn Platform, host: &Host, tool: &str, packages: &
 
 /// Installs the package file at `file` with the system's package tool, from the helper's own copy in the platform's
 /// staging folder, which only root may write to (D47). The copy must have the checksum the file had when it was
-/// inspected, and be a package of a format the tool installs, made for this system. The copy is removed afterwards,
+/// inspected, and be a package of a format the tool installs, made for this system. The file the tool needs beside it
+/// (its [`companion`](PackageInstall::companion)) is copied too when there is one. The copies are removed afterwards,
 /// whatever happened.
 fn install_package_file(platform: &dyn Platform, host: &Host, tool: &str, file: &Path, sha256: &str) -> HelperReply {
-    let Some(install) = platform.package_install() else {
-        return HelperReply::refused("this system has no package tool Housekeeper can install packages with");
+    let install = match install_tool(platform, tool) {
+        Ok(install) => install,
+        Err(reason) => return HelperReply::refused(reason),
     };
-    if tool != install.tool() {
-        return HelperReply::refused(format!(
-            "this system's packages are installed with {}, not {tool}",
-            install.tool()
-        ));
-    }
     if !is_sha256(sha256) {
         return HelperReply::refused(format!("{sha256:?} is not a SHA-256 checksum"));
     }
@@ -278,11 +315,19 @@ fn install_package_file(platform: &dyn Platform, host: &Host, tool: &str, file: 
     }
     // Only the helper writes here: a copy already there was left by an earlier helper with the same process ID.
     let copy = staging.join(format!("{}-{name}", std::process::id()));
-    if host.symlink_metadata(&copy).is_some() {
-        let _ = host.remove_file(&copy);
+    let companion = install
+        .companion()
+        .map(|ending| (file.with_extension(ending), copy.with_extension(ending)));
+    for stale in std::iter::once(&copy).chain(companion.as_ref().map(|(_, copy)| copy)) {
+        if host.symlink_metadata(stale).is_some() {
+            let _ = host.remove_file(stale);
+        }
     }
     let reply = match host.copy_new(file, &copy) {
-        Ok(copied) if copied == sha256 => install_copy(platform, install, host, &copy),
+        Ok(copied) if copied == sha256 => match copy_companion(host, companion.as_ref()) {
+            Ok(()) => install_copy(platform, install, host, &copy),
+            Err(reason) => HelperReply::refused(reason),
+        },
         Ok(copied) => HelperReply::refused(format!(
             "{shown} changed since it was inspected: its SHA-256 checksum is {copied}, not {sha256}"
         )),
@@ -290,7 +335,22 @@ fn install_package_file(platform: &dyn Platform, host: &Host, tool: &str, file: 
     };
     // A copy that cannot be removed stays where only root can change it, until a helper with its process ID comes.
     let _ = host.remove_file(&copy);
+    if let Some((_, companion)) = &companion {
+        let _ = host.remove_file(companion);
+    }
     reply
+}
+
+/// Copies the companion file `(from, to)` when `from` is there. Nothing checks what it holds: the tool does (snapd
+/// verifies the store's signatures, which name the package file's own checksum).
+fn copy_companion(host: &Host, companion: Option<&(PathBuf, PathBuf)>) -> Result<(), String> {
+    match companion {
+        Some((from, to)) if host.symlink_metadata(from).is_some() => host
+            .copy_new(from, to)
+            .map(|_| ())
+            .map_err(|e| format!("could not copy {}: {e}", from.display())),
+        _ => Ok(()),
+    }
 }
 
 /// Installs `copy` when it is a package of a format `install` takes, made for this system.
@@ -306,6 +366,18 @@ fn install_copy(platform: &dyn Platform, install: &dyn PackageInstall, host: &Ho
         }
         Ok(None) => return HelperReply::refused("it is no package file"),
         Err(e) => return HelperReply::refused(format!("could not tell what it is: {e}")),
+    }
+    if let Some(command) = install.before_install(host, copy) {
+        // Its output is not passed on: the companion was copied by root from where the caller said, so a tool
+        // that quotes what it could not read could show the caller a file only root may read.
+        if let HelperReply::Failed { command, code, .. } = run_tool(host, tool, command) {
+            return HelperReply::Failed {
+                command,
+                code,
+                stdout: String::new(),
+                stderr: format!("{tool} did not accept the file that came with {}", copy.display()),
+            };
+        }
     }
     match install.install_command(host, copy) {
         Ok(command) => run_tool(host, tool, command),

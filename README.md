@@ -325,10 +325,11 @@ Install:   as root, by Housekeeper's helper: dnf install --assumeyes /home/me/Do
 
 For a file that fits, the plan is the one its format calls for: the distribution's package tool for `.deb`, `.rpm` and
 Arch packages (as root, through Housekeeper's helper; on Silverblue `rpm-ostree install`, after a restart),
-`flatpak install --user` for Flatpak files, and `snap install` for snaps: with the store's `.assert` file next to it
-(as `snap download` saves it) it is acknowledged first, without one only `--dangerous` installs it, which the plan
-flags. The package manager is asked, without root, what would come with it: apt and pacman name every package, the
-RPM database names what the repositories must supply. The plan also says which installed version it would replace.
+`flatpak install --user` for Flatpak files, and `snap install` for snaps, also through the helper: with the store's
+`.assert` file next to it (as `snap download` saves it) it is acknowledged first, without one only `--dangerous`
+installs it, which the plan flags. The package manager is asked, without root, what would come with it: apt and pacman
+name every package, the RPM database names what the repositories must supply. The plan also says which installed
+version it would replace.
 An AppImage is kept in `~/Applications` with a menu entry and its icon (below). Archives, scripts and `.run` programs
 are not installed: the plan says why (nothing in them records where their files go, so nothing could remove them) and
 what to do instead. `SHA-256` is the file's checksum, to compare with the one its publisher gives.

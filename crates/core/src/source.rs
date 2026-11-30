@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::command::RunError;
+use crate::helper::{PackageInstall, PackageRemoval};
 use crate::host::Host;
 use crate::install::FileInstaller;
 use crate::leftovers::LeftoverKind;
@@ -57,6 +58,18 @@ pub trait Source: Send + Sync {
 
     /// "How is a file of your formats installed?", for sources whose items come from files people download (D46).
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
+        None
+    }
+
+    /// The source's own tool, for a source whose packages only root can change without a terminal (snapd asks for
+    /// authorisation only when its client has one, D54). Its plans name the tool in `RemovePackages` steps, and the
+    /// root helper finds it here by that name. Native sources have none: their tool is the platform's.
+    fn package_removal(&self) -> Option<&dyn PackageRemoval> {
+        None
+    }
+
+    /// The same for installing the source's package files (`InstallPackageFile` steps naming the tool).
+    fn package_install(&self) -> Option<&dyn PackageInstall> {
         None
     }
 
