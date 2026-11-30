@@ -1,9 +1,9 @@
 # 0066: Remove and install snaps through the root helper
 
 - **Date:** 2026-11-30
-- **Branch / PR:** `fix/snap-root-helper`, see the pull request
+- **Branch / PR:** `fix/snap-root-helper`, #56
 - **Plan chunks:** none (a fix to 4.5, 5.5 and 6.2)
-- **Commits:** see the pull request
+- **Commits:** `e9bbd85`, and the commit list
 
 ## What changed
 - **Snap plans name the root helper** instead of the user:
