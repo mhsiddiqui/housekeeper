@@ -15,15 +15,16 @@ dist=$(cd "${1:?usage: test-appimage.sh <dist-dir>}" && pwd)
 # Fails with the app's output, also as a CI annotation (job logs need admin rights to read; annotations do not).
 fail() {
   echo "FAIL: $*" >&2
-  if [ -n "${GITHUB_ACTIONS:-}" ] && [ -s "${log:-}" ]; then
-    printf '::error title=AppImage::%s%%0A%s\n' "$*" "$(tail -n 25 "$log" | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    printf '::error title=AppImage::%s%%0A%s\n' "$*" "$(tail -n 25 "${log:-/dev/null}" | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
   fi
   exit 1
 }
 one() { set -- $1; [ -e "$1" ] || fail "no file matching $1"; echo "$1"; }
 
+# Downloads (a release's, a CI artifact's) are not executable; a person runs chmod +x first, and so does this.
 appimage=$(one "$dist/*.AppImage")
-[ -x "$appimage" ] || fail "$appimage is not executable"
+chmod +x "$appimage"
 
 # A home of its own: the scan the app stores lands in it, and nothing of the runner's user is touched.
 home=$(mktemp -d)

@@ -97,6 +97,10 @@ WebKitGTK 4.1. A container check found two such systems among the supported ones
   - The job now installs them, as a desktop has them, and the README says the AppImage uses them.
   - With them installed, `test-appimage.sh` passed in that container.
   - The test now also reports its output as a CI annotation, since job logs need admin rights to read.
+  - CI still failed, and with no annotation: the test refused before starting anything, because CI artifacts lose the
+    executable bit, as any download does. This was reproduced here with a copy that had `chmod -x`. The test now runs
+    `chmod +x` first, as a person would, and annotates every failure. With that, it passed on the non-executable
+    copy.
 - **AUR:** `scripts/test-aur.sh` in an `archlinux:latest` container passed. `makepkg` built from the checkout, core's
   tests ran, it installed (the icon cache and MIME hooks ran), every library resolved, and it was removed.
 
