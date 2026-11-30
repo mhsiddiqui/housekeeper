@@ -77,3 +77,4 @@ links back.
 | [0061](0061-desktop-remove-install.md) | Remove and install from the desktop app, with Activity and History | 6.2 | #51 |
 | [0062](0062-desktop-settings-themes.md) | Settings, first-run setup, light theme and app icons in the desktop app | 6.3 | #52 |
 | [0063](0063-desktop-packaging.md) | Package the desktop app with Housekeeper, as an AppImage and for the AUR | 6.4 | #53 |
+| [0064](0064-release-0.4.0.md) | Prepare release 0.4.0 | — | #54 |

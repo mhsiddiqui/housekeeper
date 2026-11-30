@@ -4,7 +4,7 @@
 # every pull request (built from the checkout); on release, pkgver and sha256sums are updated and the file is pushed
 # to the AUR (docs/development/releasing.md).
 pkgname=housekeeper
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc='Every installed app, however it got here: list, remove and install apps from every source'
 arch=('x86_64' 'aarch64')
