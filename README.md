@@ -46,7 +46,7 @@ menu as **Housekeeper**):
 | Debian, Ubuntu, Linux Mint, Pop!_OS | `sudo apt install ./housekeeper_*_amd64.deb` |
 | Fedora, RHEL, AlmaLinux, Rocky Linux | `sudo dnf install ./housekeeper-*.x86_64.rpm` |
 | openSUSE Leap, Tumbleweed | `sudo zypper install --allow-unsigned-rpm ./housekeeper-*.x86_64.rpm` |
-| Arch Linux, EndeavourOS, Manjaro | `sudo pacman -U ./housekeeper-*-x86_64.pkg.tar.zst`, then `sudo pacman -S --needed webkit2gtk-4.1` for the desktop app; or build it from the AUR (`packaging/aur/PKGBUILD`) |
+| Arch Linux, EndeavourOS, Manjaro | `sudo pacman -U ./housekeeper-*-x86_64.pkg.tar.zst`, then `sudo pacman -S --needed webkit2gtk-4.1` for the desktop app; or build it from source with `makepkg` and `packaging/aur/PKGBUILD` (not on the AUR yet) |
 | Fedora Silverblue and anything else | the AppImage for the desktop app, the tarball for the command, see below |
 
 On 64-bit ARM (aarch64), take the files named `arm64` or `aarch64` instead. The packages are not signed yet; check
