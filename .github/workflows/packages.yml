@@ -19,6 +19,8 @@ jobs:
     name: desktop (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     container: ubuntu:22.04
+    # Tauri's bundler downloads linuxdeploy with no time limit of its own; a stalled download fails the job here.
+    timeout-minutes: 45
     strategy:
       matrix:
         include:

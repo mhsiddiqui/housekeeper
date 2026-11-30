@@ -27,7 +27,8 @@ if command -v apt-get >/dev/null; then
   remove() { apt-get remove -y -qq housekeeper >/dev/null; }
 elif command -v zypper >/dev/null; then
   offers=$(zypper --non-interactive search --provides 'libwebkit2gtk-4.1.so.0()(64bit)' >/dev/null 2>&1 && echo yes || echo no)
-  zypper --non-interactive install --allow-unsigned-rpm "$(one "$dist/*.rpm")"
+  # openSUSE's container images turn recommended packages off (zypp.conf.d/no-recommends.conf); desktops have them on.
+  zypper --non-interactive install --recommends --allow-unsigned-rpm "$(one "$dist/*.rpm")"
   remove() { zypper --non-interactive remove housekeeper; }
 elif command -v dnf >/dev/null; then
   offers=$([ -n "$(dnf -q repoquery --whatprovides 'libwebkit2gtk-4.1.so.0()(64bit)' 2>/dev/null)" ] && echo yes || echo no)
