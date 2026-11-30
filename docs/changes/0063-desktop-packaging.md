@@ -1,9 +1,9 @@
 # 0063: Package the desktop app with Housekeeper, as an AppImage and for the AUR
 
 - **Date:** 2026-11-30
-- **Branch / PR:** `feat/desktop-packaging`
+- **Branch / PR:** `feat/desktop-packaging`, #53
 - **Plan chunks:** 6.4 (see [plan](../planning/plan.md)); Phase 6, the v1 desktop app, is complete
-- **Commits:** see the pull request
+- **Commits:** `8f80771`, `ab66a71`, `8dfc1cb`, and the commit list
 
 ## What changed
 - **One package per format** (`packaging/nfpm.yaml`; decision D53, new). The `.deb`, `.rpm` and Arch packages hold
