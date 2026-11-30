@@ -15,7 +15,7 @@ makedepends=('cargo' 'nodejs' 'npm')
 optdepends=('squashfs-tools: menu entries and icons for AppImages it installs')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/mhsiddiqui/housekeeper/archive/refs/tags/v$pkgver.tar.gz")
 # Filled in on release with updpkgsums, once the tag's tarball exists.
-sha256sums=('SKIP')
+sha256sums=('b24d232166f034d972054fd69f1b270d82e9f582ee9cbb4f5fcbd3cf7b10f3a6')
 
 _app=io.github.mhsiddiqui.housekeeper
 

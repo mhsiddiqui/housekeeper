@@ -78,3 +78,4 @@ links back.
 | [0062](0062-desktop-settings-themes.md) | Settings, first-run setup, light theme and app icons in the desktop app | 6.3 | #52 |
 | [0063](0063-desktop-packaging.md) | Package the desktop app with Housekeeper, as an AppImage and for the AUR | 6.4 | #53 |
 | [0064](0064-release-0.4.0.md) | Prepare release 0.4.0 | — | #54 |
+| [0065](0065-release-0.4.0-published.md) | Release 0.4.0 published and checked; the PKGBUILD's checksum | — | #55 |
