@@ -1,0 +1,66 @@
+# Maintainer: Muhammad Hassan Siddiqi <mhassan.eeng@gmail.com>
+#
+# Housekeeper built from the tagged release's source, for the AUR (decision D53). Kept here and checked by CI on
+# every pull request (built from the checkout); on release, pkgver and sha256sums are updated and the file is pushed
+# to the AUR (docs/development/releasing.md).
+pkgname=housekeeper
+pkgver=0.3.0
+pkgrel=1
+pkgdesc='Every installed app, however it got here: list, remove and install apps from every source'
+arch=('x86_64' 'aarch64')
+url='https://github.com/mhsiddiqui/housekeeper'
+license=('GPL-3.0-or-later')
+depends=('gcc-libs' 'glibc' 'gtk3' 'polkit' 'webkit2gtk-4.1')
+makedepends=('cargo' 'nodejs' 'npm')
+optdepends=('squashfs-tools: menu entries and icons for AppImages it installs')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/mhsiddiqui/housekeeper/archive/refs/tags/v$pkgver.tar.gz")
+# Filled in on release with updpkgsums, once the tag's tarball exists.
+sha256sums=('SKIP')
+
+_app=io.github.mhsiddiqui.housekeeper
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  local target
+  target=$(rustc -vV | sed -n 's/^host: //p')
+  cargo fetch --locked --target "$target"
+  cargo fetch --locked --target "$target" --manifest-path crates/desktop/src-tauri/Cargo.toml
+  npm ci --prefix crates/desktop
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo build --frozen --release -p housekeeper-cli -p housekeeper-helper
+  cd crates/desktop
+  npm run tauri -- build --no-bundle -- --frozen
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen -p housekeeper-core
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/housekeeper "$pkgdir/usr/bin/housekeeper"
+  install -Dm755 crates/desktop/src-tauri/target/release/housekeeper-desktop "$pkgdir/usr/bin/housekeeper-desktop"
+  # The root helper lives outside the PATH: only pkexec starts it, under the polkit action below (decision D4).
+  install -Dm755 target/release/housekeeper-helper "$pkgdir/usr/lib/housekeeper/housekeeper-helper"
+  install -Dm644 packaging/$_app.policy "$pkgdir/usr/share/polkit-1/actions/$_app.policy"
+  install -Dm644 packaging/linux/$_app.desktop "$pkgdir/usr/share/applications/$_app.desktop"
+  install -Dm644 packaging/linux/$_app.metainfo.xml "$pkgdir/usr/share/metainfo/$_app.metainfo.xml"
+
+  local icons=crates/desktop/src-tauri/icons hicolor="$pkgdir/usr/share/icons/hicolor" size
+  for size in 16 24 32 48 64 128; do
+    install -Dm644 "$icons/${size}x$size.png" "$hicolor/${size}x$size/apps/$_app.png"
+  done
+  install -Dm644 "$icons/128x128@2x.png" "$hicolor/256x256/apps/$_app.png"
+  install -Dm644 "$icons/icon.png" "$hicolor/512x512/apps/$_app.png"
+  install -Dm644 "$icons/icon.svg" "$hicolor/scalable/apps/$_app.svg"
+  install -Dm644 "$icons/icon-symbolic.svg" "$hicolor/symbolic/apps/$_app-symbolic.svg"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

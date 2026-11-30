@@ -13,8 +13,50 @@ env:
   NFPM_VERSION: 2.49.0
 
 jobs:
+  # The desktop app and its AppImage, built on the oldest system the packages support: its binary needs the glibc it
+  # was built with (Ubuntu 22.04, glibc 2.35, decision D53).
+  desktop:
+    name: desktop (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:22.04
+    # Tauri's bundler downloads linuxdeploy with no time limit of its own; a stalled download fails the job here.
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      # linuxdeploy, which Tauri's bundler runs for the AppImage, is itself an AppImage, and containers have no FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - name: Build tools and WebKitGTK
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates curl git build-essential file pkg-config \
+            libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev xdg-utils
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/desktop/src-tauri
+          key: desktop-${{ matrix.arch }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crates/desktop/package-lock.json
+      - run: scripts/build-desktop.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ matrix.arch }}
+          path: dist-desktop/
+          if-no-files-found: error
+
   build:
     name: build (${{ matrix.arch }})
+    needs: desktop
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -29,10 +71,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: musl-${{ matrix.arch }}
-      - name: Install nfpm
+      - name: Install nfpm, and the checkers of the menu entry and the metainfo
         run: |
           curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${{ matrix.nfpm }}.tar.gz" \
             | sudo tar -xz -C /usr/local/bin nfpm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends desktop-file-utils appstream
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-${{ matrix.arch }}
+          path: dist-desktop
       - run: scripts/package.sh ${{ matrix.arch }}
       - uses: actions/upload-artifact@v7
         with:
@@ -72,6 +120,8 @@ jobs:
           name: packages-${{ matrix.arch }}
           path: dist
       - run: sh scripts/test-package.sh dist
+      # Installed again with what it recommends from the repositories: the desktop app has every library it needs.
+      - run: sh scripts/test-desktop.sh dist
 
   # Image-based Fedora (Silverblue): layering needs a reboot, so the release tarball is checked in the image.
   test-image-based:
@@ -106,3 +156,38 @@ jobs:
           name: packages-x86_64
           path: dist
       - run: sh scripts/test-homebrew.sh dist
+
+  # The AppImage starts on its own, with its own libraries, a display, and the graphics and font libraries every
+  # desktop has: a desktop with no Housekeeper package.
+  test-appimage:
+    name: test (appimage, ${{ matrix.arch }})
+    needs: build
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+      # The libraries AppImages leave to the system (the AppImage project's exclude list), which a CI runner, being a
+      # server, partly lacks.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends xvfb xauth libfontconfig1 libfreetype6 libfribidi0 \
+            libharfbuzz0b libx11-6 libx11-xcb1 libxcb1 libgl1 libegl1 libgles2 libdrm2 libgbm1 libwayland-client0 \
+            libexpat1
+      - run: sh scripts/test-appimage.sh dist
+
+  # The AUR's PKGBUILD builds and installs from this checkout's source on Arch Linux.
+  test-aur:
+    name: test (aur, x86_64)
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git rust nodejs npm webkit2gtk-4.1 gtk3 polkit sudo
+      - uses: actions/checkout@v7
+      - run: sh scripts/test-aur.sh

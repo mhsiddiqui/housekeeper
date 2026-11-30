@@ -1,5 +1,9 @@
-# One definition for the .deb, .rpm and Arch packages. Built by scripts/package.sh, which stages the binaries at
-# target/package/. ${VERSION} and ${ARCH} (amd64 | arm64) come from the environment.
+# One definition for the .deb, .rpm and Arch packages. Built by scripts/package.sh, which stages the binaries and icons
+# at target/package/. ${VERSION} and ${ARCH} (amd64 | arm64) come from the environment.
+#
+# One package holds the command line, the root helper and the desktop app (decision D53). The CLI and the helper are
+# static and need nothing; the desktop app needs WebKitGTK, which is only *recommended*: apt, dnf and zypper install it
+# by default, a server installed with --no-install-recommends (or a system without WebKitGTK 4.1) keeps a working CLI.
 name: housekeeper
 arch: ${ARCH}
 platform: linux
@@ -12,14 +16,35 @@ maintainer: Muhammad Hassan Siddiqi <mhassan.eeng@gmail.com>
 description: |-
   Every installed app, however it got here.
   Lists apps from the distribution's package manager, Flatpak, Snap, Homebrew,
-  AppImage, npm, pipx, uv, pip, cargo and manual installs.
+  AppImage, npm, pipx, uv, pip, cargo and manual installs, and removes or installs
+  them the way their installers intended. Command line (housekeeper) and desktop
+  app (housekeeper-desktop, which needs WebKitGTK 4.1).
 vendor: Housekeeper
 homepage: https://github.com/mhsiddiqui/housekeeper
 license: GPL-3.0-or-later
 
+# The desktop app's libraries. Debian's GTK package was renamed for the 64-bit time_t transition (Debian 13, Ubuntu
+# 24.04); rpm names the libraries themselves, which Fedora's and openSUSE's packages both provide under different names.
+recommends:
+  - libwebkit2gtk-4.1-0
+  - libgtk-3-0t64 | libgtk-3-0
+overrides:
+  rpm:
+    recommends:
+      - libwebkit2gtk-4.1.so.0()(64bit)
+      - libgtk-3.so.0()(64bit)
+  archlinux:
+    recommends:
+      - "webkit2gtk-4.1: the desktop app, housekeeper-desktop"
+      - "gtk3: the desktop app, housekeeper-desktop"
+
 contents:
   - src: ./target/package/housekeeper
     dst: /usr/bin/housekeeper
+    file_info:
+      mode: 0755
+  - src: ./target/package/housekeeper-desktop
+    dst: /usr/bin/housekeeper-desktop
     file_info:
       mode: 0755
   # The root helper lives outside the PATH: only pkexec starts it, under the polkit action below (decision D4).
@@ -31,6 +56,17 @@ contents:
     dst: /usr/share/polkit-1/actions/io.github.mhsiddiqui.housekeeper.policy
     file_info:
       mode: 0644
+  # The desktop app in the menu, in software centres, and its icons (the theme's folders are not the package's).
+  - src: ./packaging/linux/io.github.mhsiddiqui.housekeeper.desktop
+    dst: /usr/share/applications/io.github.mhsiddiqui.housekeeper.desktop
+    file_info:
+      mode: 0644
+  - src: ./packaging/linux/io.github.mhsiddiqui.housekeeper.metainfo.xml
+    dst: /usr/share/metainfo/io.github.mhsiddiqui.housekeeper.metainfo.xml
+    file_info:
+      mode: 0644
+  - src: ./target/package/icons/
+    dst: /usr/share/icons
   - src: ./LICENSE
     dst: /usr/share/licenses/housekeeper/LICENSE
     file_info:
