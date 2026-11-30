@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres show about Housekeeper. Checked by `appstreamcli validate` in CI (scripts/package.sh). -->
+<component type="desktop-application">
+  <id>io.github.mhsiddiqui.housekeeper</id>
+  <name>Housekeeper</name>
+  <summary>Every installed app, however it got here</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.mhsiddiqui">
+    <name>Muhammad Hassan Siddiqi</name>
+  </developer>
+  <description>
+    <p>
+      Housekeeper shows every app installed on this computer, whatever installed it: the distribution's package
+      manager, Flatpak, Snap, Homebrew, AppImage, npm, pipx, uv, pip, cargo, or a script run once and forgotten.
+    </p>
+    <p>
+      It removes each one the way its own installer intended, and installs downloaded files the way their format
+      intends. Every change is shown as a plan first, checked again just before it runs, and recorded in a history.
+      Steps that need an administrator go through a small helper that asks for the password every time.
+    </p>
+    <p>Housekeeper makes no network connections, has no account and sends no telemetry.</p>
+  </description>
+  <launchable type="desktop-id">io.github.mhsiddiqui.housekeeper.desktop</launchable>
+  <url type="homepage">https://github.com/mhsiddiqui/housekeeper</url>
+  <url type="bugtracker">https://github.com/mhsiddiqui/housekeeper/issues</url>
+  <url type="vcs-browser">https://github.com/mhsiddiqui/housekeeper</url>
+  <categories>
+    <category>System</category>
+    <category>PackageManager</category>
+  </categories>
+  <provides>
+    <binary>housekeeper</binary>
+    <binary>housekeeper-desktop</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.3.0" date="2026-11-29"/>
+    <release version="0.2.0" date="2026-11-26"/>
+    <release version="0.1.0" date="2026-11-24"/>
+  </releases>
+</component>

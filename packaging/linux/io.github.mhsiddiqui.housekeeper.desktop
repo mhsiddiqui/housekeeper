@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Housekeeper
+GenericName=App Manager
+Comment=See every installed app, however it got here, and remove or install it the way its installer intended
+Exec=housekeeper-desktop
+Icon=io.github.mhsiddiqui.housekeeper
+Terminal=false
+Categories=System;PackageManager;
+Keywords=apps;packages;uninstall;install;flatpak;snap;appimage;npm;pipx;cargo;apt;dnf;pacman;
+StartupNotify=true
+StartupWMClass=housekeeper-desktop

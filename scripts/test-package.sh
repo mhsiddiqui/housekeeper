@@ -143,11 +143,11 @@ if [ "$installed" = yes ]; then
   fi
   [ -z "$(ls -A /var/cache/housekeeper 2>/dev/null)" ] || fail "the helper left its copy in /var/cache/housekeeper"
 
-  # Housekeeper sees itself, installed by the native package manager.
-  housekeeper list --all --source "$native" --search housekeeper | grep -q '^housekeeper ' \
+  # Housekeeper sees itself, installed by the native package manager. Its menu entry names it "Housekeeper".
+  housekeeper list --all --source "$native" --search housekeeper | grep -q '^Housekeeper ' \
     || fail "housekeeper does not list its own package"
-  # Its command, found through the batched ownership query, makes it an app the default list shows.
-  housekeeper list --source "$native" --search housekeeper | grep -q '^housekeeper ' \
+  # Its command and its menu entry, found through the batched ownership query, make it an app the default list shows.
+  housekeeper list --source "$native" --search housekeeper | grep -q '^Housekeeper ' \
     || fail "the default list leaves out housekeeper, though its package puts a command on the PATH"
   grep -q '"kind": "component"' /tmp/native.json \
     || fail "no $native package was told apart as a component (no command, no launcher)"

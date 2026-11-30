@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Tag matches the version in Cargo.toml
+      - name: Tag matches every version Housekeeper carries
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
@@ -23,6 +23,12 @@ jobs:
             echo "::error::Release tag $TAG does not match Cargo.toml version $version (expected v$version)"
             exit 1
           fi
+          desktop=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/desktop/src-tauri/Cargo.toml | head -1)
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/aur/PKGBUILD)
+          [ "$desktop" = "$version" ] || { echo "::error::the desktop app's Cargo.toml says $desktop"; exit 1; }
+          [ "$pkgver" = "$version" ] || { echo "::error::packaging/aur/PKGBUILD says $pkgver"; exit 1; }
+          grep -q "<release version=\"$version\"" packaging/linux/io.github.mhsiddiqui.housekeeper.metainfo.xml \
+            || { echo "::error::the metainfo lists no release $version"; exit 1; }
 
   packages:
     needs: version
