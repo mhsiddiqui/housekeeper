@@ -5,6 +5,17 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+- AppImages whose files are in a DwarFS image (the "anylinux" AppImages built with uruntime, such as Pinta's) were
+  installed with no icon. After you confirm, Housekeeper now runs the AppImage's own `--appimage-extract .DirIcon` once
+  to take out its icon, and the plan says so before anything runs.
+- An AppImage's version no longer ends in `-anylinux` (`Pinta 3.1.2`, not `3.1.2-anylinux`).
+
+### Changed
+- A menu entry made for an AppImage with no icon to show now uses the desktop's generic program icon.
+- The `.deb`, `.rpm` and Arch packages recommend squashfs-tools, which Housekeeper uses to read the menu entry and icon
+  inside AppImages.
+
 ## 0.4.1 (2026-12-01)
 
 Removing a snap or installing a `.snap` file now works, from the desktop app and the command line.

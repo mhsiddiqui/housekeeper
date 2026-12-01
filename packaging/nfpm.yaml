@@ -25,18 +25,23 @@ license: GPL-3.0-or-later
 
 # The desktop app's libraries. Debian's GTK package was renamed for the 64-bit time_t transition (Debian 13, Ubuntu
 # 24.04); rpm names the libraries themselves, which Fedora's and openSUSE's packages both provide under different names.
+# squashfs-tools (`unsquashfs`) reads the menu entry and icon inside the AppImages Housekeeper installs; it has that
+# name everywhere.
 recommends:
   - libwebkit2gtk-4.1-0
   - libgtk-3-0t64 | libgtk-3-0
+  - squashfs-tools
 overrides:
   rpm:
     recommends:
       - libwebkit2gtk-4.1.so.0()(64bit)
       - libgtk-3.so.0()(64bit)
+      - squashfs-tools
   archlinux:
     recommends:
       - "webkit2gtk-4.1: the desktop app, housekeeper-desktop"
       - "gtk3: the desktop app, housekeeper-desktop"
+      - "squashfs-tools: menu entries and icons for AppImages it installs"
 
 contents:
   - src: ./target/package/housekeeper

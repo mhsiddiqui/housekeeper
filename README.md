@@ -357,12 +357,16 @@ done:     as root, by Housekeeper's helper: dnf install --assumeyes /home/me/Dow
 - A package file is installed by the root helper from its own copy, in a folder only root can change, and only when
   the copy has the checksum the inspection showed, so a file swapped after you reviewed it is never installed. zypper
   installs a package nobody signed only with `--allow-unsigned-rpm`, which the plan says before you are asked.
-- Flatpak and Snap files are installed as you; Flatpak and snapd ask for a password themselves when they need one.
+- Flatpak files are installed as you, and Flatpak asks for a password itself when it needs one. Snap files are
+  installed by the root helper, like package files.
 - An AppImage is installed as you: moved into `~/Applications`, made executable, and given a menu entry made from the
   one it carries (`~/.local/share/applications/appimage-<name>.desktop`), with its icon taken out of it into
-  `~/.local/share/icons/appimage/<name>` (this needs `unsquashfs`, from squashfs-tools; without it the entry is named
-  after the file and has no icon). Nothing already there is replaced, and other copies of the app stay where they are;
-  `housekeeper remove` takes the AppImage, its entry and its icon away together.
+  `~/.local/share/icons/appimage/<name>`. That needs `unsquashfs`, from squashfs-tools, which the packages recommend.
+  An AppImage whose files are in a DwarFS image (as uruntime builds them, the "anylinux" AppImages among them) cannot
+  be read that way: after you confirm, Housekeeper runs the AppImage's own `--appimage-extract .DirIcon` once to take
+  out its icon, and the plan says so first. When no icon can be had, the entry uses your desktop's generic one.
+  Nothing already there is replaced, and other copies of the app stay where they are; `housekeeper remove` takes the
+  AppImage, its entry and its icon away together.
 - Archives, scripts and `.run` programs are refused with an explanation: unpack an archive yourself and follow its
   instructions, read a script before you run it, look for an installer program's own uninstaller. What a script
   installs is found afterwards when Housekeeper knows the tool (rustup, nvm, Homebrew…). Recording what an install
