@@ -86,3 +86,4 @@ links back.
 | [0070](0070-appimage-icons.md) | Icons for DwarFS AppImages, a generic icon otherwise | none (fix) | #60 |
 | [0071](0071-release-0.4.2.md) | Prepare release 0.4.2 | — | #61 |
 | [0072](0072-release-0.4.2-published.md) | Release 0.4.2 published and checked; the PKGBUILD's checksum | — | #63 |
+| [0073](0073-appimage-build-downloads.md) | Build the AppImage reliably when a download fails | none (CI fix) | #62 |
