@@ -18,6 +18,10 @@
   (`~/.cache/tauri`: `AppRun-<arch>` and the `.AppImage` tools) that does not start with the ELF magic, the script
   empties that cache and builds the AppImage again.
 - The script's "Needs" line adds curl.
+- **`.github/workflows/packages.yml`:** the `build` job's nfpm download now uses `--retry 5 --retry-all-errors` and goes
+  to a file before `tar` reads it. This pull request's first CI run failed there: `curl: (22) The requested URL
+  returned error: 618` from nfpm's GitHub release download, then `gzip: stdin: unexpected end of file`. It was the
+  only download in the workflows and scripts without retries.
 
 ## Why
 The AppImage build failed three times in two days, each time in a different way, with the same inputs:

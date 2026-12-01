@@ -71,10 +71,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: musl-${{ matrix.arch }}
+      # GitHub's release downloads fail now and then (an HTTP 618 here once), so curl retries into a file before tar
+      # reads it.
       - name: Install nfpm, and the checkers of the menu entry and the metainfo
         run: |
-          curl -sSfL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${{ matrix.nfpm }}.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin nfpm
+          curl -sSfL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/nfpm.tar.gz" \
+            "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${{ matrix.nfpm }}.tar.gz"
+          sudo tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C /usr/local/bin nfpm
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends desktop-file-utils appstream
       - uses: actions/download-artifact@v8
