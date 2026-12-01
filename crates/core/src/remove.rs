@@ -223,9 +223,11 @@ impl Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Actor {
-    /// Housekeeper, as the user. Tools that authorise system changes themselves (snapd, Flatpak) ask on their own.
+    /// Housekeeper, as the user. Tools that authorise system changes themselves (Flatpak's system helper) ask on their
+    /// own.
     User,
-    /// Housekeeper's root helper, for what needs root and has no such tool.
+    /// Housekeeper's root helper, for what needs root and has no such tool, or one that asks only on a terminal
+    /// (snapd, D54).
     Helper,
 }
 

@@ -5,6 +5,12 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+- Removing a snap, or installing a `.snap` file, failed with "access denied (try with sudo)", from the desktop app and
+  from `housekeeper remove` and `install` alike: `snap` lets snapd ask for a password only on a terminal, and
+  Housekeeper runs its steps without one. Snaps are now removed and installed by Housekeeper's root helper, which asks
+  for the administrator's password like any other change that needs root.
+
 ## 0.4.0 (2026-11-30)
 
 Housekeeper now has a desktop app. It shows everything installed, whatever installed it. It removes and installs
