@@ -84,3 +84,4 @@ links back.
 | [0068](0068-release-0.4.1.md) | Prepare release 0.4.1 | — | #58 |
 | [0069](0069-release-0.4.1-published.md) | Release 0.4.1 published and checked; the PKGBUILD's checksum | — | #59 |
 | [0070](0070-appimage-icons.md) | Icons for DwarFS AppImages, a generic icon otherwise | none (fix) | #60 |
+| [0071](0071-release-0.4.2.md) | Prepare release 0.4.2 | — | #61 |
