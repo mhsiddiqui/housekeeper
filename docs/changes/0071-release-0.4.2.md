@@ -1,9 +1,9 @@
 # 0071: Prepare release 0.4.2
 
 - **Date:** 2026-12-01
-- **Branch / PR:** `chore/release-0.4.2`, see the pull request
+- **Branch / PR:** `chore/release-0.4.2`, #61
 - **Plan chunks:** none (release of the AppImage icon fix since 0.4.1)
-- **Commits:** see the pull request
+- **Commits:** `18d2c50`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.4.2"` in the root `Cargo.toml` (under `[workspace.package]`) and in
