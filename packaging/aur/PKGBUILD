@@ -4,7 +4,7 @@
 # every pull request (built from the checkout); on release, pkgver and sha256sums are updated and the file is pushed
 # to the AUR (docs/development/releasing.md).
 pkgname=housekeeper
-pkgver=0.4.0
+pkgver=0.4.1
 pkgrel=1
 pkgdesc='Every installed app, however it got here: list, remove and install apps from every source'
 arch=('x86_64' 'aarch64')
@@ -15,7 +15,7 @@ makedepends=('cargo' 'nodejs' 'npm')
 optdepends=('squashfs-tools: menu entries and icons for AppImages it installs')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/mhsiddiqui/housekeeper/archive/refs/tags/v$pkgver.tar.gz")
 # Filled in on release with updpkgsums, once the tag's tarball exists.
-sha256sums=('b24d232166f034d972054fd69f1b270d82e9f582ee9cbb4f5fcbd3cf7b10f3a6')
+sha256sums=('SKIP')
 
 _app=io.github.mhsiddiqui.housekeeper
 
