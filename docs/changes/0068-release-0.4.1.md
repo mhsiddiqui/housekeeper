@@ -1,9 +1,9 @@
 # 0068: Prepare release 0.4.1
 
 - **Date:** 2026-12-01
-- **Branch / PR:** `chore/release-0.4.1`, see the pull request
+- **Branch / PR:** `chore/release-0.4.1`, #58
 - **Plan chunks:** none (release of the snap fix since 0.4.0)
-- **Commits:** see the pull request
+- **Commits:** `08792b0`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.4.1"` in the root `Cargo.toml` (under `[workspace.package]`) and in
