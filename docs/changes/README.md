@@ -82,3 +82,4 @@ links back.
 | [0066](0066-snap-root-helper.md) | Remove and install snaps through the root helper | none (fix) | #56 |
 | [0067](0067-yanked-sha2.md) | Move the desktop app off the yanked sha2 0.11.2 | none (CI fix) | #57 |
 | [0068](0068-release-0.4.1.md) | Prepare release 0.4.1 | — | #58 |
+| [0069](0069-release-0.4.1-published.md) | Release 0.4.1 published and checked; the PKGBUILD's checksum | — | #59 |
