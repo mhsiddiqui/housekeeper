@@ -210,25 +210,20 @@ pub(crate) fn icon_of(text: &str) -> Option<String> {
 
 /// A menu entry for the AppImage at `program` (logical, absolute), made from `entry`, the one the AppImage carries:
 /// every `Exec` starts `program` with the arguments it had (past `env` and its variables), `TryExec` and
-/// `DBusActivatable` go (nothing else is installed to answer them), and the main group's `Icon` is `icon` when there is
-/// one. Without a usable entry (`None`, or not an application's), a plain one named `name`.
-pub(crate) fn appimage_entry(entry: Option<&str>, program: &Path, name: &str, icon: Option<&Path>) -> String {
+/// `DBusActivatable` go (nothing else is installed to answer them), and the main group's `Icon` is `icon` (a path, or
+/// a name in the icon theme). Without a usable entry (`None`, or not an application's), a plain one named `name`.
+pub(crate) fn appimage_entry(entry: Option<&str>, program: &Path, name: &str, icon: &str) -> String {
     let header = format!(
         "# Made by Housekeeper for {}; removing the AppImage with Housekeeper removes this too.\n",
         program.display()
     );
-    let icon_line = icon.map(|icon| format!("Icon={}", escape(&icon.to_string_lossy())));
+    let icon_line = format!("Icon={}", escape(icon));
     let Some(entry) = entry.filter(|entry| parse(entry).is_some()) else {
-        let mut text = format!(
-            "{header}[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\n",
+        return format!(
+            "{header}[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\n{icon_line}\n",
             escape(name),
             escape(&exec_arg(&program.to_string_lossy(), true))
         );
-        if let Some(line) = icon_line {
-            text.push_str(&line);
-            text.push('\n');
-        }
-        return text;
     };
     let mut out = header;
     let mut group = "";
@@ -239,17 +234,15 @@ pub(crate) fn appimage_entry(entry: Option<&str>, program: &Path, name: &str, ic
             out.push_str(line);
             out.push('\n');
             if group == "[Desktop Entry]" {
-                if let Some(line) = &icon_line {
-                    out.push_str(line);
-                    out.push('\n');
-                }
+                out.push_str(&icon_line);
+                out.push('\n');
             }
             continue;
         }
         let key = trimmed.split_once('=').map(|(key, _)| key.trim_end());
         match key {
             Some("TryExec" | "DBusActivatable") => continue,
-            Some("Icon") if group == "[Desktop Entry]" && icon_line.is_some() => continue,
+            Some("Icon") if group == "[Desktop Entry]" => continue,
             Some("Exec") => {
                 let value = trimmed.split_once('=').map_or("", |(_, value)| value.trim_start());
                 let args = command(&unescape(value)).map(|(_, args)| args).unwrap_or_default();
@@ -502,7 +495,7 @@ mod tests {
         let icon = Path::new("/home/user/.local/share/icons/appimage/my-app/icon.png");
         let carried = "[Desktop Entry]\nType=Application\nName=My App\nExec=env LANG=C app --open %U\n\
                        TryExec=app\nIcon=app\nDBusActivatable=true\n\n[Desktop Action new]\nName=New\nExec=app --new\n";
-        let made = appimage_entry(Some(carried), appimage, "My", Some(icon));
+        let made = appimage_entry(Some(carried), appimage, "My", icon.to_str().unwrap());
         let read = parse(&made).unwrap();
         assert_eq!(read.name, "My App");
         assert_eq!(read.icon.as_deref(), Some(icon.to_str().unwrap()));
@@ -516,12 +509,16 @@ mod tests {
             None,
             Path::new("/home/user/Applications/x.AppImage"),
             "X",
-            None,
+            "application-x-executable",
         ))
         .unwrap();
         assert_eq!(
-            (plain.name.as_str(), plain.exec.as_deref(), plain.icon),
-            ("X", Some("/home/user/Applications/x.AppImage"), None)
+            (plain.name.as_str(), plain.exec.as_deref(), plain.icon.as_deref()),
+            (
+                "X",
+                Some("/home/user/Applications/x.AppImage"),
+                Some("application-x-executable")
+            )
         );
     }
 }

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -244,6 +244,19 @@ impl Host {
             .read_to_end(&mut head)
             .map_err(|e| SourceError::io(path, e))?;
         Ok(head)
+    }
+
+    /// `len` bytes of a file from `offset` on (fewer if the file ends first).
+    pub fn read_at(&self, path: impl AsRef<Path>, offset: u64, len: usize) -> Result<Vec<u8>, SourceError> {
+        let path = path.as_ref();
+        let mut file = fs::File::open(self.resolve(path)).map_err(|e| SourceError::io(path, e))?;
+        file.seek(io::SeekFrom::Start(offset))
+            .map_err(|e| SourceError::io(path, e))?;
+        let mut bytes = Vec::with_capacity(len);
+        file.take(len as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| SourceError::io(path, e))?;
+        Ok(bytes)
     }
 
     /// Real path of a logical path, following a symlink in the last component within the root, so absolute link

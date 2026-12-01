@@ -36,8 +36,14 @@ const PATH_DIRS: &[&str] = &[".local/bin", "bin"];
 /// Architecture and OS words release names carry around the version.
 const PLATFORM_WORDS: &[&str] = &[
     "x86_64", "x86-64", "x86", "amd64", "x64", "aarch64", "arm64", "armhf", "armv7l", "i386", "i686", "linux",
-    "linux64", "glibc",
+    "linux64", "glibc", "anylinux",
 ];
+
+/// The icon of a menu entry Housekeeper has no picture for: the desktop's own icon for a program.
+const GENERIC_ICON: &str = "application-x-executable";
+
+/// How a DwarFS image starts, which AppImages built with uruntime carry instead of SquashFS.
+const DWARFS: &[u8] = b"DWARFS";
 
 pub struct AppImageSource;
 
@@ -165,7 +171,9 @@ impl Remover for AppImageSource {
 
 /// An AppImage is installed by its convention, as the user (D48): moved into `~/Applications` (unless it is there
 /// already), made executable, its icon taken out of its image into a folder of its own, and a menu entry written that
-/// starts it, made from the entry it carries. Installing it does not touch other copies of the same app.
+/// starts it, made from the entry it carries. An image Housekeeper cannot read because it is DwarFS gives up its icon
+/// to the AppImage's own `--appimage-extract`, run once after the plan is confirmed (D55); without any icon the entry
+/// shows the desktop's generic one. Installing it does not touch other copies of the same app.
 impl FileInstaller for AppImageSource {
     fn plan(&self, host: &Host, file: &InstallFile<'_>) -> Result<InstallPlan, SourceError> {
         let applications = host.home().join(APPLICATIONS);
@@ -207,11 +215,19 @@ impl FileInstaller for AppImageSource {
             Actor::User,
             ["chmod".to_string(), "u+x".into(), path_arg(host, &target)],
         ));
-        let inside = inside(host, file.path).unwrap_or_else(|why| {
-            cautions.push(format!("its menu entry is named after its file and has no icon: {why}"));
-            Inside::default()
-        });
-        let icon = inside.icon.map(|(offset, member)| {
+        let (inside, extract) = match inside(host, file.path) {
+            Ok(inside) => (inside, None),
+            Err(Unreadable::Format(why)) => (Inside::default(), Some(why)),
+            Err(Unreadable::Other(why)) => {
+                cautions.push(format!(
+                    "its menu entry is named after its file and has a generic icon: {why}"
+                ));
+                (Inside::default(), None)
+            }
+        };
+        // Steps after the menu entry: a failing extractor then leaves a working app, only without its icon.
+        let mut after_entry = Vec::new();
+        let icon = if let Some((offset, member)) = inside.icon {
             if host.symlink_metadata(&icon_dir).is_some() {
                 blockers.push(taken(&icon_dir));
             }
@@ -236,13 +252,49 @@ impl FileInstaller for AppImageSource {
                     member.clone(),
                 ],
             ));
-            icon_dir.join(member)
-        });
+            icon_dir.join(member).to_string_lossy().into_owned()
+        } else if let Some(why) = extract {
+            if host.symlink_metadata(&icon_dir).is_some() {
+                blockers.push(taken(&icon_dir));
+            }
+            steps.push(Step::run(
+                Actor::User,
+                ["mkdir".to_string(), "-p".into(), path_arg(host, &icon_dir)],
+            ));
+            // Both runtimes extract into `squashfs-root` in the folder they run in (uruntime's is a link to `AppDir`).
+            // `.DirIcon` is the AppImage's icon, a PNG by the AppImage specification.
+            let kept = icon_dir.join(format!("{slug}.png"));
+            after_entry.push(Step::run(
+                Actor::User,
+                [
+                    "env".to_string(),
+                    "-C".into(),
+                    path_arg(host, &icon_dir),
+                    path_arg(host, &target),
+                    "--appimage-extract".into(),
+                    ".DirIcon".into(),
+                ],
+            ));
+            after_entry.push(Step::move_file(
+                Actor::User,
+                icon_dir.join("squashfs-root").join(".DirIcon"),
+                &kept,
+            ));
+            cautions.push(format!(
+                "Housekeeper cannot read inside it ({why}), so after you confirm it runs the AppImage's own program \
+                 once, the one that starts the app, to take out its icon (--appimage-extract .DirIcon); its menu \
+                 entry is named after its file"
+            ));
+            kept.to_string_lossy().into_owned()
+        } else {
+            GENERIC_ICON.to_string()
+        };
         if host.symlink_metadata(&entry_path).is_some() {
             blockers.push(taken(&entry_path));
         }
-        let contents = appimage_entry(inside.entry.as_deref(), &target, &name, icon.as_deref());
+        let contents = appimage_entry(inside.entry.as_deref(), &target, &name, &icon);
         steps.push(Step::write_file(Actor::User, &entry_path, contents));
+        steps.extend(after_entry);
         let mut plan = InstallPlan::new(steps);
         plan.blockers = blockers;
         plan.cautions = cautions;
@@ -262,25 +314,44 @@ struct Inside {
     icon: Option<(u64, String)>,
 }
 
-/// Reads, with `unsquashfs`, the desktop entry at the root of a type 2 AppImage's image and the icon its `Icon` names
-/// there (any of [`ICON_EXTENSIONS`]), or else its `.DirIcon`; links inside the image are followed. `Err` says why
-/// nothing could be read.
-fn inside(host: &Host, path: &Path) -> Result<Inside, String> {
-    if !host.has_program("unsquashfs") {
-        return Err("unsquashfs (from squashfs-tools) is not installed to read inside it".into());
-    }
-    let head = host.read_head(path, 64).map_err(|e| e.to_string())?;
+/// Why Housekeeper could not read inside an AppImage.
+enum Unreadable {
+    /// Its image is DwarFS, which Housekeeper does not read but the AppImage's own runtime extracts.
+    Format(String),
+    /// What reading needs is missing or failed (no `unsquashfs`, a type 1 image, a damaged one).
+    Other(String),
+}
+
+/// Reads, with `unsquashfs`, the desktop entry at the root of a type 2 AppImage's SquashFS image and the icon its
+/// `Icon` names there (any of [`ICON_EXTENSIONS`]), or else its `.DirIcon`; links inside the image are followed. A
+/// DwarFS AppImage that carries a SquashFS image of these files first (uruntime's metadata sidecar) is read the same
+/// way.
+fn inside(host: &Host, path: &Path) -> Result<Inside, Unreadable> {
+    let other = |e: SourceError| Unreadable::Other(e.to_string());
+    let head = host.read_head(path, 64).map_err(other)?;
     if head.get(10) != Some(&2) {
-        return Err("it is a type 1 AppImage, whose ISO 9660 image Housekeeper does not read".into());
+        return Err(Unreadable::Other(
+            "it is a type 1 AppImage, whose ISO 9660 image Housekeeper does not read".into(),
+        ));
     }
-    let offset = squashfs::elf_end(&head).ok_or("its ELF header ends early")?;
-    let members = squashfs::list(host, path, offset).map_err(|e| e.to_string())?;
+    let offset = squashfs::elf_end(&head).ok_or_else(|| Unreadable::Other("its ELF header ends early".into()))?;
+    if host.read_at(path, offset, DWARFS.len()).map_err(other)? == DWARFS {
+        return Err(Unreadable::Format(
+            "its files are in a DwarFS image, which Housekeeper does not read".into(),
+        ));
+    }
+    if !host.has_program("unsquashfs") {
+        return Err(Unreadable::Other(
+            "unsquashfs (from squashfs-tools) is not installed to read inside it".into(),
+        ));
+    }
+    let members = squashfs::list(host, path, offset).map_err(other)?;
     let entry = members
         .iter()
         .find(|member| !member.path.contains('/') && member.path.ends_with(".desktop"))
         .map(|member| squashfs::cat(host, path, offset, &member.path))
         .transpose()
-        .map_err(|e| e.to_string())?;
+        .map_err(other)?;
     let named = entry
         .as_deref()
         .and_then(icon_of)
@@ -441,6 +512,7 @@ mod tests {
                 Some("0.42.3-build-241016kz7gs"),
             ),
             ("0ad-0.0.26-x86-64.AppImage", "0ad", Some("0.0.26")),
+            ("Pinta-3.1.2-anylinux-x86_64.AppImage", "Pinta", Some("3.1.2")),
             ("krita", "krita", None),
             (".AppImage", ".AppImage", None),
         ];
@@ -758,7 +830,78 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 unreachable!()
             };
             assert!(contents.contains("\nName=Krita\n"), "{contents}");
-            assert!(!contents.contains("Icon="), "{contents}");
+            assert!(
+                contents.contains("\nIcon=application-x-executable\n"),
+                "the desktop's generic icon rather than none: {contents}"
+            );
+        }
+
+        #[test]
+        fn a_dwarfs_appimage_gives_its_icon_to_its_own_extractor_after_the_menu_entry() {
+            let plan = plan(
+                |fixture| {
+                    let mut file = appimage();
+                    file.resize(OFFSET as usize, 0);
+                    file.extend_from_slice(b"DWARFS\x02\x05");
+                    fixture.file(&format!("{HOME}/Downloads/{FILE}"), file);
+                },
+                // No unsquashfs: a DwarFS image is not read with it.
+                |_| FakeRunner::new(),
+            );
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            assert!(
+                plan.cautions[0].starts_with(
+                    "Housekeeper cannot read inside it (its files are in a DwarFS image, which Housekeeper does not \
+                     read), so after you confirm it runs the AppImage's own program once"
+                ),
+                "{:?}",
+                plan.cautions
+            );
+            let icon_dir = format!("{HOME}/.local/share/icons/appimage/krita");
+            let runs: Vec<Vec<&str>> = plan
+                .steps
+                .iter()
+                .filter_map(|step| match &step.action {
+                    Action::Run { argv } => {
+                        Some(argv.iter().map(|arg| arg.rsplit(HOME).next().unwrap_or(arg)).collect())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                runs,
+                [
+                    vec!["chmod", "u+x", &format!("/Applications/{FILE}")],
+                    vec!["mkdir", "-p", "/.local/share/icons/appimage/krita"],
+                    vec![
+                        "env",
+                        "-C",
+                        "/.local/share/icons/appimage/krita",
+                        &format!("/Applications/{FILE}"),
+                        "--appimage-extract",
+                        ".DirIcon"
+                    ],
+                ]
+            );
+            let Action::WriteFile { contents, .. } = &plan.steps[3].action else {
+                panic!(
+                    "the menu entry comes before running anything from the file: {:?}",
+                    plan.steps
+                );
+            };
+            assert!(
+                contents.contains(&format!("\nIcon={icon_dir}/krita.png\n")),
+                "{contents}"
+            );
+            assert_eq!(
+                plan.steps[5],
+                Step::move_file(
+                    Actor::User,
+                    format!("{icon_dir}/squashfs-root/.DirIcon"),
+                    format!("{icon_dir}/krita.png")
+                )
+            );
+            assert_eq!(plan.steps.len(), 6);
         }
     }
 }
