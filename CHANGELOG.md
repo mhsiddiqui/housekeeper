@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.4.2 (2026-12-01)
+
+AppImages built with uruntime, such as Pinta's "anylinux" AppImage, now get their own icon in the menu.
+
 ### Fixed
 - AppImages whose files are in a DwarFS image (the "anylinux" AppImages built with uruntime, such as Pinta's) were
   installed with no icon. After you confirm, Housekeeper now runs the AppImage's own `--appimage-extract .DirIcon` once
