@@ -85,4 +85,4 @@ links back.
 | [0069](0069-release-0.4.1-published.md) | Release 0.4.1 published and checked; the PKGBUILD's checksum | — | #59 |
 | [0070](0070-appimage-icons.md) | Icons for DwarFS AppImages, a generic icon otherwise | none (fix) | #60 |
 | [0071](0071-release-0.4.2.md) | Prepare release 0.4.2 | — | #61 |
-| [0072](0072-release-0.4.2-published.md) | Release 0.4.2 published and checked; the PKGBUILD's checksum | — | `chore/aur-0.4.2-checksum` |
+| [0072](0072-release-0.4.2-published.md) | Release 0.4.2 published and checked; the PKGBUILD's checksum | — | #63 |

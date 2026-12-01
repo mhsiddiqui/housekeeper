@@ -1,9 +1,9 @@
 # 0072: Release 0.4.2 published and checked
 
 - **Date:** 2026-12-01
-- **Branch / PR:** `chore/aur-0.4.2-checksum`, see the pull request
+- **Branch / PR:** `chore/aur-0.4.2-checksum`, #63
 - **Plan chunks:** none (release of the work prepared in [0071](0071-release-0.4.2.md))
-- **Commits:** see the pull request
+- **Commits:** `faf81b1`, and the commit list
 
 ## What changed
 - **`packaging/aur/PKGBUILD`:** `sha256sums` now holds the checksum of the `v0.4.2` source tarball (`5678bb15…2eb7`)
