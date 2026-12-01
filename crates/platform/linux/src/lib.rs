@@ -365,7 +365,10 @@ fn kind_order(kind: SourceKind) -> u8 {
 mod tests {
     use super::*;
     use housekeeper_core::testing::{FakeRunner, Fixture};
-    use housekeeper_core::{Action, InstallReason, Package, Scope};
+    use housekeeper_core::{
+        Action, HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, InstallReason, Output, Package, Scope,
+        carry_out,
+    };
 
     fn platform(os_release: &str, runner: FakeRunner) -> LinuxPlatform {
         let fixture = Fixture::new();
@@ -483,5 +486,68 @@ mod tests {
                 "{os_release:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_root_helper_removes_and_installs_snaps_with_snap_itself() {
+        let fixture = Fixture::new();
+        fixture
+            .file("/etc/os-release", "ID=ubuntu\nID_LIKE=debian\n")
+            .file("/home/user/Downloads/hello_29.snap", "hsqs")
+            .file("/home/user/Downloads/hello_29.assert", "type: snap-revision\n");
+        let staged = |ending: &str| {
+            let path = format!("/var/cache/housekeeper/{}-hello_29.{ending}", std::process::id());
+            fixture.host(FakeRunner::new()).real_path(path).display().to_string()
+        };
+        let not_installed = Output {
+            code: Some(1),
+            stdout: String::new(),
+            stderr: "error: no matching snaps installed\n".into(),
+        };
+        let runner = FakeRunner::new()
+            .program("dpkg-query")
+            .respond("snap list pinta", "Name   Version\npinta  2.1.2\n")
+            .respond("snap remove pinta", "pinta removed\n")
+            .respond_with("snap list gimp", not_installed)
+            .respond(&format!("snap ack {}", staged("assert")), "")
+            .respond(&format!("snap install {}", staged("snap")), "hello 29 installed\n");
+        let host = fixture.host(runner);
+        let platform = LinuxPlatform::detect(&host);
+        let ask = |operation| {
+            let request = HelperRequest {
+                protocol: HELPER_PROTOCOL,
+                operation,
+            };
+            carry_out(&platform, &host, &request)
+        };
+        let remove = |name: &str| {
+            ask(HelperOperation::RemovePackages {
+                tool: "snap".into(),
+                packages: vec![name.into()],
+            })
+        };
+        assert!(matches!(remove("pinta"), HelperReply::Done { .. }));
+        assert_eq!(remove("gimp"), HelperReply::refused("gimp is not installed"));
+
+        let sha256 = host.sha256("/home/user/Downloads/hello_29.snap").unwrap();
+        let reply = ask(HelperOperation::InstallPackageFile {
+            tool: "snap".into(),
+            file: "/home/user/Downloads/hello_29.snap".into(),
+            sha256,
+        });
+        assert_eq!(
+            reply,
+            HelperReply::Done {
+                command: vec!["snap".into(), "install".into(), staged("snap")],
+                stdout: "hello 29 installed\n".into(),
+                stderr: String::new(),
+            },
+            "installed as the store's, its signatures acknowledged first"
+        );
+        assert_eq!(
+            host.read_dir("/var/cache/housekeeper").unwrap(),
+            [],
+            "both copies are removed"
+        );
     }
 }

@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use housekeeper_core::{
-    Actor, Availability, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan, InstallReason,
-    Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo,
-    SourceKind, Step, Tier,
+    Availability, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan, InstallReason, Package,
+    PackageInstall, PackageKind, PackageRemoval, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError,
+    SourceId, SourceInfo, SourceKind, Step,
 };
 use serde::Deserialize;
 
 use crate::formats::{field, machine, path_arg};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
+use crate::tools::{command_for, removal};
 
 pub const ID: SourceId = SourceId::new("snap");
 
@@ -132,42 +133,88 @@ impl Source for SnapSource {
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         Some(self)
     }
+
+    fn package_removal(&self) -> Option<&dyn PackageRemoval> {
+        Some(self)
+    }
+
+    fn package_install(&self) -> Option<&dyn PackageInstall> {
+        Some(self)
+    }
 }
 
+/// snapd changes snaps for root without asking, and for anyone else only after polkit says yes; but `snap` lets polkit
+/// ask only when its standard input is a terminal, which Housekeeper's steps never have. So the root helper runs it
+/// (D54).
+impl PackageRemoval for SnapSource {
+    fn tool(&self) -> &'static str {
+        "snap"
+    }
+
+    /// `snap list <name>` exits 0 only for an installed snap.
+    fn is_installed(&self, host: &Host, package: &str) -> Result<bool, SourceError> {
+        Ok(host.run(&Cmd::new("snap").args(["list", package]))?.success())
+    }
+
+    fn command(&self, packages: &[String]) -> Vec<String> {
+        command_for(&["snap", "remove"], packages)
+    }
+}
+
+/// With the store's signatures for it (the `.assert` file `snap download` saves next to it), they are acknowledged
+/// first and the snap installs as the store's. Without them only `--dangerous` installs it, which skips the signature
+/// check.
+impl PackageInstall for SnapSource {
+    fn formats(&self) -> &'static [&'static str] {
+        &["snap"]
+    }
+
+    fn install_command(&self, host: &Host, file: &Path) -> Result<Vec<String>, SourceError> {
+        let signed = host.exists(file.with_extension(ASSERTIONS));
+        let flags: &[&str] = if signed {
+            &["snap", "install"]
+        } else {
+            &["snap", "install", "--dangerous"]
+        };
+        Ok(command_for(flags, &[path_arg(host, file)]))
+    }
+
+    fn companion(&self) -> Option<&'static str> {
+        Some(ASSERTIONS)
+    }
+
+    fn before_install(&self, host: &Host, file: &Path) -> Option<Vec<String>> {
+        let assertions = file.with_extension(ASSERTIONS);
+        host.exists(&assertions)
+            .then(|| command_for(&["snap", "ack"], &[path_arg(host, &assertions)]))
+    }
+}
+
+/// The name ending of the store's signatures for a downloaded snap.
+const ASSERTIONS: &str = "assert";
+
 impl Remover for SnapSource {
-    /// `snap remove <name>`, as the user: snapd asks for authorisation itself.
+    /// `snap remove <name>`, by the root helper.
     fn plan(&self, _host: &Host, package: &Package) -> Result<RemovalPlan, SourceError> {
-        Ok(RemovalPlan::new(
-            Tier::PackageManager,
-            vec![Step::run(Actor::User, ["snap", "remove", package.name.as_str()])],
-        ))
+        Ok(removal(self, &package.name))
     }
 }
 
 impl FileInstaller for SnapSource {
-    /// With the store's signatures for it (the `.assert` file `snap download` saves next to it), they are
-    /// acknowledged first and the snap installs as the store's. Without them only `--dangerous` installs it, which
-    /// skips the signature check; the plan says so. As the user: snapd asks for authorisation itself.
+    /// `snap install`, by the root helper, after `snap ack` of the store's signatures when they came with it.
     fn plan(&self, host: &Host, file: &InstallFile<'_>) -> Result<InstallPlan, SourceError> {
-        let snap = path_arg(host, file.path);
-        let assertions = file.path.with_extension("assert");
-        if host.exists(&assertions) {
-            return Ok(InstallPlan::new(vec![
-                Step::run(
-                    Actor::User,
-                    ["snap".to_string(), "ack".into(), path_arg(host, &assertions)],
-                ),
-                Step::run(Actor::User, ["snap".to_string(), "install".into(), snap]),
-            ]));
-        }
-        Ok(InstallPlan::new(vec![Step::run(
-            Actor::User,
-            ["snap".to_string(), "install".into(), "--dangerous".into(), snap],
-        )])
-        .caution(
-            "installed with --dangerous: no Snap Store signature (no .assert file next to it), so nobody vouches \
-                     for where it came from",
-        ))
+        let argv = self.install_command(host, file.path)?;
+        let plan = InstallPlan::new(vec![Step::install_package_file(self.tool(), file.path, argv)]);
+        Ok(match self.before_install(host, file.path) {
+            Some(ack) => plan.caution(format!(
+                "the Snap Store's signatures beside it are acknowledged first ({})",
+                ack.join(" ")
+            )),
+            None => plan.caution(
+                "installed with --dangerous: no Snap Store signature (no .assert file next to it), so nobody vouches \
+                 for where it came from",
+            ),
+        })
     }
 }
 
@@ -419,6 +466,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use housekeeper_core::Tier;
     use housekeeper_core::testing::{FakeRunner, Fixture};
     use std::os::unix::net::UnixListener;
     use std::thread;
@@ -491,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn removal_runs_snap_remove_as_the_user() {
+    fn removal_is_snap_remove_by_the_root_helper() {
         let packages = scan();
         let fixture = Fixture::new();
         let plan = Remover::plan(
@@ -504,7 +552,11 @@ mod tests {
             plan,
             RemovalPlan::new(
                 Tier::PackageManager,
-                vec![Step::run(Actor::User, ["snap", "remove", "firefox"])]
+                vec![Step::remove_packages(
+                    "snap",
+                    vec!["firefox".into()],
+                    vec!["snap".into(), "remove".into(), "firefox".into()]
+                )]
             )
         );
     }
@@ -663,8 +715,9 @@ mod tests {
         fixture.file("/home/user/Downloads/hello_29.assert", "type: account-key");
         fixture.file("/home/user/Downloads/local_1.snap", "hsqs");
         let host = fixture.host(FakeRunner::new());
+        let path = |name: &str| Path::new("/home/user/Downloads").join(name);
         let plan = |name: &str| {
-            let path = Path::new("/home/user/Downloads").join(name);
+            let path = path(name);
             let file = InstallFile {
                 path: &path,
                 format: "snap",
@@ -672,33 +725,38 @@ mod tests {
             };
             FileInstaller::plan(&SnapSource, &host, &file).unwrap()
         };
-        let real = |name: &str| path_arg(&host, &Path::new("/home/user/Downloads").join(name));
+        let real = |name: &str| path_arg(&host, &path(name));
         let signed = plan("hello_29.snap");
         assert_eq!(
             signed.steps,
-            [
-                Step::run(Actor::User, ["snap".to_string(), "ack".into(), real("hello_29.assert")]),
-                Step::run(
-                    Actor::User,
-                    ["snap".to_string(), "install".into(), real("hello_29.snap")]
-                ),
-            ]
+            [Step::install_package_file(
+                "snap",
+                path("hello_29.snap"),
+                vec!["snap".into(), "install".into(), real("hello_29.snap")]
+            )]
         );
-        assert!(signed.cautions.is_empty());
+        assert_eq!(
+            signed.cautions,
+            [format!(
+                "the Snap Store's signatures beside it are acknowledged first (snap ack {})",
+                real("hello_29.assert")
+            )]
+        );
         let local = plan("local_1.snap");
         assert_eq!(
             local.steps,
-            [Step::run(
-                Actor::User,
-                [
-                    "snap".to_string(),
+            [Step::install_package_file(
+                "snap",
+                path("local_1.snap"),
+                vec![
+                    "snap".into(),
                     "install".into(),
                     "--dangerous".into(),
                     real("local_1.snap")
                 ]
             )]
         );
-        assert_eq!(local.cautions.len(), 1);
+        assert!(local.cautions[0].contains("--dangerous"), "{:?}", local.cautions);
     }
 
     #[test]

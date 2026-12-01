@@ -79,3 +79,4 @@ links back.
 | [0063](0063-desktop-packaging.md) | Package the desktop app with Housekeeper, as an AppImage and for the AUR | 6.4 | #53 |
 | [0064](0064-release-0.4.0.md) | Prepare release 0.4.0 | — | #54 |
 | [0065](0065-release-0.4.0-published.md) | Release 0.4.0 published and checked; the PKGBUILD's checksum | — | #55 |
+| [0066](0066-snap-root-helper.md) | Remove and install snaps through the root helper | none (fix) | #56 |
