@@ -1,9 +1,9 @@
 # 0067: Move the desktop app off the yanked sha2 0.11.2
 
 - **Date:** 2026-12-01
-- **Branch / PR:** `fix/yanked-sha2`, see the pull request
+- **Branch / PR:** `fix/yanked-sha2`, #57
 - **Plan chunks:** none (CI fix)
-- **Commits:** see the pull request
+- **Commits:** `38a2b03`, and the commit list
 
 ## What changed
 - **`crates/desktop/src-tauri/Cargo.lock`:** `sha2` 0.11.2 → 0.11.3 (`cargo update -p sha2@0.11.2`). Tauri pulls it in
