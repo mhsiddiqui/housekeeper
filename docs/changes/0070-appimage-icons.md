@@ -1,9 +1,9 @@
 # 0070: Icons for DwarFS AppImages, a generic icon otherwise
 
 - **Date:** 2026-12-01
-- **Branch / PR:** `fix/appimage-icons`, see the pull request
+- **Branch / PR:** `fix/appimage-icons`, #60
 - **Plan chunks:** none (a fix to 5.3)
-- **Commits:** see the pull request
+- **Commits:** `eb17f9e`, and the commit list
 
 ## What changed
 - **DwarFS AppImages get their icon** (`sources/appimage.rs`; decision D55, new). When the image after the AppImage's
