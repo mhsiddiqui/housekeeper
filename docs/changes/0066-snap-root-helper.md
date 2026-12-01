@@ -24,6 +24,9 @@
   - Decision D54 (new) and D25 (amended) in the [architecture](../architecture/README.md#decisions);
   - the trait table, the `Source` listing and the install-plan paragraph there;
   - the README's install section; the CHANGELOG.
+- **`crates/desktop/src-tauri/Cargo.lock`:** `sha2` 0.11.2 → 0.11.3, the same change as #57 (record 0067).
+  crates.io yanked 0.11.2 after this branch was opened, and cargo-deny's yanked-crate check failed this pull
+  request's `dependencies` job for it.
 
 ## Why
 Removing Pinta (`snap:pinta`) from the desktop app failed with `error: access denied (try with sudo)`. D25 ran snap
