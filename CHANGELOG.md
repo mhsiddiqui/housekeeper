@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.4.1 (2026-12-01)
+
+Removing a snap or installing a `.snap` file now works, from the desktop app and the command line.
+
 ### Fixed
 - Removing a snap, or installing a `.snap` file, failed with "access denied (try with sudo)", from the desktop app and
   from `housekeeper remove` and `install` alike: `snap` lets snapd ask for a password only on a terminal, and

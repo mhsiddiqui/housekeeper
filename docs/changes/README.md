@@ -81,3 +81,4 @@ links back.
 | [0065](0065-release-0.4.0-published.md) | Release 0.4.0 published and checked; the PKGBUILD's checksum | — | #55 |
 | [0066](0066-snap-root-helper.md) | Remove and install snaps through the root helper | none (fix) | #56 |
 | [0067](0067-yanked-sha2.md) | Move the desktop app off the yanked sha2 0.11.2 | none (CI fix) | #57 |
+| [0068](0068-release-0.4.1.md) | Prepare release 0.4.1 | — | `chore/release-0.4.1` |
