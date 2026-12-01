@@ -1,9 +1,9 @@
 # 0073: Build the AppImage reliably when a download fails
 
 - **Date:** 2026-12-01
-- **Branch / PR:** `fix/appimage-build`, see the pull request
+- **Branch / PR:** `fix/appimage-build`, #62
 - **Plan chunks:** none (CI and release fix)
-- **Commits:** see the pull request
+- **Commits:** `09a043a`, and the commit list
 
 ## What changed
 `scripts/build-desktop.sh`, which CI and the Release workflow run to build the desktop app and its AppImage:
