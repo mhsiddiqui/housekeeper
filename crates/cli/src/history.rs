@@ -20,6 +20,7 @@ pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> 
             match entry.change {
                 Change::Remove => "remove".to_string(),
                 Change::Install => "install".to_string(),
+                Change::Icon => "icon".to_string(),
             },
             entry.title.clone(),
             entry.item.clone(),

@@ -43,7 +43,7 @@ export function Install({ onQueued }: { onQueued: (task: Task) => void }) {
     setChoosing(true);
     setChooseError(null);
     try {
-      const path = await chooseFile();
+      const path = await chooseFile("installer");
       if (path !== null) await inspect(path);
     } catch (error) {
       setChooseError(errorMessage(error));

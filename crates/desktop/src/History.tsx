@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, history } from "./api";
-import { formatDateTime, newestEntriesFirst, OUTCOME_TEXT } from "./changes";
+import { CHANGE_DONE_TEXT, formatDateTime, newestEntriesFirst, OUTCOME_TEXT } from "./changes";
 import { StepList } from "./Plan";
 import type { ChangeOutcome, HistoryEntry } from "./types";
 
@@ -52,7 +52,7 @@ export function History({ version }: { version: number }) {
                 <span className="hist-time">{formatDateTime(entry.at)}</span>
                 <div className="grow">
                   <div className="title">
-                    {entry.change === "remove" ? "Removed" : "Installed"} · {entry.title}
+                    {CHANGE_DONE_TEXT[entry.change]} · {entry.title}
                   </div>
                   <div className="desc mono">{entry.item}</div>
                   {entry.file && <div className="desc mono">{entry.file}</div>}

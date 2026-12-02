@@ -12,10 +12,10 @@ use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Actor, Availability, FilesFrom, Host, Housekeeper, Inspection, Leftovers, Lookup, MEASURE_BUDGET, Package,
-    RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step, SystemInfo,
+    Actor, Availability, FilesFrom, Host, Housekeeper, IconChoice, IconReview, Inspection, Leftovers, Lookup,
+    MEASURE_BUDGET, Package, RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step, SystemInfo,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 /// Why `steps` cannot all be carried out here: one of them is the root helper's, and it cannot be reached.
@@ -197,33 +197,61 @@ fn remove(backend: State<'_, Handle>, review: u64, leftovers: Vec<usize>) -> Res
     backend.changes.queue(Reviewed::Removal(details), chosen)
 }
 
-/// Asks the user for a file with the desktop's own file chooser (GTK's, or the desktop portal's), starting in their
-/// download folder, and gives its path, or `None` when they cancel. The page has it inspected like a dropped file.
+/// What the page wants a file for.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Purpose {
+    /// A file to install: any file, starting in the download folder.
+    Installer,
+    /// A new icon for an app: PNG and SVG images.
+    Icon,
+}
+
+/// Asks the user for a file with the desktop's own file chooser (GTK's, or the desktop portal's) and gives its path, or
+/// `None` when they cancel. The page has an installer inspected like a dropped file, and an icon planned (D56).
 #[tauri::command]
-async fn choose_file(backend: State<'_, Handle>, window: WebviewWindow) -> Result<Option<String>, String> {
-    let start = backend.housekeeper().ok().and_then(Housekeeper::download_dir);
+async fn choose_file(
+    backend: State<'_, Handle>,
+    window: WebviewWindow,
+    purpose: Purpose,
+) -> Result<Option<String>, String> {
+    let start = match purpose {
+        Purpose::Installer => backend.housekeeper().ok().and_then(Housekeeper::download_dir),
+        Purpose::Icon => None,
+    };
     let (answer, chosen) = std::sync::mpsc::channel();
     let parent = window.clone();
     // GTK runs on the main thread only; the chooser's own loop keeps the window drawn while it is open.
     window
         .run_on_main_thread(move || {
-            let _ = answer.send(choose_with_gtk(&parent, start.as_deref()));
+            let _ = answer.send(choose_with_gtk(&parent, purpose, start.as_deref()));
         })
         .map_err(|e| e.to_string())?;
     blocking(move || chosen.recv().map_err(|e| format!("the file chooser went away: {e}"))).await
 }
 
 /// Runs GTK's native file chooser over `parent`, in `start` when given; the file picked, or `None`.
-fn choose_with_gtk(parent: &WebviewWindow, start: Option<&std::path::Path>) -> Option<String> {
+fn choose_with_gtk(parent: &WebviewWindow, purpose: Purpose, start: Option<&std::path::Path>) -> Option<String> {
     use gtk::prelude::{FileChooserExt, NativeDialogExt};
     let window = parent.gtk_window().ok();
+    let title = match purpose {
+        Purpose::Installer => "Choose an installer",
+        Purpose::Icon => "Choose an icon",
+    };
     let chooser = gtk::FileChooserNative::new(
-        Some("Choose an installer"),
+        Some(title),
         window.as_ref(),
         gtk::FileChooserAction::Open,
         Some("_Open"),
         Some("_Cancel"),
     );
+    if let Purpose::Icon = purpose {
+        let images = gtk::FileFilter::new();
+        images.set_name(Some("PNG and SVG images"));
+        images.add_mime_type("image/png");
+        images.add_mime_type("image/svg+xml");
+        chooser.add_filter(images);
+    }
     if let Some(dir) = start {
         chooser.set_current_folder(dir);
     }
@@ -287,6 +315,53 @@ fn install(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
         return Err(format!("{} cannot be installed: {why}", inspection.display_name()));
     }
     backend.changes.queue(Reviewed::Install(inspection), Vec::new())
+}
+
+/// A new icon for an app's menu entry, or its own put back, for the user to review; carried out by `change_icon` with
+/// its number (D56).
+#[derive(Serialize)]
+struct IconChangeReview {
+    review: u64,
+    #[serde(flatten)]
+    icon: IconReview,
+    /// Why it cannot be carried out; `change_icon` refuses it.
+    refusal: Option<String>,
+}
+
+/// Plans giving the menu entry `launcher` (its id) of the item `key` (`source:id`) the image at `image` (absolute), or
+/// its own icon back when `image` is `None`, and keeps the plan for `change_icon`.
+#[tauri::command]
+async fn plan_icon(
+    backend: State<'_, Handle>,
+    key: String,
+    launcher: String,
+    image: Option<String>,
+) -> Result<IconChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let choice = match image.map(PathBuf::from) {
+            Some(path) if path.is_absolute() => IconChoice::Image { path },
+            Some(path) => return Err(format!("{} is not an absolute path", path.display())),
+            None => IconChoice::Original,
+        };
+        let icon = backend.housekeeper()?.plan_icon(&key, &launcher, choice)?;
+        let refusal = icon.refusal();
+        let review = backend.reviews().keep(Reviewed::Icon(Box::new(icon.clone())));
+        Ok(IconChangeReview { review, icon, refusal })
+    })
+    .await
+}
+
+/// Queues the icon change reviewed as `review`.
+#[tauri::command]
+fn change_icon(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
+    let Some(Reviewed::Icon(icon)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; choose the icon again".into());
+    };
+    if let Some(why) = icon.refusal() {
+        return Err(format!("the icon of {} cannot be changed: {why}", icon.title));
+    }
+    backend.changes.queue(Reviewed::Icon(icon), Vec::new())
 }
 
 /// One source of this system, and whether it is here.
@@ -414,6 +489,8 @@ fn main() -> Result<(), tauri::Error> {
             choose_file,
             inspect_file,
             install,
+            plan_icon,
+            change_icon,
             tasks,
             cancel_task,
             history,

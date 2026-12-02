@@ -397,9 +397,9 @@ which keeps the groups it shows and their installs.
 ## Privacy and safety
 - **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `history` and `remove --dry-run` only read the
   system: package databases, metadata files and the package managers' query commands, each with a timeout.
-  `housekeeper remove` and `housekeeper install` are the commands that change the system. They show the plan first,
-  ask (unless `--yes`), check the plan again just before acting, and run the steps the way the item's installer (or
-  the file's format) intends.
+  `housekeeper remove` and `housekeeper install` are the commands that change the system, and in the desktop app also a
+  new icon for an app. They show the plan first, ask (unless `--yes`), check the plan again just before acting, and run
+  the steps the way the item's installer (or the file's format) intends.
 - **Root only when a step needs it.** Run Housekeeper as yourself. A step that needs root goes through its root
   helper, which `pkexec` starts after asking for an administrator's password, every time. The helper takes one
   request, removes only installed packages through the system's own package tool, installs only its own copy of a
@@ -409,7 +409,9 @@ which keeps the groups it shows and their installs.
   leftover folders and AppImages go to the Trash, where you can restore them. Housekeeper writes only its own files in
   `~/.local/state/housekeeper` (the history of every change and the record of items each scan saw) and
   `~/.cache/housekeeper` (the last scan); and, while it installs a package file, the root helper's copy of it in
-  `/var/cache/housekeeper`, removed afterwards.
+  `/var/cache/housekeeper`, removed afterwards. Besides these, it writes what a plan you reviewed says: an AppImage's
+  menu entry and icon, or a copy of an app's menu entry with the icon you chose in `~/.local/share/applications`, and
+  that image in `~/.local/share/icons/housekeeper`.
 - **Nothing leaves the machine.** Housekeeper makes no network connections, and has no account and no telemetry.
 
 ## Supported distributions
@@ -451,8 +453,11 @@ sorting by any column (click its header; again to turn it around), and the detai
 scan at once and scans again in the background, naming the sources whose package database changed since. "Remove…" in
 an item's details shows the same plan as `housekeeper remove --dry-run` (steps, what else would go, leftover folders to
 tick), and "Install from file" takes a file you drop on the window or choose with "Choose a file…" from anywhere on
-the computer, as `housekeeper inspect` and `install` would. Changes run one at a time; Activity follows them and
-History lists every change made so far. Steps that need root use the
+the computer, as `housekeeper inspect` and `install` would. "Change icon…" in an item's details gives the app's menu
+entry an image you choose (PNG or SVG): a copy of its entry with that icon goes into `~/.local/share/applications`,
+which menus read first, and "Restore original icon" moves that copy and the image to the Trash again; removing the
+app takes them too. Changes run one at a time; Activity follows them and History lists every change made so far.
+Steps that need root use the
 root helper that Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps
 fail and say so, and the app warns before you start one. On first start it says what it found on this computer and
 whether that helper is ready. Settings has the theme (follow the system, dark or light) and which sources Installed

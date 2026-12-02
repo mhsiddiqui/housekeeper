@@ -4,6 +4,7 @@ import { Activity } from "./Activity";
 import {
   about as fetchAbout,
   cancelTask,
+  chooseFile,
   errorMessage,
   lastScan,
   onScanProgress,
@@ -11,14 +12,16 @@ import {
   scan as runFreshScan,
   tasks as listTasks,
 } from "./api";
-import { activeCount, isActive, mergeTask, taskStateText } from "./changes";
+import { activeCount, CHANGE_DOING_TEXT, isActive, mergeTask, taskStateText } from "./changes";
 import { SetupDialog, ShortcutsDialog } from "./Dialogs";
 import { Drawer } from "./Drawer";
 import { History } from "./History";
+import { IconModal, type IconTarget } from "./IconModal";
 import { Install } from "./Install";
 import { FirstScan, Library, type Stale } from "./Library";
 import {
   DEFAULT_SORT,
+  displayName,
   groupByKey,
   groupsWithShown,
   isShown,
@@ -34,7 +37,7 @@ import { Settings } from "./Settings";
 import { Help } from "./Help";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
-import type { About, Package, Scan, SourceInfo, SourceReport, Task } from "./types";
+import type { About, Launcher, Package, Scan, SourceInfo, SourceReport, Task } from "./types";
 
 const store = browserStore();
 
@@ -64,6 +67,9 @@ export default function App() {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [drawerKey, setDrawerKey] = useState<string | null>(null);
   const [removeKey, setRemoveKey] = useState<string | null>(null);
+  const [iconTarget, setIconTarget] = useState<IconTarget | null>(null);
+  // A review over the drawer: removing the item, or a new icon for it.
+  const reviewing = removeKey !== null || iconTarget !== null;
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -200,9 +206,8 @@ export default function App() {
   const queued = useCallback(
     (task: Task) => {
       takeTask(task, true);
-      const verb = task.change === "remove" ? "Removing" : "Installing";
       showToast({
-        text: `${verb} ${task.title} — follow it in Activity`,
+        text: `${CHANGE_DOING_TEXT[task.change]} ${task.title} — follow it in Activity`,
         // The toast stays clickable over the drawer and the removal review; leaving for Activity closes them.
         action: {
           label: "Open Activity",
@@ -286,6 +291,36 @@ export default function App() {
     [queued],
   );
 
+  /**
+   * A new icon for the drawer's item: the image is chosen first, with the desktop's file chooser, then reviewed. Its
+   * own icon back is reviewed at once.
+   */
+  const openIcon = useCallback(
+    async (pkg: Package, launcher: Launcher, restore: boolean) => {
+      modalReturnFocus.current = document.activeElement as HTMLElement | null;
+      let image: string | null = null;
+      if (!restore) {
+        try {
+          image = await chooseFile("icon");
+        } catch (failure) {
+          showToast({ text: `The file chooser could not be opened: ${errorMessage(failure)}` });
+          return;
+        }
+        if (image === null) return;
+      }
+      setIconTarget({ itemKey: packageKey(pkg), title: displayName(pkg), launcher, image });
+    },
+    [showToast],
+  );
+
+  const iconQueued = useCallback(
+    (task: Task) => {
+      setIconTarget(null);
+      queued(task);
+    },
+    [queued],
+  );
+
   // Back to where the drawer was opened from, once the window is no longer inert.
   useEffect(() => {
     if (openKey !== null) return;
@@ -294,17 +329,17 @@ export default function App() {
     if (target?.isConnected) target.focus();
   }, [openKey]);
 
-  // Back to the Remove… button when the review is cancelled; after a removal is queued the drawer closes instead.
+  // Back to the drawer's button when a review is cancelled; after a removal is queued the drawer closes instead.
   useEffect(() => {
-    if (removeKey !== null) return;
+    if (reviewing) return;
     const target = modalReturnFocus.current;
     modalReturnFocus.current = null;
     if (openKey !== null && target?.isConnected) target.focus();
-  }, [removeKey, openKey]);
+  }, [reviewing, openKey]);
 
   useEffect(() => {
     // Dialogs handle their own keys.
-    if (removeKey !== null || dialog !== null) return;
+    if (reviewing || dialog !== null) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         if (openKey !== null) {
@@ -346,7 +381,7 @@ export default function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [removeKey, dialog, view, openKey, rows, cursorIndex, closeDrawer, openPackage]);
+  }, [reviewing, dialog, view, openKey, rows, cursorIndex, closeDrawer, openPackage]);
 
   const total = scan?.sources.length;
   const scanLabel = !scanning
@@ -359,7 +394,7 @@ export default function App() {
 
   return (
     <>
-      <div className="window" inert={openKey !== null || removeKey !== null || dialog !== null}>
+      <div className="window" inert={openKey !== null || reviewing || dialog !== null}>
         <Sidebar
           system={scan?.system ?? null}
           shown={shown}
@@ -473,7 +508,10 @@ export default function App() {
         onOpen={openPackage}
         onClose={closeDrawer}
         onRemove={openRemoval}
-        blocked={removeKey !== null || dialog !== null}
+        onIcon={(launcher, restore) => {
+          if (drawerPackage) void openIcon(drawerPackage, launcher, restore);
+        }}
+        blocked={reviewing || dialog !== null}
       />
       {removeKey !== null && (
         <RemoveModal
@@ -483,6 +521,9 @@ export default function App() {
           onCancel={() => setRemoveKey(null)}
           onQueued={removalQueued}
         />
+      )}
+      {iconTarget !== null && (
+        <IconModal target={iconTarget} onCancel={() => setIconTarget(null)} onQueued={iconQueued} />
       )}
       {dialog === "setup" && (
         <SetupDialog
