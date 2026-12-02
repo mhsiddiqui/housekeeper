@@ -1,9 +1,9 @@
 # 0076: Prepare release 0.4.3
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `chore/release-0.4.3`, see the pull request
+- **Branch / PR:** `chore/release-0.4.3`, #66
 - **Plan chunks:** none (release of the desktop changes since 0.4.2)
-- **Commits:** see the pull request
+- **Commits:** `318b9d1`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.4.3"` in the root `Cargo.toml` (under `[workspace.package]`) and in

@@ -89,4 +89,4 @@ links back.
 | [0073](0073-appimage-build-downloads.md) | Build the AppImage reliably when a download fails | none (CI fix) | #62 |
 | [0074](0074-desktop-file-chooser-column-sort.md) | Choose a file to install from anywhere; sort Installed by any column | none | #64 |
 | [0075](0075-change-app-icon.md) | Change an app's menu icon, and put it back | none | #65 |
-| [0076](0076-release-0.4.3.md) | Prepare release 0.4.3 | — | `chore/release-0.4.3` |
+| [0076](0076-release-0.4.3.md) | Prepare release 0.4.3 | — | #66 |
