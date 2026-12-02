@@ -1,9 +1,9 @@
 # 0075: Change an app's menu icon, and put it back
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `feat/desktop-app-icon`, see the pull request
+- **Branch / PR:** `feat/desktop-app-icon`, #65
 - **Plan chunks:** none (asked for by the owner before Phase 7)
-- **Commits:** see the pull request
+- **Commits:** `063c123`, and the commit list
 
 ## What changed
 - **Desktop app:**
