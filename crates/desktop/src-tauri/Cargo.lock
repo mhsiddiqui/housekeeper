@@ -1235,7 +1235,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "housekeeper-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "housekeeper-desktop"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.23.1",
  "gtk",
@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "housekeeper-linux"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "housekeeper-core",
  "serde",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "housekeeper-platform"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "housekeeper-core",
  "housekeeper-linux",

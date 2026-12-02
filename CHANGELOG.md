@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.4.3 (2026-12-02)
+
+The desktop app can change an app's menu icon, choose a file to install from anywhere, and sort Installed by any
+column.
+
 ### Added
 - Desktop app: "Change icon…" in an app's details gives its menu entry an image you choose (PNG or SVG, at most
   512 KiB). Housekeeper copies the app's entry, with the new icon, into `~/.local/share/applications`, which menus read
