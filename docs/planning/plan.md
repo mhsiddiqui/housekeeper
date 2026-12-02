@@ -81,8 +81,22 @@ source, without root and without changing anything.
 
 **v1 = Phases 1–6**: see every app, remove it the right way, install downloaded files.
 
-## Phase 7: Updates and holds ⬜
-Per-source update checks, holds/pins, upstream release notes, update all with one queue.
+## Phase 7: Updates and holds 🚧
+Goal: `housekeeper updates` shows what can be updated, from every source, without root and without changing
+anything; `housekeeper update` carries out a reviewed update, following each distribution's rules; holds are the
+tools' own. Decided in change 0078 (D57–D61).
+
+| Chunk | Delivers |
+|---|---|
+| 7.1 ⬜ | `Updater` ability (`Source::updater()`, a native source's from its package tool) and update checks for the native tools: apt against its own copy of the repository lists in Housekeeper's cache, dnf from the user's cache (with security advisories), pacman against its own copy of the sync databases (`fakeroot`, never `pacman -Sy` on the system's), zypper and rpm-ostree as root last refreshed them, with their age; `housekeeper updates` (table/JSON); the last check kept in the cache for display (D57) |
+| 7.2 ⬜ | Update checks for Flatpak (each installation), Snap (snapd's `/v2/find?select=refresh`), Homebrew (`brew outdated --json=v2`, no `brew update`) and npm (each prefix with its own npm), each with a time limit and failing alone (D14, D57) |
+| 7.3 ⬜ | Update plans, no changes made: `UpdatePlan` (steps, blockers, cautions, restart, what it upgrades, installs and removes); apt and dnf by name at the reviewed versions; Arch and Tumbleweed only as a whole system, rpm-ostree as a new deployment after a restart; simulation without root where the tool allows it (apt, pacman), the check's list and a caution where it does not (dnf4, zypper); a plan that would remove a protected package is blocked; recipes may name the tool's own updater (`rustup update`); `housekeeper update --dry-run` (D58) |
+| 7.4 ⬜ | Carrying out updates: root helper operations `upgrade-packages` and `upgrade-system`, which refresh the system's repository data, simulate as root where the user could not, and refuse what was not reviewed; checked again before running (D37); one job per backend in the queue (D41); history with versions before and after; `housekeeper update <id>…` and `--all` (D59) |
+| 7.5 ⬜ | Holds: each tool's own holds read into the scan (`Package::held`, with how) and changed with that tool (apt-mark, dnf versionlock, zypper locks and snap holds through the helper; Flatpak masks and Homebrew pins as the user); pacman's `IgnorePkg` shown, never changed; a held package's update blocked until released; `housekeeper hold` and `unhold` (D60) |
+| 7.6 ⬜ | What's new before updating, from where each source keeps it (apt changelogs, dnf advisories, AppStream release notes, the Snap Store's listing), as plain text (D9, D61) |
+| 7.7 ⬜ | Housekeeper's own web lookups: one HTTP client behind a trait (HTTPS, a `User-Agent`, no accounts, time limit, answers cached with their `ETag`, GitHub's rate limit respected); update checks for uv tools and pipx (PyPI) and cargo (crates.io's index), and for apps from downloaded files (an AppImage's update information, GitHub releases, or an update source the user sets) (D10, D61) |
+| 7.8 ⬜ | Updating apps from downloaded files: the new release downloaded into the download folder, checked against the checksum its release publishes, then installed through the install-from-file review (5.x), replacing the old copy (D61) |
+| 7.9 ⬜ | Desktop app: Updates view (check, what's new, update one or all through Activity), holds in the item view, the last check shown at start |
 
 ## Phase 8: Environment ⬜
 PATH entries, environment variables, aliases: read every shell startup file; edits go into a Housekeeper-managed
