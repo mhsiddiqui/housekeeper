@@ -1,9 +1,9 @@
 # 0074: Choose a file to install from anywhere; sort Installed by any column
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `feat/desktop-file-picker-sorting`, see the pull request
+- **Branch / PR:** `feat/desktop-file-picker-sorting`, #64
 - **Plan chunks:** none (changes to 6.2 and 6.1 the owner asked for)
-- **Commits:** see the pull request
+- **Commits:** `f705d9b`, and the commit list
 
 ## What changed
 - **Install from file:**
