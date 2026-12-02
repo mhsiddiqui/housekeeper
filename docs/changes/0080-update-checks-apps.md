@@ -1,9 +1,9 @@
 # 0080: Check Flatpak, Snap, Homebrew and npm for updates
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `feat/update-checks-apps`, #N
+- **Branch / PR:** `feat/update-checks-apps`, #70
 - **Plan chunks:** 7.2 (see [plan](../planning/plan.md))
-- **Commits:** fill in before merging
+- **Commits:** `ba8d241`, and the commit list
 
 ## What changed
 `housekeeper updates` also lists what Flatpak, Snap, Homebrew and npm could update. As with 7.1 ([0079](0079-update-checks.md)),
