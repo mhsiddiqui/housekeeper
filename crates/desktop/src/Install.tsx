@@ -1,47 +1,26 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { downloads as listDownloads, errorMessage, inspectFile, install, onDragDrop } from "./api";
+import { chooseFile, errorMessage, inspectFile, install, onDragDrop } from "./api";
 import { fitText } from "./changes";
-import { formatDate, formatSize } from "./library";
 import { Busy, CodeSpans, ListCallout, RootHelperWarning, SourceBadge, Tile } from "./parts";
 import { PackageList, Simulated, StepList } from "./Plan";
-import type { Downloaded, FileReview, Task } from "./types";
+import type { FileReview, Task } from "./types";
 
 type Phase =
   | { kind: "choose" }
   | { kind: "reading"; path: string }
   | { kind: "review"; review: FileReview };
 
-/**
- * Install from file: drop or pick a downloaded installer, read its review, and queue the install. `version` grows each
- * time a change ends, which can move or add files in Downloads, so the list is read again.
- */
-export function Install({ onQueued, version }: { onQueued: (task: Task) => void; version: number }) {
+/** Install from file: drop an installer or choose one from anywhere, read its review, and queue the install. */
+export function Install({ onQueued }: { onQueued: (task: Task) => void }) {
   const [phase, setPhase] = useState<Phase>({ kind: "choose" });
   const [inspectError, setInspectError] = useState<{ path: string; error: string } | null>(null);
+  const [chooseError, setChooseError] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [files, setFiles] = useState<Downloaded[] | null>(null);
-  const [filesError, setFilesError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const reading = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
-
-  const refresh = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      setFiles(await listDownloads());
-      setFilesError(null);
-    } catch (error) {
-      setFilesError(errorMessage(error));
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh, version]);
 
   const inspect = useCallback(async (path: string) => {
     if (reading.current) return;
@@ -58,6 +37,20 @@ export function Install({ onQueued, version }: { onQueued: (task: Task) => void;
       reading.current = false;
     }
   }, []);
+
+  // The desktop's own file chooser, opened by the backend; a file chosen there is read like a dropped one.
+  const choose = async () => {
+    setChoosing(true);
+    setChooseError(null);
+    try {
+      const path = await chooseFile();
+      if (path !== null) await inspect(path);
+    } catch (error) {
+      setChooseError(errorMessage(error));
+    } finally {
+      setChoosing(false);
+    }
+  };
 
   // A file dropped anywhere on the window while this view shows; only the first of several is read.
   useEffect(() => {
@@ -102,7 +95,7 @@ export function Install({ onQueued, version }: { onQueued: (task: Task) => void;
   return (
     <>
       <h1>Install from file</h1>
-      <p className="sub">Drop a downloaded installer here, or pick one from your Downloads.</p>
+      <p className="sub">Drop a downloaded installer here, or choose one from anywhere on this computer.</p>
       {phase.kind === "reading" && (
         <div className="card">
           <Busy title="Reading the file…" detail={<span className="mono">{phase.path}</span>} />
@@ -128,45 +121,21 @@ export function Install({ onQueued, version }: { onQueued: (task: Task) => void;
             <div className="muted">
               Housekeeper reads it and shows what installing it would do. Nothing changes until you choose Install.
             </div>
+            <div className="dropzone-or">
+              <span className="muted">or</span>
+              <button type="button" className="btn primary" onClick={() => void choose()} disabled={choosing}>
+                {choosing ? "Choosing…" : "Choose a file…"}
+              </button>
+            </div>
           </div>
+          {chooseError && (
+            <div className="callout err" role="alert">
+              <b>The file chooser could not be opened.</b> {chooseError}
+            </div>
+          )}
           {inspectError && (
             <div className="callout err" role="alert">
               <b>Housekeeper could not read {inspectError.path}.</b> {inspectError.error}
-            </div>
-          )}
-          <div className="section-head">
-            <div className="section-title">In your Downloads</div>
-            <button type="button" className="btn small" onClick={() => void refresh()} disabled={refreshing}>
-              {refreshing ? "Looking…" : "⟳ Refresh"}
-            </button>
-          </div>
-          {filesError && (
-            <div className="callout err" role="alert">
-              <b>Your Downloads could not be listed.</b> {filesError}
-            </div>
-          )}
-          {files === null ? (
-            !filesError && <p className="muted">Looking in your Downloads…</p>
-          ) : files.length === 0 ? (
-            <div className="list">
-              <div className="empty">No installer files in your Downloads.</div>
-            </div>
-          ) : (
-            <div className="list" role="list" aria-label="Installer files in your Downloads">
-              {files.map((file) => (
-                <div role="listitem" key={file.path}>
-                  <button type="button" className="li file-row" onClick={() => void inspect(file.path)}>
-                    <span className="grow">
-                      <span className="title">{file.name}</span>
-                      <span className="desc">{file.format.title}</span>
-                    </span>
-                    <span className="res">
-                      {formatSize(file.size_bytes)}
-                      {file.modified !== null && <> · {formatDate(file.modified)}</>}
-                    </span>
-                  </button>
-                </div>
-              ))}
             </div>
           )}
         </>

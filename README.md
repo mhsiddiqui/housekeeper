@@ -447,11 +447,12 @@ npm run tauri build -- --no-bundle
 ```
 
 The desktop app opens on the list of everything installed, the same as `housekeeper list`: search, filters by source,
-sorting, and the details of each item. It shows the last scan at once and scans again in the background, naming the
-sources whose package database changed since. "Remove…" in an item's details shows the same plan as `housekeeper
-remove --dry-run` (steps, what else would go, leftover folders to tick), and "Install from file" takes a file you drop
-on the window or one of the installer files in your Downloads, as `housekeeper inspect` and `install` would. Changes
-run one at a time; Activity follows them and History lists every change made so far. Steps that need root use the
+sorting by any column (click its header; again to turn it around), and the details of each item. It shows the last
+scan at once and scans again in the background, naming the sources whose package database changed since. "Remove…" in
+an item's details shows the same plan as `housekeeper remove --dry-run` (steps, what else would go, leftover folders to
+tick), and "Install from file" takes a file you drop on the window or choose with "Choose a file…" from anywhere on
+the computer, as `housekeeper inspect` and `install` would. Changes run one at a time; Activity follows them and
+History lists every change made so far. Steps that need root use the
 root helper that Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps
 fail and say so, and the app warns before you start one. On first start it says what it found on this computer and
 whether that helper is ready. Settings has the theme (follow the system, dark or light) and which sources Installed

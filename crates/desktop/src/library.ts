@@ -39,28 +39,54 @@ export function isCommandLineOnly(pkg: Package): boolean {
   return pkg.commands.length > 0 && !pkg.launchers.some((launcher) => !launcher.hidden);
 }
 
-export type SortKey = "name" | "size" | "recent" | "source";
+/** The table's columns that sort. */
+export type SortColumn = "name" | "source" | "version" | "size" | "scope" | "installed";
+
+export type SortDirection = "ascending" | "descending";
+
+export interface Sort {
+  column: SortColumn;
+  direction: SortDirection;
+}
+
+export const DEFAULT_SORT: Sort = { column: "name", direction: "ascending" };
+
+/** The direction a column sorts in when first picked: largest and newest first, A to Z for the rest. */
+export function firstDirection(column: SortColumn): SortDirection {
+  return column === "size" || column === "installed" ? "descending" : "ascending";
+}
+
+/** The sort after its header is picked: the same column turns around, another starts in its first direction. */
+export function nextSort(current: Sort, column: SortColumn): Sort {
+  if (current.column !== column) return { column, direction: firstDirection(column) };
+  return { column, direction: current.direction === "ascending" ? "descending" : "ascending" };
+}
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
-/** A sorted copy. `labelOf` gives a source's label. */
-export function sortPackages(packages: Package[], sort: SortKey, labelOf: (source: string) => string): Package[] {
+/**
+ * A sorted copy. `labelOf` gives a source's label. Unknown values (no size, version or date) come last in either
+ * direction, and ties go by name, then source.
+ */
+export function sortPackages(packages: Package[], sort: Sort, labelOf: (source: string) => string): Package[] {
   const byName = (a: Package, b: Package) =>
     collator.compare(displayName(a), displayName(b)) || collator.compare(labelOf(a.source), labelOf(b.source));
-  // Largest or newest first, unknown last.
-  const descending = (field: (pkg: Package) => number | null) => (a: Package, b: Package) => {
-    const x = field(a);
-    const y = field(b);
+  const value: (pkg: Package) => string | number | null = {
+    name: (pkg: Package) => displayName(pkg),
+    source: (pkg: Package) => labelOf(pkg.source),
+    version: (pkg: Package) => pkg.version,
+    size: (pkg: Package) => pkg.size_bytes,
+    scope: (pkg: Package) => (pkg.scope === "user" ? "User" : "System"),
+    installed: (pkg: Package) => pkg.installed_at,
+  }[sort.column];
+  const sign = sort.direction === "ascending" ? 1 : -1;
+  const compare = (a: Package, b: Package) => {
+    const x = value(a);
+    const y = value(b);
     if (x === null || y === null) return x === y ? byName(a, b) : x === null ? 1 : -1;
-    return y - x || byName(a, b);
+    const order = typeof x === "number" && typeof y === "number" ? x - y : collator.compare(String(x), String(y));
+    return sign * order || byName(a, b);
   };
-  const compare = {
-    name: byName,
-    size: descending((pkg) => pkg.size_bytes),
-    recent: descending((pkg) => pkg.installed_at),
-    source: (a: Package, b: Package) =>
-      collator.compare(labelOf(a.source), labelOf(b.source)) || collator.compare(displayName(a), displayName(b)),
-  }[sort];
   return [...packages].sort(compare);
 }
 
@@ -71,7 +97,7 @@ export interface LibraryOptions {
   showComponents: boolean;
   filter: SourceFilter;
   query: string;
-  sort: SortKey;
+  sort: Sort;
 }
 
 /**

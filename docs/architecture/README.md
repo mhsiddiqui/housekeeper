@@ -227,9 +227,10 @@ removal, which of its leftover folders the user ticked), and a review can be use
 the changes out in the order asked: each is checked against the live system again (`still_as_reviewed`,
 `still_as_inspected`) and run by `Housekeeper::remove` or `install`, which use the operation queue, the root helper
 and the history as for the CLI. Each state change (waiting its turn, checking, waiting for a package manager's lock,
-running, finished) reaches the page as a `task` event. Files to install come from drag and drop or from the user's
-download folder (`Platform::download_dir`), whose installer files core lists by name and first bytes
-(`Housekeeper::downloaded_installers`).
+running, finished) reaches the page as a `task` event. Files to install come from drag and drop or from the desktop's
+own file chooser: `choose_file` opens GTK's `FileChooserNative` (the desktop portal's chooser where there is one) over
+the window, starting in the user's download folder (`Housekeeper::download_dir`, from `Platform::download_dir`), and
+gives the page the path picked, which it has inspected like a dropped one. Choosing runs nothing and changes nothing.
 
 The page shows apps' own icons (D52): the backend's `icons` finds each icon name's image through
 `Platform::icon_file` and `Housekeeper::icon` (PNG or SVG, at most 512 KiB) and sends it as a `data:` URI, the only

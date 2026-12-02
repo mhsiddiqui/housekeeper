@@ -39,7 +39,7 @@ pub use helper::{
 };
 pub use host::{Entry, FileType, Host};
 pub use icon::{ICON_LIMIT, Icon};
-pub use inspect::{Downloaded, FilePackage, Fit, FormatInfo, InspectError, Inspection, Recognised};
+pub use inspect::{FilePackage, Fit, FormatInfo, InspectError, Inspection, Recognised};
 pub use install::{FileInstaller, InstallFile, InstallPlan, InstallSimulation, InstallSimulator};
 pub use inventory::{Housekeeper, Scan, Selection, SourceReport, SourceStatus};
 pub use leftovers::{FileIdentity, Leftover, LeftoverKind, Leftovers, MEASURE_BUDGET, ShellLine};

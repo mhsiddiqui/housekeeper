@@ -1,14 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: read and refresh the scan, plan and queue removals and installs (carried out only as reviewed), follow and cancel them, read the history, read what is installed here and where Housekeeper keeps its files, read app icons, and hear about each change as it happens. Nothing else.",
+  "description": "The main window: read and refresh the scan, plan and queue removals and installs (carried out only as reviewed), choose a file to install with the desktop's file chooser, follow and cancel changes, read the history, read what is installed here and where Housekeeper keeps its files, read app icons, and hear about each change as it happens. Nothing else.",
   "windows": ["main"],
   "permissions": [
     "allow-last-scan",
     "allow-scan",
     "allow-plan-removal",
     "allow-remove",
-    "allow-downloads",
+    "allow-choose-file",
     "allow-inspect-file",
     "allow-install",
     "allow-tasks",

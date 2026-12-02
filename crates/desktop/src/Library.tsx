@@ -6,10 +6,12 @@ import {
   formatSize,
   isCommandLineOnly,
   knownSize,
+  nextSort,
   packageIcon,
   packageKey,
   relativeTime,
-  type SortKey,
+  type Sort,
+  type SortColumn,
   type SourceFilter,
 } from "./library";
 import { SourceBadge, SourceDot, Tile } from "./parts";
@@ -38,8 +40,8 @@ interface Props {
   onFilter: (filter: SourceFilter) => void;
   showComponents: boolean;
   onShowComponents: (show: boolean) => void;
-  sort: SortKey;
-  onSort: (sort: SortKey) => void;
+  sort: Sort;
+  onSort: (sort: Sort) => void;
   query: string;
   cursor: number;
   onCursor: (index: number) => void;
@@ -122,26 +124,27 @@ export function Library(props: Props) {
           />
           Show components
         </label>
-        <select
-          className="sel"
-          aria-label="Sort"
-          value={props.sort}
-          onChange={(event) => props.onSort(event.target.value as SortKey)}
-        >
-          <option value="name">Sort: Name</option>
-          <option value="size">Sort: Size</option>
-          <option value="recent">Sort: Recently installed</option>
-          <option value="source">Sort: Source</option>
-        </select>
       </div>
       <div className="table" role="group" aria-label="Installed apps">
-        <div className="tr th" aria-hidden="true">
-          <div>Name</div>
-          <div>Source</div>
-          <div>Version</div>
-          <div>Size</div>
-          <div>Scope</div>
-          <div>Installed</div>
+        <div className="tr th" role="group" aria-label="Sort by">
+          {COLUMNS.map(({ column, label }) => {
+            const active = props.sort.column === column;
+            return (
+              <button
+                type="button"
+                key={column}
+                className={`th-sort${active ? " active" : ""}`}
+                aria-pressed={active}
+                aria-label={active ? `${label}, sorted ${props.sort.direction}` : `Sort by ${label}`}
+                onClick={() => props.onSort(nextSort(props.sort, column))}
+              >
+                {label}
+                <span className="sort-arrow" aria-hidden="true">
+                  {active ? (props.sort.direction === "ascending" ? "▲" : "▼") : ""}
+                </span>
+              </button>
+            );
+          })}
         </div>
         {rows.length === 0 ? (
           <div className="empty">{props.query.trim() ? `No apps match “${props.query.trim()}”.` : "Nothing here."}</div>
@@ -166,6 +169,16 @@ export function Library(props: Props) {
     </>
   );
 }
+
+/** The table's columns, in order, each sorting by what it shows. */
+const COLUMNS: { column: SortColumn; label: string }[] = [
+  { column: "name", label: "Name" },
+  { column: "source", label: "Source" },
+  { column: "version", label: "Version" },
+  { column: "size", label: "Size" },
+  { column: "scope", label: "Scope" },
+  { column: "installed", label: "Installed" },
+];
 
 function Header() {
   return (

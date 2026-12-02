@@ -12,11 +12,11 @@ use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Actor, Availability, Downloaded, FilesFrom, Host, Housekeeper, Inspection, Leftovers, Lookup, MEASURE_BUDGET,
-    Package, RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step, SystemInfo,
+    Actor, Availability, FilesFrom, Host, Housekeeper, Inspection, Leftovers, Lookup, MEASURE_BUDGET, Package,
+    RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step, SystemInfo,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 
 /// Why `steps` cannot all be carried out here: one of them is the root helper's, and it cannot be reached.
 fn helper_problem(housekeeper: &Housekeeper, steps: &[Step]) -> Option<String> {
@@ -197,11 +197,41 @@ fn remove(backend: State<'_, Handle>, review: u64, leftovers: Vec<usize>) -> Res
     backend.changes.queue(Reviewed::Removal(details), chosen)
 }
 
-/// The installer files in the user's download folder, newest first.
+/// Asks the user for a file with the desktop's own file chooser (GTK's, or the desktop portal's), starting in their
+/// download folder, and gives its path, or `None` when they cancel. The page has it inspected like a dropped file.
 #[tauri::command]
-async fn downloads(backend: State<'_, Handle>) -> Result<Vec<Downloaded>, String> {
-    let backend = Arc::clone(&backend);
-    blocking(move || Ok(backend.housekeeper()?.downloaded_installers())).await
+async fn choose_file(backend: State<'_, Handle>, window: WebviewWindow) -> Result<Option<String>, String> {
+    let start = backend.housekeeper().ok().and_then(Housekeeper::download_dir);
+    let (answer, chosen) = std::sync::mpsc::channel();
+    let parent = window.clone();
+    // GTK runs on the main thread only; the chooser's own loop keeps the window drawn while it is open.
+    window
+        .run_on_main_thread(move || {
+            let _ = answer.send(choose_with_gtk(&parent, start.as_deref()));
+        })
+        .map_err(|e| e.to_string())?;
+    blocking(move || chosen.recv().map_err(|e| format!("the file chooser went away: {e}"))).await
+}
+
+/// Runs GTK's native file chooser over `parent`, in `start` when given; the file picked, or `None`.
+fn choose_with_gtk(parent: &WebviewWindow, start: Option<&std::path::Path>) -> Option<String> {
+    use gtk::prelude::{FileChooserExt, NativeDialogExt};
+    let window = parent.gtk_window().ok();
+    let chooser = gtk::FileChooserNative::new(
+        Some("Choose an installer"),
+        window.as_ref(),
+        gtk::FileChooserAction::Open,
+        Some("_Open"),
+        Some("_Cancel"),
+    );
+    if let Some(dir) = start {
+        chooser.set_current_folder(dir);
+    }
+    let picked = (chooser.run() == gtk::ResponseType::Accept)
+        .then(|| chooser.filename())
+        .flatten();
+    chooser.destroy();
+    picked.map(|path| path.to_string_lossy().into_owned())
 }
 
 /// What a file would install and how, for the user to review; carried out by `install` with its number.
@@ -381,7 +411,7 @@ fn main() -> Result<(), tauri::Error> {
             scan,
             plan_removal,
             remove,
-            downloads,
+            choose_file,
             inspect_file,
             install,
             tasks,

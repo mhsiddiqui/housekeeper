@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   countBySource,
+  DEFAULT_SORT,
   formatSize,
   groupsWithShown,
   libraryRows,
+  nextSort,
   packageIcon,
   withoutSources,
   type LibraryOptions,
@@ -35,7 +37,7 @@ function pkg(source: string, id: string, fields: Partial<Package> = {}): Package
   };
 }
 
-const defaults: LibraryOptions = { showComponents: false, filter: { kind: "all" }, query: "", sort: "name" };
+const defaults: LibraryOptions = { showComponents: false, filter: { kind: "all" }, query: "", sort: DEFAULT_SORT };
 const label = (source: string) => source;
 const ids = (packages: Package[]) => packages.map((p) => p.id);
 
@@ -85,17 +87,18 @@ describe("search", () => {
 });
 
 describe("sorting", () => {
-  it("puts the largest first and unknown sizes last", () => {
+  const sorted = (packages: Package[], sort: LibraryOptions["sort"]) =>
+    ids(libraryRows(packages, [], { ...defaults, sort }, label));
+
+  it("puts the largest first and unknown sizes last, and turns around on a second pick", () => {
     const packages = [
       pkg("dpkg", "unknown-size"),
       pkg("dpkg", "small", { size_bytes: 1_000 }),
       pkg("dpkg", "big", { size_bytes: 5_000_000 }),
     ];
-    expect(ids(libraryRows(packages, [], { ...defaults, sort: "size" }, label))).toEqual([
-      "big",
-      "small",
-      "unknown-size",
-    ]);
+    const bySize = nextSort(DEFAULT_SORT, "size");
+    expect(sorted(packages, bySize)).toEqual(["big", "small", "unknown-size"]);
+    expect(sorted(packages, nextSort(bySize, "size"))).toEqual(["small", "big", "unknown-size"]);
   });
 
   it("puts the most recently installed first and unknown dates last", () => {
@@ -104,16 +107,32 @@ describe("sorting", () => {
       pkg("dpkg", "old", { installed_at: 1_600_000_000 }),
       pkg("dpkg", "new", { installed_at: 1_700_000_000 }),
     ];
-    expect(ids(libraryRows(packages, [], { ...defaults, sort: "recent" }, label))).toEqual([
-      "new",
-      "old",
-      "never-dated",
-    ]);
+    expect(sorted(packages, nextSort(DEFAULT_SORT, "installed"))).toEqual(["new", "old", "never-dated"]);
   });
 
-  it("sorts names regardless of case", () => {
+  it("sorts names regardless of case, and Z to A on a second pick", () => {
     const packages = [pkg("dpkg", "zsh"), pkg("dpkg", "Audacity"), pkg("dpkg", "btop")];
-    expect(ids(libraryRows(packages, [], defaults, label))).toEqual(["Audacity", "btop", "zsh"]);
+    expect(sorted(packages, DEFAULT_SORT)).toEqual(["Audacity", "btop", "zsh"]);
+    expect(sorted(packages, nextSort(DEFAULT_SORT, "name"))).toEqual(["zsh", "btop", "Audacity"]);
+  });
+
+  it("compares versions by their numbers, unknown versions last", () => {
+    const packages = [
+      pkg("dpkg", "ten", { version: "1.10.0" }),
+      pkg("dpkg", "none", { version: null }),
+      pkg("dpkg", "nine", { version: "1.9.2" }),
+    ];
+    expect(sorted(packages, nextSort(DEFAULT_SORT, "version"))).toEqual(["nine", "ten", "none"]);
+  });
+
+  it("groups by scope and source, by name within each", () => {
+    const packages = [
+      pkg("pipx", "httpie", { scope: "user" }),
+      pkg("dpkg", "vim"),
+      pkg("dpkg", "curl"),
+    ];
+    expect(sorted(packages, nextSort(DEFAULT_SORT, "scope"))).toEqual(["curl", "vim", "httpie"]);
+    expect(sorted(packages, nextSort(DEFAULT_SORT, "source"))).toEqual(["curl", "vim", "httpie"]);
   });
 });
 

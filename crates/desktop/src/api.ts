@@ -5,7 +5,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type {
   About,
-  Downloaded,
   FileReview,
   HistoryEntry,
   RemovalReview,
@@ -47,9 +46,9 @@ export function remove(review: number, leftovers: number[]): Promise<Task> {
   return invoke<Task>("remove", { review, leftovers });
 }
 
-/** Installer files in the user's download folder, newest first. */
-export function downloads(): Promise<Downloaded[]> {
-  return invoke<Downloaded[]>("downloads");
+/** Opens the desktop's file chooser; the path of the file picked, or `null` when the user cancels. */
+export function chooseFile(): Promise<string | null> {
+  return invoke<string | null>("choose_file");
 }
 
 /** Reads the installer at `path` (absolute) and plans installing it. */
