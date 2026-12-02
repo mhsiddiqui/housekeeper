@@ -3,7 +3,7 @@
 - **Date:** 2026-12-02
 - **Branch / PR:** `feat/update-checks-apps`, #70
 - **Plan chunks:** 7.2 (see [plan](../planning/plan.md))
-- **Commits:** `ba8d241`, and the commit list
+- **Commits:** `ba8d241`, the commit list (`c661f93`), and `b9c957d` (the yanked crate)
 
 ## What changed
 `housekeeper updates` also lists what Flatpak, Snap, Homebrew and npm could update. As with 7.1 ([0079](0079-update-checks.md)),
