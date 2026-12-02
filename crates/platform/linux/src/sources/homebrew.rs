@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use housekeeper_core::{
-    Actor, Availability, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan,
+    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, Updater,
 };
 use serde::Deserialize;
+use serde_json::Value;
 
+use crate::files::mtime;
+use crate::formats::path_arg;
 use crate::provider::{Context, LinuxSource, register};
 
 pub const ID: SourceId = SourceId::new("homebrew");
@@ -72,24 +75,16 @@ impl Source for HomebrewSource {
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
 }
 
 impl Remover for HomebrewSource {
     /// `<prefix>/bin/brew uninstall [--cask] <name>` with the `brew` of the prefix the package is in, as the user.
-    /// The prefix comes from the package's location: `<prefix>/Cellar/<name>/<version>` or `<prefix>/Caskroom/<name>`.
     fn plan(&self, _host: &Host, package: &Package) -> Result<RemovalPlan, SourceError> {
-        // Ids are `<kind>/<name>`, with `<prefix>:` in front when several prefixes exist.
-        let kind_and_name = package
-            .id
-            .rsplit_once(':')
-            .map_or(package.id.as_str(), |(_, rest)| rest);
-        let cask = kind_and_name.starts_with("cask/");
-        let levels_up = if cask { 2 } else { 3 };
-        let Some(prefix) = package
-            .location
-            .as_deref()
-            .and_then(|location| location.ancestors().nth(levels_up))
-        else {
+        let Some((prefix, cask)) = prefix_of(package) else {
             return Ok(RemovalPlan::unknown());
         };
         let mut argv = vec![prefix.join("bin/brew").display().to_string(), "uninstall".to_string()];
@@ -101,6 +96,101 @@ impl Remover for HomebrewSource {
             Tier::PackageManager,
             vec![Step::run(Actor::User, argv)],
         ))
+    }
+}
+
+/// The prefix `package` is installed in, and whether it is a cask. The prefix comes from the package's location:
+/// `<prefix>/Cellar/<name>/<version>` or `<prefix>/Caskroom/<name>`; ids are `<kind>/<name>`, with `<prefix>:` in front
+/// when several prefixes exist.
+fn prefix_of(package: &Package) -> Option<(&Path, bool)> {
+    let kind_and_name = package
+        .id
+        .rsplit_once(':')
+        .map_or(package.id.as_str(), |(_, rest)| rest);
+    let cask = kind_and_name.starts_with("cask/");
+    let levels_up = if cask { 2 } else { 3 };
+    let prefix = package.location.as_deref()?.ancestors().nth(levels_up)?;
+    Some((prefix, cask))
+}
+
+/// `brew outdated --json=v2` by each prefix's own `brew`, as the user, without `brew update` (which changes Homebrew's
+/// own checkout and taps; `HOMEBREW_NO_AUTO_UPDATE`). It compares against the formula and cask data Homebrew fetched
+/// last, whose age is that of its copy in Homebrew's cache (D57).
+impl Updater for HomebrewSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let mut prefixes: Vec<&Path> = installed
+            .iter()
+            .filter_map(prefix_of)
+            .map(|(prefix, _)| prefix)
+            .collect();
+        prefixes.sort();
+        prefixes.dedup();
+        let mut updates = Vec::new();
+        let mut failed = Vec::new();
+        for prefix in &prefixes {
+            let answer = match outdated(host, prefix) {
+                Ok(answer) => answer,
+                Err(error) => {
+                    failed.push((prefix, error));
+                    continue;
+                }
+            };
+            for (list, cask) in [("formulae", false), ("casks", true)] {
+                for entry in answer[list].as_array().into_iter().flatten() {
+                    let (Some(full_name), Some(version)) = (entry["name"].as_str(), entry["current_version"].as_str())
+                    else {
+                        continue;
+                    };
+                    // Formulae of other taps are named `user/tap/name`.
+                    let name = full_name.rsplit('/').next().unwrap_or(full_name);
+                    let package = installed
+                        .iter()
+                        .find(|package| package.name == name && prefix_of(package) == Some((prefix, cask)));
+                    if let Some(package) = package {
+                        let tap = package.origin.clone().unwrap_or_default();
+                        updates.push(Update::of(package, version).origin(tap));
+                    }
+                }
+            }
+        }
+        if !failed.is_empty() && failed.len() == prefixes.len() {
+            return Err(failed.remove(0).1);
+        }
+        let warnings = failed
+            .into_iter()
+            .map(|(prefix, error)| format!("could not check {}: {}", prefix.display(), error.reason()))
+            .collect();
+        let cache = match host.var("HOMEBREW_CACHE").filter(|dir| dir.starts_with('/')) {
+            Some(dir) => PathBuf::from(dir),
+            None => host.cache_home().join("Homebrew"),
+        };
+        let data_from = ["formula.jws.json", "cask.jws.json"]
+            .iter()
+            .filter_map(|file| mtime(host, &cache.join("api").join(file)))
+            .min();
+        Ok(Checked {
+            updates,
+            data_from,
+            warnings,
+        })
+    }
+}
+
+/// What `brew outdated --json=v2` of the prefix at `prefix` answers: `{"formulae": […], "casks": […]}`, each entry
+/// with its `name` and `current_version`.
+fn outdated(host: &Host, prefix: &Path) -> Result<Value, SourceError> {
+    let brew = path_arg(host, &prefix.join("bin/brew"));
+    let cmd = Cmd::new("env")
+        .args(["HOMEBREW_NO_AUTO_UPDATE=1", brew.as_str(), "outdated", "--json=v2"])
+        .timeout(CHECK_TIMEOUT);
+    let output = host.run(&cmd)?;
+    match serde_json::from_str::<Value>(&output.stdout) {
+        Ok(answer) if matches!(output.code, Some(0 | 1)) && answer.is_object() => Ok(answer),
+        _ => Err(SourceError::CommandFailed {
+            command: format!("{} outdated --json=v2", prefix.join("bin/brew").display()),
+            code: output.code,
+            stderr: output.stderr.trim().to_string(),
+        }),
     }
 }
 
@@ -332,6 +422,75 @@ mod tests {
         assert_eq!(
             (onig.reason, onig.kind),
             (InstallReason::Dependency, PackageKind::Library)
+        );
+    }
+
+    #[test]
+    fn brew_outdated_names_newer_formulae_and_casks_and_the_check_is_as_old_as_homebrews_data() {
+        let fixture = Fixture::new();
+        brew(&fixture, PREFIX);
+        fixture
+            .file(
+                &format!("{PREFIX}/Cellar/jq/1.7.1/INSTALL_RECEIPT.json"),
+                receipt(true, "homebrew/core"),
+            )
+            .file(
+                &format!("{PREFIX}/Cellar/gh/2.60.0/INSTALL_RECEIPT.json"),
+                receipt(true, "cli/cli"),
+            )
+            .dir(&format!("{PREFIX}/Caskroom/font-fira-code/6.2"))
+            .file(&format!("{HOME}/.cache/Homebrew/api/formula.jws.json"), "{}");
+        let probe = fixture.host(FakeRunner::new());
+        crate::files::set_mtime(
+            &probe,
+            &format!("{HOME}/.cache/Homebrew/api/formula.jws.json"),
+            1_796_000_000,
+        );
+        let brew = probe.real_path(format!("{PREFIX}/bin/brew")).display().to_string();
+        // The shape of `brew outdated --json=v2` from Homebrew's `cmd/outdated.rb`: formulae by full name (with the
+        // tap for other taps), casks by token; Homebrew 4.6 printed `{"formulae": [], "casks": []}` with exit 0.
+        let outdated = r#"{
+  "formulae": [
+    {"name": "jq", "installed_versions": ["1.7.1"], "current_version": "1.8.1", "pinned": false, "pinned_version": null},
+    {"name": "cli/cli/gh", "installed_versions": ["2.60.0"], "current_version": "2.83.1", "pinned": false,
+     "pinned_version": null}
+  ],
+  "casks": [
+    {"name": "font-fira-code", "installed_versions": ["6.2"], "current_version": "6.2.1"}
+  ]
+}"#;
+        let runner = FakeRunner::new().respond(
+            &format!("env HOMEBREW_NO_AUTO_UPDATE=1 {brew} outdated --json=v2"),
+            outdated,
+        );
+        let host = fixture.host(runner);
+        let installed = HomebrewSource.inventory(&host, &ScanContext::default()).unwrap();
+        let checked = Updater::check(&HomebrewSource, &host, &installed).unwrap();
+
+        let found: Vec<(&str, Option<&str>, &str, Option<&str>)> = checked
+            .updates
+            .iter()
+            .map(|u| {
+                (
+                    u.id.as_str(),
+                    u.installed.as_deref(),
+                    u.version.as_str(),
+                    u.origin.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("formula/jq", Some("1.7.1"), "1.8.1", Some("homebrew/core")),
+                ("formula/gh", Some("2.60.0"), "2.83.1", Some("cli/cli")),
+                ("cask/font-fira-code", Some("6.2"), "6.2.1", Some("homebrew/cask")),
+            ]
+        );
+        assert_eq!(
+            checked.data_from,
+            Some(1_796_000_000),
+            "when Homebrew last fetched its formula data"
         );
     }
 

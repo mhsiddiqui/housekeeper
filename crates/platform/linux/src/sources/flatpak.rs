@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::history::unix_now;
 use housekeeper_core::text::parse_human_size;
 use housekeeper_core::{
-    Actor, Availability, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan, InstallReason,
-    LeftoverKind, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId,
-    SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile,
+    InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source,
+    SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, Updater,
 };
 
 use super::version_line;
@@ -147,6 +148,114 @@ impl Source for FlatpakSource {
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// One line per ref with an update, tab-separated: the ref, its new version (empty when the app's catalog data names
+/// none), the remote, and the new commit.
+const UPDATE_COLUMNS: &str = "--columns=ref,version,origin,commit";
+
+/// `flatpak remote-ls --updates` for each installation that holds something, as the user: it fetches each remote's
+/// summary into the user's cache, also for the system installation (D57). When a remote cannot be reached, flatpak
+/// fails for the whole installation; its cached summaries then answer, with a warning.
+impl Updater for FlatpakSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let mut installations: Vec<&str> = Vec::new();
+        for package in installed {
+            if let Some((installation, _)) = package.id.split_once('/') {
+                if !installations.contains(&installation) {
+                    installations.push(installation);
+                }
+            }
+        }
+        let mut checked = Checked::default();
+        let mut all_fetched = true;
+        let mut failed = Vec::new();
+        for installation in &installations {
+            let listing = match remote_updates(host, installation, false) {
+                Ok(listing) => listing,
+                Err(fresh) => match remote_updates(host, installation, true) {
+                    Ok(listing) => {
+                        all_fetched = false;
+                        checked.warnings.push(format!(
+                            "could not fetch the remotes of the {installation} installation ({fresh}); compared \
+                             against flatpak's cached copy"
+                        ));
+                        listing
+                    }
+                    Err(_) => {
+                        failed.push((installation, fresh));
+                        continue;
+                    }
+                },
+            };
+            for line in listing.lines() {
+                let mut fields = line.split('\t').map(str::trim);
+                let (Some(flatpak_ref), version, origin, commit) =
+                    (fields.next(), fields.next(), fields.next(), fields.next())
+                else {
+                    continue;
+                };
+                let id = format!("{installation}/{flatpak_ref}");
+                let Some(package) = installed.iter().find(|package| package.id == id) else {
+                    continue;
+                };
+                let version = match (version.filter(|v| !v.is_empty()), commit.filter(|c| !c.is_empty())) {
+                    (Some(version), _) => version.to_string(),
+                    (None, Some(commit)) => format!("commit {commit}"),
+                    (None, None) => continue,
+                };
+                checked
+                    .updates
+                    .push(Update::of(package, version).origin(origin.unwrap_or_default()));
+            }
+        }
+        if !failed.is_empty() && failed.len() == installations.len() {
+            let (installation, reason) = failed.remove(0);
+            return Err(SourceError::CommandFailed {
+                command: format!("flatpak remote-ls {} --updates", installation_flag(installation)),
+                code: None,
+                stderr: reason,
+            });
+        }
+        for (installation, reason) in failed {
+            checked
+                .warnings
+                .push(format!("could not check the {installation} installation: {reason}"));
+        }
+        // Cached summaries do not say how old they are.
+        checked.data_from = all_fetched.then(unix_now);
+        Ok(checked)
+    }
+}
+
+/// The `flatpak remote-ls --updates` lines of `installation`, from its remotes or, when `cached`, from the summaries
+/// flatpak fetched earlier; or flatpak's reason, without its `error: ` prefix.
+fn remote_updates(host: &Host, installation: &str, cached: bool) -> Result<String, String> {
+    let mut cmd = Cmd::new("flatpak")
+        .args(["remote-ls", installation_flag(installation).as_str(), "--updates"])
+        .timeout(CHECK_TIMEOUT);
+    if cached {
+        cmd = cmd.arg("--cached");
+    }
+    let output = host.run(&cmd.arg(UPDATE_COLUMNS)).map_err(|e| e.to_string())?;
+    if output.success() {
+        return Ok(output.stdout);
+    }
+    let stderr = output.stderr.trim();
+    Err(stderr.strip_prefix("error: ").unwrap_or(stderr).to_string())
+}
+
+/// The option that picks an installation by the name `flatpak list` gives it.
+fn installation_flag(installation: &str) -> String {
+    match installation {
+        "user" => "--user".to_string(),
+        "system" => "--system".to_string(),
+        name => format!("--installation={name}"),
+    }
 }
 
 impl FileInstaller for FlatpakSource {
@@ -197,11 +306,7 @@ impl Remover for FlatpakSource {
                 format!("no installation: {:?}", package.id),
             ));
         };
-        let installation_flag = match installation {
-            "user" => "--user".to_string(),
-            "system" => "--system".to_string(),
-            name => format!("--installation={name}"),
-        };
+        let installation_flag = installation_flag(installation);
         Ok(RemovalPlan::new(
             Tier::PackageManager,
             vec![Step::run(
@@ -332,6 +437,96 @@ com.github.tchx84.Flatseal\tFlatseal\tManage Flatpak permissions\t2.3.0\tstable\
 org.gnome.Platform\tGNOME Application Platform version 48\tShared libraries used by GNOME applications\t\t48\tx86_64\tflathub\tuser\t1.1\u{a0}GB\tuser,runtime
 org.mozilla.firefox\tFirefox\tFast, Private & Safe Web Browser\t145.0\tstable\taarch64\tflathub\textra-disk\t270.3\u{a0}MB\textra-disk,current
 ";
+
+    fn remote_ls(flag: &str) -> String {
+        format!("flatpak remote-ls {flag} --updates {UPDATE_COLUMNS}")
+    }
+
+    fn unreachable(remote: &str) -> housekeeper_core::Output {
+        housekeeper_core::Output {
+            code: Some(1),
+            stdout: String::new(),
+            stderr: format!("error: Unable to load summary from remote {remote}: Could not resolve hostname\n"),
+        }
+    }
+
+    #[test]
+    fn each_installation_is_checked_and_an_unreachable_one_falls_back_to_flatpaks_cache() {
+        // The line shape is `flatpak remote-ls --updates` output from a local test repository; a ref whose catalog
+        // data names no version is told by its new commit.
+        let runner = FakeRunner::new()
+            .respond(
+                &remote_ls("--system"),
+                "app/org.godotengine.Godot/x86_64/stable\t4.7.3\tflathub\t1a2b3c4d5e6f\n\
+                 runtime/org.freedesktop.Platform.GL.default/x86_64/25.08\t\tflathub\t5aa20f21ab8b\n\
+                 app/org.example.NotInstalled/x86_64/stable\t1.0\tflathub\t0f0f0f0f0f0f\n",
+            )
+            .respond_with(&remote_ls("--user"), unreachable("flathub"))
+            .respond(
+                &format!("flatpak remote-ls --user --updates --cached {UPDATE_COLUMNS}"),
+                "app/com.github.tchx84.Flatseal/x86_64/stable\t2.4.0\tflathub\t9e8d7c6b5a49\n",
+            )
+            .respond_with(&remote_ls("--installation=extra-disk"), unreachable("flathub"))
+            .respond_with(
+                &format!("flatpak remote-ls --installation=extra-disk --updates --cached {UPDATE_COLUMNS}"),
+                housekeeper_core::Output {
+                    code: Some(1),
+                    stdout: String::new(),
+                    stderr: "error: Unable to load summary from remote flathub: No cached summary for remote \
+                             'flathub'\n"
+                        .into(),
+                },
+            );
+        let installed = parse_listing(LISTING, Path::new("/home/user/.local/share/flatpak")).unwrap();
+        let host = Fixture::new().host(runner);
+        let checked = Updater::check(&FlatpakSource, &host, &installed).unwrap();
+
+        let found: Vec<(&str, Option<&str>, &str, Option<&str>)> = checked
+            .updates
+            .iter()
+            .map(|u| {
+                (
+                    u.id.as_str(),
+                    u.installed.as_deref(),
+                    u.version.as_str(),
+                    u.origin.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "system/app/org.godotengine.Godot/x86_64/stable",
+                    Some("4.7.2"),
+                    "4.7.3",
+                    Some("flathub")
+                ),
+                (
+                    "system/runtime/org.freedesktop.Platform.GL.default/x86_64/25.08",
+                    Some("26.2.7"),
+                    "commit 5aa20f21ab8b",
+                    Some("flathub")
+                ),
+                (
+                    "user/app/com.github.tchx84.Flatseal/x86_64/stable",
+                    Some("2.3.0"),
+                    "2.4.0",
+                    Some("flathub")
+                ),
+            ]
+        );
+        assert_eq!(checked.data_from, None, "the cached summaries are of unknown age");
+        assert_eq!(
+            checked.warnings,
+            [
+                "could not fetch the remotes of the user installation (Unable to load summary from remote flathub: \
+                 Could not resolve hostname); compared against flatpak's cached copy",
+                "could not check the extra-disk installation: Unable to load summary from remote flathub: Could not \
+                 resolve hostname",
+            ]
+        );
+    }
 
     fn scan_with(vars: &[(&str, &str)]) -> Vec<Package> {
         let fixture = Fixture::new();
