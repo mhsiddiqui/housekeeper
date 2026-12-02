@@ -1,9 +1,9 @@
 # 0079: Check what the native package manager could update
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `feat/update-checks`, #N
+- **Branch / PR:** `feat/update-checks`, #69
 - **Plan chunks:** 7.1 (see [plan](../planning/plan.md))
-- **Commits:** fill in before merging
+- **Commits:** `e555d03`, and the commit list
 
 ## What changed
 `housekeeper updates` lists what the distribution's package manager could update: the installed version, the
