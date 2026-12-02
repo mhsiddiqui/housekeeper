@@ -1248,6 +1248,7 @@ name = "housekeeper-desktop"
 version = "0.4.2"
 dependencies = [
  "base64 0.23.1",
+ "gtk",
  "housekeeper-core",
  "housekeeper-platform",
  "serde",

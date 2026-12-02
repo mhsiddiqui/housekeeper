@@ -5,6 +5,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app, Install from file: besides dropping a file on the window, "Choose a file…" opens the desktop's own file
+  chooser, so an installer can be picked from anywhere on the computer. The list of installer files in Downloads is
+  gone; the chooser starts there.
+- Desktop app, Installed: every column header sorts the table (name, source, version, size, scope, installed), and a
+  second click turns the order around. The sort menu is gone.
+
 ## 0.4.2 (2026-12-01)
 
 AppImages built with uruntime, such as Pinta's "anylinux" AppImage, now get their own icon in the menu.

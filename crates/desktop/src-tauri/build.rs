@@ -7,7 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "scan",
         "plan_removal",
         "remove",
-        "downloads",
+        "choose_file",
         "inspect_file",
         "install",
         "tasks",

@@ -20,6 +20,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.23"
+# The file chooser: GTK 3's own, the version Tauri's window uses, so nothing new is built or linked.
+gtk = "0.19"
 housekeeper-core = { path = "../../core" }
 housekeeper-platform = { path = "../../platform" }
 serde = { version = "1", features = ["derive"] }

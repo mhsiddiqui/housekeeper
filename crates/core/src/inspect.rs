@@ -2,7 +2,6 @@
 //! system (decision D45), and how it would be installed (D46).
 
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
@@ -50,18 +49,6 @@ pub struct FilePackage {
     pub arch: Option<String>,
     /// Where it would be downloaded from, for a file that only points there (a `.flatpakref`'s repository).
     pub origin: Option<String>,
-}
-
-/// An installer file in the user's download folder, as far as its name and first bytes tell.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Downloaded {
-    /// Logical, absolute.
-    pub path: PathBuf,
-    pub name: String,
-    pub format: FormatInfo,
-    pub size_bytes: u64,
-    /// When it was last changed, in seconds since the Unix epoch.
-    pub modified: Option<i64>,
 }
 
 /// Whether the file is made for this system.
@@ -152,38 +139,9 @@ pub enum InspectError {
 }
 
 impl Housekeeper {
-    /// The installer files directly in the user's download folder (`Platform::download_dir`), newest first: the files
-    /// the platform recognises by name and first bytes. Nothing is checked against this system and no checksum is
-    /// read; [`inspect`](Self::inspect) does that for the one the user picks. Entries that cannot be read are left out.
-    pub fn downloaded_installers(&self) -> Vec<Downloaded> {
-        let Some(dir) = self.platform.download_dir(&self.host) else {
-            return Vec::new();
-        };
-        let mut found: Vec<Downloaded> = self
-            .host
-            .read_dir(&dir)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|entry| matches!(entry.file_type, Some(FileType::File { .. })))
-            .filter_map(|entry| {
-                let recognised = self.platform.recognise_file(&self.host, &entry.path).ok()??;
-                let meta = self.host.metadata(&entry.path)?;
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .and_then(|since| i64::try_from(since.as_secs()).ok());
-                Some(Downloaded {
-                    path: entry.path,
-                    name: entry.name,
-                    format: recognised.format,
-                    size_bytes: meta.len(),
-                    modified,
-                })
-            })
-            .collect();
-        found.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.cmp(&b.name)));
-        found
+    /// The user's download folder (`Platform::download_dir`), where a front end's file chooser starts.
+    pub fn download_dir(&self) -> Option<PathBuf> {
+        self.platform.download_dir(&self.host)
     }
 
     /// What the file at `path` (logical, absolute) is, and whether it is made for this system: its own package
@@ -277,69 +235,5 @@ impl Housekeeper {
             &scan.packages,
             warnings,
         )))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use crate::stub::{Stub, housekeeper};
-    use crate::testing::{FakeRunner, Fixture, HOME};
-
-    fn set_modified(fixture: &Fixture, path: &str, secs: u64) {
-        let host = fixture.host(FakeRunner::new());
-        std::fs::File::options()
-            .write(true)
-            .open(host.real_path(path))
-            .unwrap()
-            .set_modified(super::UNIX_EPOCH + Duration::from_secs(secs))
-            .unwrap();
-    }
-
-    #[test]
-    fn lists_only_installer_files_in_downloads_newest_first() {
-        let fixture = Fixture::new();
-        let older = format!("{HOME}/Downloads/older.pkg");
-        let newer = format!("{HOME}/Downloads/newer.pkg");
-        fixture.file(&older, "old");
-        fixture.file(&newer, "newer one");
-        fixture.file(&format!("{HOME}/Downloads/notes.txt"), "not an installer");
-        fixture.dir(&format!("{HOME}/Downloads/folder.pkg"));
-        fixture.file(
-            &format!("{HOME}/Downloads/deeper/inside.pkg"),
-            "only the folder itself is looked at",
-        );
-        set_modified(&fixture, &older, 1_000);
-        set_modified(&fixture, &newer, 2_000);
-        let hk = housekeeper(
-            &fixture,
-            "",
-            vec![Stub {
-                id: "stub",
-                ..Stub::default()
-            }],
-        );
-
-        let found = hk.downloaded_installers();
-        let names: Vec<_> = found.iter().map(|file| file.name.as_str()).collect();
-        assert_eq!(names, ["newer.pkg", "older.pkg"]);
-        assert_eq!(found[0].format.title, "Stub package");
-        assert_eq!(found[0].size_bytes, 9);
-        assert_eq!(found[0].modified, Some(2_000));
-    }
-
-    #[test]
-    fn no_download_folder_lists_nothing() {
-        let fixture = Fixture::new();
-        let hk = housekeeper(
-            &fixture,
-            "",
-            vec![Stub {
-                id: "stub",
-                ..Stub::default()
-            }],
-        );
-        assert!(hk.downloaded_installers().is_empty());
     }
 }

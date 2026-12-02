@@ -87,3 +87,4 @@ links back.
 | [0071](0071-release-0.4.2.md) | Prepare release 0.4.2 | — | #61 |
 | [0072](0072-release-0.4.2-published.md) | Release 0.4.2 published and checked; the PKGBUILD's checksum | — | #63 |
 | [0073](0073-appimage-build-downloads.md) | Build the AppImage reliably when a download fails | none (CI fix) | #62 |
+| [0074](0074-desktop-file-chooser-column-sort.md) | Choose a file to install from anywhere; sort Installed by any column | none | #64 |

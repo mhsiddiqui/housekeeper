@@ -195,15 +195,6 @@ export interface FileFormat {
   title: string;
 }
 
-export interface Downloaded {
-  path: string;
-  name: string;
-  format: FileFormat;
-  size_bytes: number;
-  /** Unix seconds. */
-  modified: number | null;
-}
-
 export interface FilePackage {
   name: string | null;
   version: string | null;

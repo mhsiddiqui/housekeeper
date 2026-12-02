@@ -18,13 +18,14 @@ import { History } from "./History";
 import { Install } from "./Install";
 import { FirstScan, Library, type Stale } from "./Library";
 import {
+  DEFAULT_SORT,
   groupByKey,
   groupsWithShown,
   isShown,
   libraryRows,
   packageKey,
   withoutSources,
-  type SortKey,
+  type Sort,
   type SourceFilter,
 } from "./library";
 import { RemoveModal } from "./RemoveModal";
@@ -57,7 +58,7 @@ export default function App() {
 
   const [filter, setFilter] = useState<SourceFilter>({ kind: "all" });
   const [showComponents, setShowComponents] = useState(settings.showComponents);
-  const [sort, setSort] = useState<SortKey>("name");
+  const [sort, setSort] = useState<Sort>(DEFAULT_SORT);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -407,7 +408,7 @@ export default function App() {
           </header>
           <main className="main">
             {view === "install" ? (
-              <Install onQueued={queued} version={historyVersion} />
+              <Install onQueued={queued} />
             ) : view === "activity" ? (
               <Activity tasks={tasks} error={tasksError} onCancel={cancel} />
             ) : view === "history" ? (
