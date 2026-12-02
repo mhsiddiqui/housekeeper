@@ -15,6 +15,7 @@ use crate::platform::Platform;
 use crate::remove::{RemovalPlan, Remover, Simulation, Simulator};
 use crate::source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 use crate::testing::{FakeRunner, Fixture, HOME};
+use crate::update::{Checked, Updater};
 
 /// A source with fixed packages, install folders and package-database files.
 #[derive(Default)]
@@ -44,6 +45,10 @@ pub struct Stub {
     pub simulation_fails: bool,
     /// What its file installer plans for every file; `None` means it installs no files.
     pub install: Option<InstallPlan>,
+    /// What its updater finds; `None` with `updates_fail` false means it has no updater.
+    pub updates: Option<Checked>,
+    /// Its update check fails.
+    pub updates_fail: bool,
 }
 
 impl Source for Stub {
@@ -78,6 +83,9 @@ impl Source for Stub {
     }
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         self.install.is_some().then_some(self as &dyn FileInstaller)
+    }
+    fn updater(&self) -> Option<&dyn Updater> {
+        (self.updates.is_some() || self.updates_fail).then_some(self as &dyn Updater)
     }
     fn install_roots(&self, _: &Host) -> Vec<PathBuf> {
         self.roots.iter().map(PathBuf::from).collect()
@@ -154,6 +162,15 @@ impl FileInstaller for Stub {
         self.install
             .clone()
             .ok_or_else(|| SourceError::parse("install plan", "none"))
+    }
+}
+
+impl Updater for Stub {
+    fn check(&self, _: &Host, _: &[Package]) -> Result<Checked, SourceError> {
+        match (&self.updates, self.updates_fail) {
+            (Some(checked), false) => Ok(checked.clone()),
+            _ => Err(SourceError::parse("update check", "garbage")),
+        }
     }
 }
 

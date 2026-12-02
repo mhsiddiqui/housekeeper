@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use housekeeper_core::{
     FileInstaller, FilePackage, Host, PackageInstall, PackageLock, PackageRemoval, Remover, Source, SourceError,
+    Updater,
 };
 
 use crate::distro::Distro;
@@ -137,6 +138,11 @@ pub trait PackageTool: Send + Sync {
 
     /// The lock changes wait for while another program holds it (D6).
     fn lock(&self) -> Option<&dyn PackageLock> {
+        None
+    }
+
+    /// What the system's packages could be updated to, as the user (D57).
+    fn updater(&self) -> Option<&dyn Updater> {
         None
     }
 }

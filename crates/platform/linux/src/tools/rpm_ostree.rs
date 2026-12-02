@@ -4,11 +4,14 @@
 use std::path::Path;
 
 use housekeeper_core::{
-    FileInstaller, Host, InstallFile, InstallPlan, InstallReason, InstallSimulation, InstallSimulator, Package,
-    PackageInstall, PackageRemoval, RemovalPlan, Remover, SourceError, Tier,
+    Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallReason, InstallSimulation, InstallSimulator,
+    Package, PackageInstall, PackageRemoval, RemovalPlan, Remover, SourceError, Tier, Update, Updater,
 };
+use serde::Deserialize;
 
-use super::{command_for, install_command_for, installation, removal, rpm_install_simulation, rpm_installed};
+use super::{
+    command_for, install_command_for, installation, installed_rpm, removal, rpm_install_simulation, rpm_installed,
+};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
 
 pub struct RpmOstree;
@@ -41,6 +44,67 @@ impl PackageTool for RpmOstree {
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// rpm-ostree's daemon keeps what its last look for a new image found (`rpm-ostree upgrade --check`, or its automatic
+/// update policy) as `cached-update` in `rpm-ostree status --json`. It is read, never refreshed: looking needs root
+/// (D57). The format follows rpm-ostree's source: `rpm-diff.upgraded` holds `[kind, name, [evr, arch], [evr, arch]]`.
+impl Updater for RpmOstree {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let json = host.run_ok(&Cmd::new("rpm-ostree").args(["status", "--json"]))?;
+        let status: Status =
+            serde_json::from_str(&json).map_err(|e| SourceError::parse("rpm-ostree status", e.to_string()))?;
+        let Some(update) = status.cached_update else {
+            return Ok(Checked {
+                warnings: vec![
+                    "rpm-ostree has not looked for a new image; it does when `rpm-ostree upgrade --check` runs as \
+                     root, or by its automatic update policy"
+                        .to_string(),
+                ],
+                ..Checked::default()
+            });
+        };
+        let origin = update.version.map(|version| format!("image {version}"));
+        let updates = update
+            .rpm_diff
+            .upgraded
+            .iter()
+            .filter_map(|(_, name, _, (evr, arch))| {
+                let package = installed_rpm(installed, name, arch)?;
+                Some(Update::of(package, evr.as_str()).origin(origin.clone().unwrap_or_default()))
+            })
+            .collect();
+        Ok(Checked {
+            updates,
+            ..Checked::default()
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Status {
+    #[serde(rename = "cached-update")]
+    cached_update: Option<CachedUpdate>,
+}
+
+#[derive(Deserialize)]
+struct CachedUpdate {
+    version: Option<String>,
+    #[serde(rename = "rpm-diff", default)]
+    rpm_diff: RpmDiff,
+}
+
+/// One package an image update changes: `[kind, name, [evr, arch] before, [evr, arch] after]`.
+type Changed = (u32, String, (String, String), (String, String));
+
+#[derive(Deserialize, Default)]
+struct RpmDiff {
+    #[serde(default)]
+    upgraded: Vec<Changed>,
 }
 
 impl PackageRemoval for RpmOstree {
@@ -143,5 +207,44 @@ mod tests {
             assert!(image.steps.is_empty(), "{reason:?}");
             assert_eq!(image.blockers.len(), 1, "{reason:?}");
         }
+    }
+
+    #[test]
+    fn the_daemons_last_look_for_a_new_image_names_the_packages_it_upgrades() {
+        // Shaped after rpm-ostree's source (a GVariant `a(us(ss)(ss))` serialized by json-glib), not a captured run.
+        let status = r#"{
+            "deployments": [],
+            "transaction": null,
+            "cached-update": {
+                "osname": "fedora",
+                "version": "43.20261201.0",
+                "timestamp": 1796000000,
+                "ref-has-new-commit": true,
+                "rpm-diff": {
+                    "upgraded": [
+                        [1, "glib2", ["2.86.0-1.fc43", "x86_64"], ["2.86.1-1.fc43", "x86_64"]],
+                        [1, "not-installed", ["1-1.fc43", "noarch"], ["2-1.fc43", "noarch"]]
+                    ],
+                    "downgraded": [],
+                    "removed": [],
+                    "added": [[1, "newdep", "1.0-1.fc43", "x86_64"]]
+                }
+            },
+            "update-driver": null
+        }"#;
+        let host = Fixture::new().host(FakeRunner::new().respond("rpm-ostree status --json", status));
+        let mut glib = package("glib2", InstallReason::System);
+        glib.version = Some("2.86.0-1.fc43".into());
+        let checked = Updater::check(&RpmOstree, &host, &[glib]).unwrap();
+        assert_eq!(checked.updates.len(), 1);
+        assert_eq!(checked.updates[0].version, "2.86.1-1.fc43");
+        assert_eq!(checked.updates[0].installed.as_deref(), Some("2.86.0-1.fc43"));
+        assert_eq!(checked.updates[0].origin.as_deref(), Some("image 43.20261201.0"));
+
+        let never_looked = r#"{"deployments": [], "transaction": null, "cached-update": null}"#;
+        let host = Fixture::new().host(FakeRunner::new().respond("rpm-ostree status --json", never_looked));
+        let checked = Updater::check(&RpmOstree, &host, &[]).unwrap();
+        assert!(checked.updates.is_empty());
+        assert_eq!(checked.warnings.len(), 1, "says that nothing has looked yet");
     }
 }

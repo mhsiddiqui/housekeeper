@@ -11,12 +11,13 @@ use crate::install::FileInstaller;
 use crate::leftovers::LeftoverKind;
 use crate::model::{Availability, Package, SourceInfo};
 use crate::remove::Remover;
+use crate::update::Updater;
 
 /// One way software gets installed: a package manager, an app format, a language tool, or manual installs.
 ///
 /// Sources only read. Abilities only some sources have are separate traits a source offers as optional components
-/// (`owner_lookup`, `file_list`, `dependant_lookup` and `remover` today; installing and updating in later phases), so a
-/// new ability never forces every source to implement or stub it.
+/// (`owner_lookup`, `file_list`, `dependant_lookup`, `remover`, `file_installer`, `updater`…), so a new ability never
+/// forces every source to implement or stub it.
 pub trait Source: Send + Sync {
     fn info(&self) -> SourceInfo;
 
@@ -58,6 +59,11 @@ pub trait Source: Send + Sync {
 
     /// "How is a file of your formats installed?", for sources whose items come from files people download (D46).
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
+        None
+    }
+
+    /// "Which of your packages have updates?", for sources whose tool can tell as the user (D57).
+    fn updater(&self) -> Option<&dyn Updater> {
         None
     }
 

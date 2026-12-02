@@ -5,6 +5,7 @@ mod history;
 mod inspect;
 mod show;
 mod table;
+mod updates;
 mod who;
 
 use std::collections::HashMap;
@@ -137,6 +138,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// What can be updated, from every source that can tell: the version installed and the one available, where it
+    /// comes from, and whether it fixes a security problem. Each package manager is asked as you, against its own copy
+    /// of the repository data in Housekeeper's cache where it can fetch one, else against the system's; nothing is
+    /// installed and nothing else changes. The result is kept for `--last`.
+    Updates {
+        /// Show the last check instead of checking again (no network).
+        #[arg(long)]
+        last: bool,
+        /// Print JSON instead of a table (schema version in the `schema` field).
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<ExitCode> {
@@ -181,6 +194,7 @@ fn main() -> Result<ExitCode> {
             &mut out,
         ),
         Command::History { json } => history(&housekeeper, json, &mut out).map(|()| ExitCode::SUCCESS),
+        Command::Updates { last, json } => updates(&housekeeper, last, json, &mut out).map(|()| ExitCode::SUCCESS),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
@@ -208,6 +222,23 @@ fn history(housekeeper: &Housekeeper, json: bool, out: &mut impl Write) -> Resul
     } else {
         Ok(history::render(&entries, out)?)
     }
+}
+
+fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Write) -> Result<()> {
+    let check = if last {
+        match housekeeper.last_update_check() {
+            Some(check) => check,
+            None => bail!("Housekeeper has not checked for updates yet; `housekeeper updates` checks"),
+        }
+    } else {
+        housekeeper.check_updates()
+    };
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &check)?;
+        writeln!(out)?;
+        return Ok(());
+    }
+    Ok(updates::render(&check, last, out, &mut io::stderr().lock())?)
 }
 
 fn sources(housekeeper: &Housekeeper, json: bool, out: &mut impl Write) -> Result<()> {

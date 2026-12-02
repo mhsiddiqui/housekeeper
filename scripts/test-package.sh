@@ -83,6 +83,16 @@ if grep -q '"state": "failed"' /tmp/all.json; then
   fail "a source failed"
 fi
 
+# The native package manager's update check reads this release's real repositories (mirrors are online here, so one
+# retry covers a flaky one). rpm-ostree has no daemon in a container, so there it only has to run.
+updates() { housekeeper updates --json > /tmp/updates.json 2>/tmp/updates.err; }
+updates || { sleep 10; updates; } || { cat /tmp/updates.err >&2; fail "housekeeper updates failed"; }
+if [ "$installed" = yes ]; then
+  grep -A5 "\"id\": \"$native\"" /tmp/updates.json | grep -q '"state": "ok"' || { sleep 10; updates; }
+  grep -A5 "\"id\": \"$native\"" /tmp/updates.json | grep -q '"state": "ok"' \
+    || { cat /tmp/updates.json >&2; fail "the $native update check did not answer"; }
+fi
+
 # The scan keeps its record of items seen in the user's state folder; nothing has been changed yet.
 grep -q '"key":"'"$native"':' "${XDG_STATE_HOME:-$HOME/.local/state}/housekeeper/seen.jsonl" \
   || fail "the scan did not record the $native packages it saw"

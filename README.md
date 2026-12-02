@@ -102,6 +102,8 @@ housekeeper show code                          # everything about one item: file
 housekeeper remove --dry-run code              # how it would be removed and what it would leave behind; changes nothing
 housekeeper remove code                        # remove it that way, after asking (root steps ask for a password)
 housekeeper history                            # what Housekeeper changed on this computer
+housekeeper updates                            # what the package manager could update, checked as you; changes nothing
+housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper inspect ~/Downloads/app.deb        # what a downloaded installer is, and whether it fits this system
 housekeeper install ~/Downloads/app.deb        # install it the way its format intends, after asking
 ```
@@ -265,8 +267,39 @@ done:     as you: move /home/me/.cache/housekeeper to the Trash
 - **Shell** lines are lines in `~/.bashrc`, `~/.profile`, the zsh files and fish's `config.fish` that mention the
   item's own install folder (nvm's `export NVM_DIR="$HOME/.nvm"`). They are not edited yet; remove them by hand.
 
+### What can be updated?
+`housekeeper updates` asks the distribution's package manager, as you, which installed packages have a newer version:
+the version you have, the one available, where it comes from, and whether it fixes a security problem. It reaches the
+same repositories `apt update` or `dnf check-update` would; nothing is installed and nothing about you is sent.
+
+```text
+$ housekeeper updates
+NAME      INSTALLED             AVAILABLE                   SOURCE  FROM                                                            NOTE
+rsync     3.4.1+ds1-7ubuntu0.3  3.5.2+ds1-2ubuntu0.26.04.1  dpkg    Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security  security fix
+snapd     2.77.1+ubuntu26.04.2  2.78+ubuntu26.04            dpkg    Ubuntu:26.04/resolute-updates
+…
+
+Debian packages: 166 updates, against repository data from just now.
+102 updates fix security problems.
+```
+
+- **apt** fetches its own copy of the package lists into `~/.cache/housekeeper/apt` (the system's lists, which only
+  root may refresh, are left alone) and asks what a full upgrade would bring.
+- **pacman** does the same with its sync databases in `~/.cache/housekeeper/pacman`, as `checkupdates` does; it needs
+  `fakeroot` for that. Refreshing the system's own databases alone would set up a partial upgrade, which Arch forbids.
+- **dnf** answers from your own copy of the repository metadata (`~/.cache/libdnf5`, or `/var/tmp` with dnf4),
+  refreshed first, and names the packages its security advisories fix.
+- **zypper** and **rpm-ostree** can only read what root last fetched, so the result is as old as that. On Fedora
+  Silverblue and its siblings it is the new image rpm-ostree last found (`rpm-ostree upgrade --check`, or its automatic
+  update policy).
+- **Offline**, apt and pacman compare against the copy they fetched last time, or else against the system's own data,
+  and say which and how old it is. A source that cannot answer at all is named with the reason; the others still show.
+
+Each check is kept for `housekeeper updates --last`. Flatpak, Snap, Homebrew and npm come next; installing updates
+after that (see the [plan](docs/planning/plan.md)).
+
 ### What Housekeeper keeps
-Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and one in
+Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in
 `~/.cache/housekeeper` (or `$XDG_CACHE_HOME/housekeeper`), and nothing leaves the computer:
 
 - `history.jsonl`: every change it carried out or tried, with each step and how it went. `housekeeper history` lists
@@ -277,6 +310,8 @@ Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME
 - `scan.json`: the last scan of every source, which the desktop app shows at once when it starts while it scans
   again. Each `list` (without `--source`) or `show` replaces it, and so does the app's own scan. Nothing that changes
   the system uses it; deleting it is harmless.
+- `updates.json`: the last `housekeeper updates`, shown again by `--last`. Next to it, `apt/` or `pacman/` hold the
+  copy of the repository data the check compared against; deleting them only means the next check fetches it whole.
 
 The desktop app's own settings (theme, which sources Installed shows, whether components show) stay in the folder its
 web view keeps, `~/.local/share/io.github.mhsiddiqui.housekeeper`; deleting it only resets them.
