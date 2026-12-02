@@ -69,6 +69,17 @@ pub(crate) fn mtime_token(host: &Host, paths: &[PathBuf]) -> Option<String> {
     found.then(|| parts.join(","))
 }
 
+/// When the file or folder at `path` was last modified, in seconds since the Unix epoch.
+pub(crate) fn mtime(host: &Host, path: &Path) -> Option<i64> {
+    let since = host
+        .metadata(path)?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    i64::try_from(since.as_secs()).ok()
+}
+
 /// Sets the modification time of the fixture file or folder at logical `path` to `secs` after the epoch.
 #[cfg(test)]
 pub(crate) fn set_mtime(host: &Host, path: &str, secs: u64) {

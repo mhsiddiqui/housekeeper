@@ -4,13 +4,15 @@
 //! its `TOOL`. Each file must call `register_package_tool!(<Type>);` for its `impl LinuxTool for <Type>` (see
 //! [`crate::provider`]). Tools never import from each other; what they share is below.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use housekeeper_core::history::unix_now;
 use housekeeper_core::{
-    Cmd, Host, InstallFile, InstallPlan, InstallSimulation, Package, PackageInstall, PackageRemoval, RemovalPlan,
-    Simulation, SourceError, Step, Tier,
+    Checked, Cmd, Host, InstallFile, InstallPlan, InstallSimulation, Package, PackageInstall, PackageRemoval,
+    RemovalPlan, Simulation, SourceError, Step, Tier,
 };
 
+use crate::files::mtime;
 use crate::formats::path_arg;
 use crate::lock::LockFile;
 use crate::rpmdb::removal_closure;
@@ -23,6 +25,66 @@ pub(crate) const RPM_LOCKS: [LockFile; 2] = [
 ];
 
 include!(concat!(env!("OUT_DIR"), "/tools.rs"));
+
+/// Where Housekeeper keeps `tool`'s own copy of the repository data for update checks (D57).
+pub(crate) fn check_dir(host: &Host, tool: &str) -> PathBuf {
+    host.cache_home().join("housekeeper").join(tool)
+}
+
+/// After fetching a copy of the repository data into `dir` (`fetch`: how it went), says in `checked` how fresh the
+/// data compared against is, and whether to compare against the copy: a fresh one; else one fetched earlier; else
+/// none, and the system's own data, which root last fetched when `system` (a file or folder fetching changes) was
+/// modified.
+pub(crate) fn use_copy(
+    host: &Host,
+    dir: &Path,
+    fetch: Result<(), String>,
+    system: &str,
+    checked: &mut Checked,
+) -> Result<bool, SourceError> {
+    let stamp = dir.join("fetched");
+    let why = match fetch {
+        Ok(()) => {
+            let now = unix_now();
+            host.write_atomic(&stamp, now.to_string().as_bytes())?;
+            checked.data_from = Some(now);
+            return Ok(true);
+        }
+        Err(why) => why,
+    };
+    let earlier = host
+        .read_optional(&stamp)?
+        .and_then(|text| text.trim().parse::<i64>().ok());
+    let (copy, compared) = match earlier {
+        Some(at) => {
+            checked.data_from = Some(at);
+            (true, "the copy fetched earlier")
+        }
+        None => {
+            checked.data_from = mtime(host, Path::new(system));
+            (false, "the system's, as root last fetched it")
+        }
+    };
+    checked.warnings.push(format!(
+        "could not fetch the repository data ({why}); compared against {compared}"
+    ));
+    Ok(copy)
+}
+
+/// The installed package of `name` for the processor `arch` (an RPM database id ends `.<arch>`), the newest install
+/// when there are several (kernels).
+pub(crate) fn installed_rpm<'a>(installed: &'a [Package], name: &str, arch: &str) -> Option<&'a Package> {
+    let suffix = format!(".{arch}");
+    installed
+        .iter()
+        .filter(|package| package.name == name && package.id.ends_with(&suffix))
+        .max_by_key(|package| package.installed_at)
+}
+
+/// `[epoch:]version-release` without its epoch, as dnf and zypper name packages (`curl-8.1-2.fc45.x86_64`).
+pub(crate) fn without_epoch(evr: &str) -> &str {
+    evr.split_once(':').map_or(evr, |(_, rest)| rest)
+}
 
 /// Removing `package` with `tool`'s command: one step for the root helper (D25), which builds the same command itself.
 pub(crate) fn removal(tool: &dyn PackageRemoval, package: &str) -> RemovalPlan {

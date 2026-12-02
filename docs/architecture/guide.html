@@ -177,8 +177,8 @@ part. Nothing that already works has to change.</p>
   <text class="tiny" x="68" y="462">files.rs · python.rs · owner.rs (one batched ownership query)</text>
   <rect class="box" x="512" y="422" width="442" height="56" rx="6"/>
   <text class="head" x="524" y="442">Package tools (D24): src/tools/</text>
-  <text class="tiny" x="524" y="459">apt · dnf · zypper · rpm-ostree · pacman → native remover()</text>
-  <text class="tiny" x="524" y="473">later: transactional-update, AUR helper, updater()</text>
+  <text class="tiny" x="524" y="459">apt · dnf · zypper · rpm-ostree · pacman → native remover(), updater()</text>
+  <text class="tiny" x="524" y="473">later: transactional-update, AUR helper</text>
 
   <!-- core -->
   <rect class="box core" x="40" y="518" width="930" height="174" rx="10"/>
@@ -456,7 +456,7 @@ added as <strong>separate traits</strong> that a source offers as an optional co
     <span class="k">fn</span> dependant_lookup(&amp;self) -&gt; Option&lt;&amp;<span class="k">dyn</span> Dependants&gt; { None } <span class="c">// today: package managers, Flatpak, Snap</span>
     <span class="k">fn</span> remover(&amp;self)      -&gt; Option&lt;&amp;<span class="k">dyn</span> Remover&gt;       { None }  <span class="c">// a removal plan (D31), which `housekeeper remove` runs</span>
     <span class="k">fn</span> file_installer(&amp;self) -&gt; Option&lt;&amp;<span class="k">dyn</span> FileInstaller&gt; { None } <span class="c">// an install plan (D46), which `housekeeper install` runs</span>
-    <span class="k">fn</span> updater(&amp;self)      -&gt; Option&lt;&amp;<span class="k">dyn</span> Updater&gt;       { None }  <span class="c">// Phase 7</span>
+    <span class="k">fn</span> updater(&amp;self)      -&gt; Option&lt;&amp;<span class="k">dyn</span> Updater&gt;       { None }  <span class="c">// which packages have updates (D57), for `housekeeper updates`</span>
 }</code></pre>
 <ul>
   <li>The default is "I can't", so adding an ability does not break the sources that don't implement it.

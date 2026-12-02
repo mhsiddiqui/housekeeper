@@ -22,6 +22,7 @@ pub mod sources;
 mod squashfs;
 mod tools;
 mod xdg;
+mod xml;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -211,6 +211,25 @@ impl Host {
             .map_err(|e| SourceError::io(path, e))
     }
 
+    /// Makes `link` a symbolic link to `target` (a logical absolute path, written as it is), creating `link`'s folder.
+    /// Fails when something is at `link` already.
+    pub fn symlink(&self, target: impl AsRef<Path>, link: impl AsRef<Path>) -> Result<(), SourceError> {
+        let link = link.as_ref();
+        let real = self.real_path(link);
+        let err = |e| SourceError::io(link, e);
+        if let Some(dir) = real.parent() {
+            fs::create_dir_all(dir).map_err(err)?;
+        }
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(target.as_ref(), &real);
+        #[cfg(not(unix))]
+        let made = {
+            let _ = target;
+            Err::<(), _>(io::Error::from(io::ErrorKind::Unsupported))
+        };
+        made.map_err(err)
+    }
+
     /// The SHA-256 checksum of the file at `path`, in lowercase hexadecimal as `sha256sum` prints it.
     pub fn sha256(&self, path: impl AsRef<Path>) -> Result<String, SourceError> {
         let path = path.as_ref();

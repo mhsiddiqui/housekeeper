@@ -28,6 +28,7 @@ mod stub;
 pub mod testing;
 pub mod text;
 pub mod trash;
+pub mod update;
 pub mod who;
 
 pub use cache::StoredScan;
@@ -52,4 +53,5 @@ pub use queue::{Cancel, Event, Job, LockHolder, Outcome, PackageLock, Queue};
 pub use remove::{Action, Actor, RemovalPlan, Remover, Simulation, Simulator, Step, Tier};
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
+pub use update::{CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, UPDATES_SCHEMA, Update, UpdateCheck, Updater};
 pub use who::{Evidence, Found, Owner, Who};

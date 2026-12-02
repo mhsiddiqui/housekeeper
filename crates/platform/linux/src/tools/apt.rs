@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use housekeeper_core::{
-    Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator, LockHolder, Package,
-    PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator, SourceError,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
+    LockHolder, Output, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation,
+    Simulator, SourceError, Update, Updater,
 };
 
-use super::{command_for, install_command_for, installation, removal};
+use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
 use crate::formats::path_arg;
 use crate::lock::{self, LockFile};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -46,6 +47,115 @@ impl PackageTool for Apt {
     fn lock(&self) -> Option<&dyn PackageLock> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// When root last fetched the system's lists: apt renames each new list into this folder.
+const SYSTEM_LISTS: &str = "/var/lib/apt/lists";
+
+/// apt fetches its own copy of the repository lists into Housekeeper's cache, as the user, and simulates a full
+/// upgrade against it (D57). Root's lists and the system's `apt-get update` hooks are left alone.
+impl Updater for Apt {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let dir = check_dir(host, "apt");
+        for folder in ["lists/partial", "cache/archives/partial"] {
+            host.create_dir_all(dir.join(folder))?;
+        }
+        let config = dir.join("apt.conf");
+        host.write_atomic(&config, check_config(&host.real_path(&dir))?.as_bytes())?;
+        let config = host.real_path(&config).to_string_lossy().into_owned();
+
+        let update = Cmd::new("apt-get")
+            .args(["-c", config.as_str(), "update"])
+            .timeout(CHECK_TIMEOUT);
+        let fetch = match host.run(&update) {
+            Ok(output) => fetched(&output),
+            Err(error) => Err(error.to_string()),
+        };
+        let mut checked = Checked::default();
+        let mut simulate = Cmd::new("apt-get");
+        if use_copy(host, &dir, fetch, SYSTEM_LISTS, &mut checked)? {
+            simulate = simulate.args(["-c", config.as_str()]);
+        }
+        let simulate = simulate.args(["--simulate", "dist-upgrade"]);
+        let output = host.run(&simulate)?;
+        if !output.success() {
+            return Err(SourceError::CommandFailed {
+                command: simulate.to_string(),
+                code: output.code,
+                stderr: errors(&output.stderr).join(" "),
+            });
+        }
+        checked.updates = upgrades(&output.stdout, installed);
+        Ok(checked)
+    }
+}
+
+/// Whether `apt-get update` fetched every list, or why not. apt exits 0 when a repository cannot be reached, and says
+/// so in `Err:` lines and `W: Failed to fetch` warnings; it exits 100 for its own errors (`E:`).
+fn fetched(output: &Output) -> Result<(), String> {
+    let failed = output.stdout.lines().any(|line| line.starts_with("Err:"));
+    if output.success() && !failed {
+        return Ok(());
+    }
+    let warning = output
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("W: Failed to fetch "));
+    Err(match (warning, errors(&output.stderr).first()) {
+        (Some(warning), _) => format!("failed to fetch {}", warning.trim()),
+        (None, Some(error)) => error.clone(),
+        (None, None) => format!("`apt-get update` failed: {}", output.stderr.trim()),
+    })
+}
+
+/// apt's configuration for checks, read after the system's: lists and caches in `dir` (real path), and none of the
+/// scripts the system runs around `apt-get update`, which expect root and the system's lists.
+fn check_config(dir: &Path) -> Result<String, SourceError> {
+    let dir = dir.to_string_lossy();
+    if dir.contains('"') {
+        return Err(SourceError::parse(
+            "the cache folder",
+            format!("apt cannot be given {dir}"),
+        ));
+    }
+    Ok(format!(
+        "Dir::State::Lists \"{dir}/lists\";\nDir::Cache \"{dir}/cache\";\n\
+         #clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n"
+    ))
+}
+
+/// The installed packages a simulated upgrade replaces, from its `Inst <name> [<installed>] (<version> <archive>,
+/// <archive>… [<arch>])` lines; packages it would add have no installed version and are left out. An archive whose
+/// suite ends in `-security` (`Ubuntu:24.04/noble-security`, `Debian-Security:13/stable-security`) makes it a security
+/// fix.
+fn upgrades(stdout: &str, installed: &[Package]) -> Vec<Update> {
+    stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("Inst "))
+        .filter_map(|rest| {
+            let (name, rest) = rest.split_once(" [")?;
+            let (_, rest) = rest.split_once("] (")?;
+            let (inside, _) = rest.split_once("])")?;
+            let (version, rest) = inside.split_once(' ')?;
+            let (archives, arch) = rest.rsplit_once(" [")?;
+            let qualified = format!("{name}:{arch}");
+            let package = installed
+                .iter()
+                .find(|package| package.id == name)
+                .or_else(|| installed.iter().find(|package| package.id == qualified))?;
+            let security = archives.split(", ").any(|archive| {
+                archive
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|suite| suite.ends_with("-security"))
+            });
+            Some(Update::of(package, version).origin(archives).security(security))
+        })
+        .collect()
 }
 
 /// apt's front-end lock, then dpkg's own (which `dpkg` run by hand takes alone).
@@ -290,11 +400,134 @@ fn installed(stdout: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use housekeeper_core::testing::{FakeRunner, Fixture};
+    use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
     use housekeeper_core::{Output, Scope, SourceId};
+
+    use crate::files::set_mtime;
 
     fn dpkg(id: &str, name: &str) -> Package {
         Package::new(SourceId::new("dpkg"), id, name, Scope::System)
+    }
+
+    /// The dpkg package `id`, installed at `version`.
+    fn at_version(id: &str, version: &str) -> Package {
+        let mut package = dpkg(id, id.split(':').next().unwrap());
+        package.version = Some(version.into());
+        package
+    }
+
+    /// What `apt-get --simulate dist-upgrade` printed on Ubuntu 24.04, with a kernel it would add and a package of a
+    /// second architecture.
+    const UPGRADE: &str = "NOTE: This is only a simulation!\n\
+        Inst libc6 [2.39-0ubuntu8.9] (2.39-0ubuntu8.12 Ubuntu:24.04/noble-updates, \
+        Ubuntu:24.04/noble-security [amd64])\n\
+        Inst libssl3t64 [3.0.13-0ubuntu3.16] (3.0.13-0ubuntu3.17 Ubuntu:24.04/noble-updates [amd64]) []\n\
+        Inst linux-image-6.8.0-90-generic (6.8.0-90.91 Ubuntu:24.04/noble-updates [amd64])\n\
+        Inst libgcc-s1 [14.2.0-4ubuntu2] (14.2.0-4ubuntu2.1 Ubuntu:24.04/noble-updates [i386])\n\
+        Conf libc6 (2.39-0ubuntu8.12 Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security [amd64])\n";
+
+    /// The real path of the configuration the check hands apt.
+    fn config(fixture: &Fixture) -> String {
+        let path = format!("{HOME}/.cache/housekeeper/apt/apt.conf");
+        fixture
+            .host(FakeRunner::new())
+            .real_path(path)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    #[test]
+    fn a_fresh_copy_of_the_lists_gives_each_upgrade_with_its_archives_and_security_fixes() {
+        let fixture = Fixture::new();
+        let config = config(&fixture);
+        let runner = FakeRunner::new()
+            .respond(
+                &format!("apt-get -c {config} update"),
+                "Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease\n",
+            )
+            .respond(&format!("apt-get -c {config} --simulate dist-upgrade"), UPGRADE);
+        let installed = [
+            at_version("libc6", "2.39-0ubuntu8.9"),
+            at_version("libssl3t64", "3.0.13-0ubuntu3.16"),
+            at_version("libgcc-s1:amd64", "14.2.0-4ubuntu2"),
+            at_version("libgcc-s1:i386", "14.2.0-4ubuntu2"),
+        ];
+        let checked = Updater::check(&Apt, &fixture.host(runner), &installed).unwrap();
+
+        let found: Vec<(&str, Option<&str>, &str, bool)> = checked
+            .updates
+            .iter()
+            .map(|update| {
+                (
+                    update.id.as_str(),
+                    update.installed.as_deref(),
+                    update.version.as_str(),
+                    update.security,
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("libc6", Some("2.39-0ubuntu8.9"), "2.39-0ubuntu8.12", true),
+                ("libssl3t64", Some("3.0.13-0ubuntu3.16"), "3.0.13-0ubuntu3.17", false),
+                ("libgcc-s1:i386", Some("14.2.0-4ubuntu2"), "14.2.0-4ubuntu2.1", false),
+            ]
+        );
+        assert_eq!(
+            checked.updates[0].origin.as_deref(),
+            Some("Ubuntu:24.04/noble-updates, Ubuntu:24.04/noble-security")
+        );
+        assert!(checked.warnings.is_empty());
+        assert!(
+            checked.data_from.is_some_and(|at| at > 1_700_000_000),
+            "fetched just now"
+        );
+    }
+
+    #[test]
+    fn offline_the_check_compares_against_an_earlier_copy_or_the_systems_lists_and_says_which() {
+        let fixture = Fixture::new();
+        fixture.dir("/var/lib/apt/lists");
+        set_mtime(&fixture.host(FakeRunner::new()), "/var/lib/apt/lists", 1_790_000_000);
+        let config = config(&fixture);
+        // What apt 3 printed on Debian 13 without a network: it exits 0.
+        let offline = Output {
+            code: Some(0),
+            stdout: "Ign:1 http://deb.debian.org/debian stable InRelease\n\
+                     Err:1 http://deb.debian.org/debian stable InRelease\n  \
+                     Temporary failure resolving 'deb.debian.org'\nReading package lists...\n"
+                .into(),
+            stderr: "W: Failed to fetch http://deb.debian.org/debian/dists/stable/InRelease  Temporary failure \
+                     resolving 'deb.debian.org'\n\
+                     W: Some index files failed to download. They have been ignored, or old ones used instead.\n"
+                .into(),
+        };
+        let runner = || {
+            FakeRunner::new()
+                .respond_with(&format!("apt-get -c {config} update"), offline.clone())
+                .respond("apt-get --simulate dist-upgrade", UPGRADE)
+                .respond(&format!("apt-get -c {config} --simulate dist-upgrade"), "")
+        };
+        let installed = [at_version("libc6", "2.39-0ubuntu8.9")];
+
+        let checked = Updater::check(&Apt, &fixture.host(runner()), &installed).unwrap();
+        assert_eq!(checked.updates.len(), 1, "against the system's lists");
+        assert_eq!(checked.data_from, Some(1_790_000_000));
+        assert_eq!(
+            checked.warnings,
+            [
+                "could not fetch the repository data (failed to fetch http://deb.debian.org/debian/dists/stable/\
+                 InRelease  Temporary failure resolving 'deb.debian.org'); compared against the system's, as root \
+                 last fetched it"
+            ]
+        );
+
+        fixture.file(&format!("{HOME}/.cache/housekeeper/apt/fetched"), "1795000000\n");
+        let checked = Updater::check(&Apt, &fixture.host(runner()), &installed).unwrap();
+        assert!(checked.updates.is_empty(), "against the earlier copy");
+        assert_eq!(checked.data_from, Some(1_795_000_000));
+        assert!(checked.warnings[0].ends_with("compared against the copy fetched earlier"));
     }
 
     #[test]

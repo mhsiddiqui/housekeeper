@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use housekeeper_core::{
-    Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator, LockHolder, Package,
-    PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator, SourceError,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
+    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
+    SourceError, Update, Updater,
 };
 
-use super::{command_for, install_command_for, installation, removal};
+use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
 use crate::formats::path_arg;
 use crate::lock::{self, LockFile};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -46,6 +47,78 @@ impl PackageTool for Pacman {
     fn lock(&self) -> Option<&dyn PackageLock> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// pacman's databases: `local` (what is installed) and `sync` (the repositories), whose folder `pacman -Sy` touches
+/// each time it refreshes them.
+const DB_PATH: &str = "/var/lib/pacman";
+const SYSTEM_SYNC: &str = "/var/lib/pacman/sync";
+
+/// pacman syncs its own copy of the sync databases into Housekeeper's cache with `fakeroot`, as `checkupdates` does,
+/// and lists what is newer there (D57). Refreshing the system's alone (`pacman -Sy`) would set up a partial upgrade.
+impl Updater for Pacman {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let dir = check_dir(host, "pacman");
+        let db = dir.join("db");
+        let db_arg = host.real_path(&db).to_string_lossy().into_owned();
+        let fetch = sync(host, &db, &db_arg);
+        let mut checked = Checked::default();
+        let mut query = Cmd::new("pacman").args(["--query", "--upgrades"]);
+        if use_copy(host, &dir, fetch, SYSTEM_SYNC, &mut checked)? {
+            query = query.args(["--dbpath", db_arg.as_str()]);
+        }
+        let output = host.run(&query)?;
+        // pacman exits 1 when nothing is newer.
+        if !output.success() && !(output.code == Some(1) && output.stdout.trim().is_empty()) {
+            return Err(SourceError::CommandFailed {
+                command: query.to_string(),
+                code: output.code,
+                stderr: output.stderr.trim().to_string(),
+            });
+        }
+        // `name installed -> new`, and ` [ignored]` after a package pacman.conf holds back.
+        checked.updates = output
+            .stdout
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let (name, _, arrow, version) = (words.next()?, words.next()?, words.next()?, words.next()?);
+                let package = installed.iter().find(|package| package.id == name)?;
+                (arrow == "->").then(|| Update::of(package, version))
+            })
+            .collect();
+        Ok(checked)
+    }
+}
+
+/// Refreshes the copy of the sync databases at `db` (logical; `db_arg` is its real path), which sees what is installed
+/// through a link to the system's `local` database. pacman refreshes only as root, so `fakeroot` pretends it is.
+fn sync(host: &Host, db: &Path, db_arg: &str) -> Result<(), String> {
+    if !host.has_program("fakeroot") {
+        return Err("fakeroot is not installed".to_string());
+    }
+    let local = db.join("local");
+    if host.symlink_metadata(&local).is_none() {
+        host.symlink(Path::new(DB_PATH).join("local"), &local)
+            .map_err(|e| e.to_string())?;
+    }
+    let cmd = Cmd::new("fakeroot")
+        .args(["--", "pacman", "--sync", "--refresh", "--dbpath", db_arg])
+        .args(["--logfile", "/dev/null"])
+        .timeout(CHECK_TIMEOUT);
+    let output = host.run(&cmd).map_err(|e| e.to_string())?;
+    if output.success() {
+        return Ok(());
+    }
+    Err(output
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("error: "))
+        .map_or_else(|| format!("`{cmd}` failed"), str::to_string))
 }
 
 /// pacman's `db.lck`, which exists while pacman (or an AUR helper running it) changes packages, and which a pacman
@@ -196,11 +269,78 @@ impl InstallSimulator for Pacman {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use housekeeper_core::testing::{FakeRunner, Fixture};
+    use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
     use housekeeper_core::{Output, Scope, SourceId};
+
+    use crate::files::set_mtime;
 
     fn package(name: &str) -> Package {
         Package::new(SourceId::new("pacman"), name, name, Scope::System)
+    }
+
+    /// `pacman --query --upgrades`, with a package pacman.conf holds back.
+    const UPGRADES: &str = "coreutils 9.12-2 -> 9.12-3\ncryptsetup 2.8.8-1 -> 2.8.9-1 [ignored]\n";
+
+    #[test]
+    fn a_copy_of_the_sync_databases_is_refreshed_with_fakeroot_and_compared_against() {
+        let fixture = Fixture::new();
+        let db = format!("{HOME}/.cache/housekeeper/pacman/db");
+        let db_arg = fixture
+            .host(FakeRunner::new())
+            .real_path(&db)
+            .to_string_lossy()
+            .into_owned();
+        let runner = FakeRunner::new()
+            .respond(
+                &format!("fakeroot -- pacman --sync --refresh --dbpath {db_arg} --logfile /dev/null"),
+                ":: Synchronizing package databases...\n",
+            )
+            .respond(&format!("pacman --query --upgrades --dbpath {db_arg}"), UPGRADES);
+        let host = fixture.host(runner);
+        let mut coreutils = package("coreutils");
+        coreutils.version = Some("9.12-2".into());
+        let checked = Updater::check(&Pacman, &host, &[coreutils, package("cryptsetup")]).unwrap();
+
+        let found: Vec<(&str, Option<&str>, &str)> = checked
+            .updates
+            .iter()
+            .map(|update| (update.id.as_str(), update.installed.as_deref(), update.version.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [("coreutils", Some("9.12-2"), "9.12-3"), ("cryptsetup", None, "2.8.9-1")]
+        );
+        assert!(checked.warnings.is_empty());
+        assert!(checked.data_from.is_some());
+        assert_eq!(
+            host.link_target(format!("{db}/local")),
+            Some(std::path::PathBuf::from("/var/lib/pacman/local")),
+            "the copy sees what is installed"
+        );
+    }
+
+    #[test]
+    fn without_fakeroot_the_systems_databases_are_read_and_nothing_newer_is_no_update() {
+        let fixture = Fixture::new();
+        fixture.dir(SYSTEM_SYNC);
+        set_mtime(&fixture.host(FakeRunner::new()), SYSTEM_SYNC, 1_790_000_000);
+        let runner = FakeRunner::new().respond_with(
+            "pacman --query --upgrades",
+            Output {
+                code: Some(1),
+                ..Output::default()
+            },
+        );
+        let checked = Updater::check(&Pacman, &fixture.host(runner), &[package("coreutils")]).unwrap();
+        assert!(checked.updates.is_empty());
+        assert_eq!(checked.data_from, Some(1_790_000_000));
+        assert_eq!(
+            checked.warnings,
+            [
+                "could not fetch the repository data (fakeroot is not installed); compared against the system's, \
+                 as root last fetched it"
+            ]
+        );
     }
 
     #[test]

@@ -5,6 +5,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- `housekeeper updates` lists what the distribution's package manager could update: the version installed, the one
+  available, the repository it comes from, and whether it fixes a security problem (apt and dnf say). It asks apt,
+  dnf, pacman, zypper or rpm-ostree as you and installs nothing; apt and pacman fetch their own copy of the package
+  lists into `~/.cache/housekeeper` for it, so the system's lists stay as root left them, and every source says how
+  old the data it compared against is. `--last` shows the last check again; `--json` prints it whole.
+
 ## 0.4.3 (2026-12-02)
 
 The desktop app can change an app's menu icon, choose a file to install from anywhere, and sort Installed by any

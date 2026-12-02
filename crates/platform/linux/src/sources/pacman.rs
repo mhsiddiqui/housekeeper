@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use housekeeper_core::{
     Availability, Cmd, Dependants, FileInstaller, FileList, FilePackage, Host, InstallReason, OwnerLookup, Package,
-    PackageKind, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind,
+    PackageKind, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Updater,
 };
 
 use crate::files::mtime_token;
@@ -193,6 +193,10 @@ impl Source for PacmanSource {
 
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         self.tool.as_deref().and_then(PackageTool::file_installer)
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        self.tool.as_deref().and_then(PackageTool::updater)
     }
 }
 

@@ -1,0 +1,334 @@
+//! Update checks (decision D57): which installed packages each source could update, and to what, asked as the user
+//! without changing anything outside Housekeeper's own cache.
+//!
+//! A check is only ever shown. The last one is kept in the cache (`$XDG_CACHE_HOME/housekeeper/updates.json`) like
+//! the last scan (D39); whatever acts on an update checks the live system again (D37).
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::history::unix_now;
+use crate::host::Host;
+use crate::inventory::Housekeeper;
+use crate::model::{Availability, Package, SourceId, SourceInfo};
+use crate::source::{ScanContext, Source, SourceError};
+
+/// Version of the JSON document produced from an [`UpdateCheck`]. Bumped on incompatible changes.
+pub const UPDATES_SCHEMA: u32 = 1;
+
+/// How long fetching repository data for one check may take: the first download of a distribution's metadata can be
+/// a hundred megabytes (Fedora's), on a slow line too. It only stops a tool that hangs.
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Ability: tell which of the source's installed packages have updates.
+pub trait Updater: Send + Sync {
+    /// The updates for `installed` (the source's packages, as its inventory lists them), from the repository data the
+    /// source's tool can fetch or read as the user. Takes no lock and writes nothing outside Housekeeper's cache.
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError>;
+}
+
+/// What one source's check found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub updates: Vec<Update>,
+    /// When the repository data the check compared against was fetched, in seconds since the Unix epoch; `None` when
+    /// the tool cannot tell.
+    pub data_from: Option<i64>,
+    /// Problems that did not stop the check (the data could not be fetched, so older data was used).
+    pub warnings: Vec<String>,
+}
+
+/// A newer version of an installed package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Update {
+    pub source: SourceId,
+    /// The installed package's `Package::id`.
+    pub id: String,
+    pub name: String,
+    /// The version installed now.
+    pub installed: Option<String>,
+    /// The version the update brings.
+    pub version: String,
+    /// Where the new version comes from: repositories, remote, channel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    /// The source says it fixes a security problem.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub security: bool,
+}
+
+impl Update {
+    /// `package` updated to `version`.
+    pub fn of(package: &Package, version: impl Into<String>) -> Self {
+        Self {
+            source: package.source.clone(),
+            id: package.id.clone(),
+            name: package.name.clone(),
+            installed: package.version.clone(),
+            version: version.into(),
+            origin: None,
+            security: false,
+        }
+    }
+
+    pub fn origin(mut self, origin: impl Into<String>) -> Self {
+        self.origin = Some(origin.into()).filter(|origin| !origin.is_empty());
+        self
+    }
+
+    pub fn security(mut self, security: bool) -> Self {
+        self.security = security;
+        self
+    }
+}
+
+/// How one source's check went.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum CheckStatus {
+    Ok {
+        updates: usize,
+        /// When the repository data compared against was fetched (seconds since the Unix epoch), if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data_from: Option<i64>,
+        /// Problems that did not stop the check.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckReport {
+    #[serde(flatten)]
+    pub info: SourceInfo,
+    pub status: CheckStatus,
+    pub elapsed_ms: u64,
+}
+
+/// Every available source's answer, at one time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateCheck {
+    pub schema: u32,
+    /// When the check was made, in seconds since the Unix epoch.
+    pub checked_at: i64,
+    /// The sources that can tell, in platform order; unavailable ones are left out.
+    pub sources: Vec<CheckReport>,
+    /// In source order, then by name.
+    pub updates: Vec<Update>,
+    /// Problems outside any one source.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+fn file(host: &Host) -> PathBuf {
+    host.cache_home().join("housekeeper").join("updates.json")
+}
+
+impl Housekeeper {
+    /// Asks every available source that can tell (`Source::updater`) which of its packages have updates, all at once.
+    /// Each reads its packages, then checks them; one that fails or panics is reported, not fatal (D14). The result is
+    /// stored as the last check ([`last_update_check`](Self::last_update_check)); a check that cannot be stored is a
+    /// warning.
+    pub fn check_updates(&self) -> UpdateCheck {
+        let all = self.platform.sources();
+        let checkable: Vec<(&dyn Source, &dyn Updater)> = all
+            .iter()
+            .filter_map(|source| Some((source.as_ref(), source.updater()?)))
+            .collect();
+        let results: Vec<Option<(CheckReport, Vec<Update>)>> = thread::scope(|scope| {
+            let handles: Vec<_> = checkable
+                .iter()
+                .map(|(source, updater)| scope.spawn(move || check_one(*source, *updater, &self.host, all)))
+                .collect();
+            handles
+                .into_iter()
+                .zip(&checkable)
+                .map(|(handle, (source, _))| {
+                    handle.join().unwrap_or_else(|_| {
+                        Some((
+                            report(source.info(), failed("internal error while checking"), 0),
+                            Vec::new(),
+                        ))
+                    })
+                })
+                .collect()
+        });
+        let mut check = UpdateCheck {
+            schema: UPDATES_SCHEMA,
+            checked_at: unix_now(),
+            sources: Vec::new(),
+            updates: Vec::new(),
+            warnings: Vec::new(),
+        };
+        for (report, mut updates) in results.into_iter().flatten() {
+            updates.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+            check.sources.push(report);
+            check.updates.extend(updates);
+        }
+        // Serializing cannot fail: every field is plain data with string keys.
+        let bytes = serde_json::to_vec(&check).unwrap_or_default();
+        if let Err(e) = self.host.write_atomic(file(&self.host), &bytes) {
+            check
+                .warnings
+                .push(format!("could not store this check for next time: {e}"));
+        }
+        check
+    }
+
+    /// The last update check, if one was stored and this version can read it. A missing, damaged or differently shaped
+    /// file (another `schema`) is no check.
+    pub fn last_update_check(&self) -> Option<UpdateCheck> {
+        let text = self.host.read_optional(file(&self.host)).ok()??;
+        serde_json::from_str::<UpdateCheck>(&text)
+            .ok()
+            .filter(|check| check.schema == UPDATES_SCHEMA)
+    }
+}
+
+/// `source`'s report and the updates its `updater` found, or `None` when the source is not available here. `all` is
+/// every source of the platform, which reading its packages may consult.
+fn check_one(
+    source: &dyn Source,
+    updater: &dyn Updater,
+    host: &Host,
+    all: &[Arc<dyn Source>],
+) -> Option<(CheckReport, Vec<Update>)> {
+    let started = Instant::now();
+    let info = source.info();
+    let elapsed = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    match catch_unwind(AssertUnwindSafe(|| source.probe(host))) {
+        Ok(Availability::Unavailable { .. }) => return None,
+        Err(_) => {
+            return Some((
+                report(info, failed("internal error while probing"), elapsed()),
+                Vec::new(),
+            ));
+        }
+        Ok(Availability::Available { .. }) => {}
+    }
+    let context = ScanContext::new(all);
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let installed = source.inventory(host, &context)?;
+        updater.check(host, &installed)
+    }));
+    let (status, updates) = match outcome {
+        Err(_) => (failed("internal error while checking"), Vec::new()),
+        Ok(Err(error)) => (failed(error.to_string()), Vec::new()),
+        Ok(Ok(checked)) => {
+            let mut warnings = context.into_warnings();
+            warnings.extend(checked.warnings);
+            let status = CheckStatus::Ok {
+                updates: checked.updates.len(),
+                data_from: checked.data_from,
+                warnings,
+            };
+            (status, checked.updates)
+        }
+    };
+    Some((report(info, status, elapsed()), updates))
+}
+
+fn report(info: SourceInfo, status: CheckStatus, elapsed_ms: u64) -> CheckReport {
+    CheckReport {
+        info,
+        status,
+        elapsed_ms,
+    }
+}
+
+fn failed(error: impl Into<String>) -> CheckStatus {
+    CheckStatus::Failed { error: error.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stub::{Stub, housekeeper, package};
+    use crate::testing::{Fixture, HOME};
+
+    fn checked(updates: Vec<Update>) -> Checked {
+        Checked {
+            updates,
+            data_from: Some(1_700_000_000),
+            warnings: vec!["used older lists".into()],
+        }
+    }
+
+    #[test]
+    fn every_source_that_can_tell_is_asked_and_one_that_fails_does_not_hide_the_others() {
+        let fixture = Fixture::new();
+        let zed = package("apt", "zed", None, &[]);
+        let curl = package("apt", "curl", None, &[]);
+        let sources = vec![
+            Stub {
+                id: "apt",
+                packages: vec![zed.clone(), curl.clone()],
+                updates: Some(checked(vec![
+                    Update::of(&zed, "2.0"),
+                    Update::of(&curl, "8.1").security(true),
+                ])),
+                ..Stub::default()
+            },
+            Stub {
+                id: "broken",
+                updates_fail: true,
+                ..Stub::default()
+            },
+            Stub {
+                id: "silent",
+                ..Stub::default()
+            },
+        ];
+        let hk = housekeeper(&fixture, "/usr/bin", sources);
+        let check = hk.check_updates();
+
+        let ids: Vec<&str> = check.sources.iter().map(|report| report.info.id.as_str()).collect();
+        assert_eq!(ids, ["apt", "broken"], "a source with no updater is not asked");
+        assert_eq!(
+            check.sources[0].status,
+            CheckStatus::Ok {
+                updates: 2,
+                data_from: Some(1_700_000_000),
+                warnings: vec!["used older lists".into()],
+            }
+        );
+        assert!(matches!(check.sources[1].status, CheckStatus::Failed { .. }));
+        let names: Vec<&str> = check.updates.iter().map(|update| update.name.as_str()).collect();
+        assert_eq!(names, ["curl", "zed"]);
+        assert!(check.updates[0].security);
+        assert!(check.warnings.is_empty());
+    }
+
+    #[test]
+    fn the_last_check_is_kept_and_a_damaged_or_older_one_is_ignored() {
+        let fixture = Fixture::new();
+        let app = package("apt", "app", None, &[]);
+        let sources = vec![Stub {
+            id: "apt",
+            packages: vec![app.clone()],
+            updates: Some(checked(vec![Update::of(&app, "2.0")])),
+            ..Stub::default()
+        }];
+        let hk = housekeeper(&fixture, "/usr/bin", sources);
+        assert_eq!(hk.last_update_check(), None, "nothing stored yet");
+
+        let check = hk.check_updates();
+        assert_eq!(hk.last_update_check(), Some(check.clone()));
+
+        let path = format!("{HOME}/.cache/housekeeper/updates.json");
+        let mut older = check;
+        older.schema = UPDATES_SCHEMA + 1;
+        fixture.file(&path, serde_json::to_vec(&older).unwrap());
+        assert_eq!(hk.last_update_check(), None);
+        fixture.file(&path, "{\"schema\": 1, \"checked_at\": ");
+        assert_eq!(hk.last_update_check(), None);
+    }
+}

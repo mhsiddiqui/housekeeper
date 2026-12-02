@@ -3,16 +3,19 @@
 use std::path::Path;
 
 use housekeeper_core::{
-    FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator, LockHolder, Package,
-    PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator, SourceError,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
+    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
+    SourceError, Update, Updater,
 };
 
 use super::{
-    RPM_LOCKS, command_for, install_command_for, installation, removal, rpm_install_simulation, rpm_installed,
-    rpm_signed, rpm_simulation,
+    RPM_LOCKS, command_for, install_command_for, installation, installed_rpm, removal, rpm_install_simulation,
+    rpm_installed, rpm_signed, rpm_simulation,
 };
+use crate::files::mtime;
 use crate::lock::{self, LockFile};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
+use crate::xml::{attribute, first_tag, tagged, unescape};
 
 pub struct Zypper;
 
@@ -47,6 +50,64 @@ impl PackageTool for Zypper {
 
     fn lock(&self) -> Option<&dyn PackageLock> {
         Some(self)
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// One folder per repository, which refreshing it (as root) touches.
+const RAW_CACHE: &str = "/var/cache/zypp/raw";
+
+/// `zypper --xmlout list-updates`, as the user, against the repository data as root last refreshed it, since only root
+/// may refresh it (D57). How old that data is comes from the repository refreshed longest ago.
+impl Updater for Zypper {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let cmd = Cmd::new("zypper")
+            .args(["--non-interactive", "--xmlout", "list-updates"])
+            .timeout(CHECK_TIMEOUT);
+        let output = host.run(&cmd)?;
+        let messages = |kind: &str| -> Vec<String> {
+            tagged(&output.stdout, "message")
+                .filter(|(attributes, _)| attribute(attributes, "type") == Some(kind))
+                .map(|(_, text)| unescape(text.trim()))
+                .collect()
+        };
+        if !output.success() {
+            let mut errors = messages("error");
+            if errors.is_empty() {
+                errors.push(output.stderr.trim().to_string());
+            }
+            return Err(SourceError::CommandFailed {
+                command: cmd.to_string(),
+                code: output.code,
+                stderr: errors.join(" "),
+            });
+        }
+        let updates = tagged(&output.stdout, "update")
+            .filter(|(attributes, _)| attribute(attributes, "kind") == Some("package"))
+            .filter_map(|(attributes, body)| {
+                let name = unescape(attribute(attributes, "name")?);
+                let package = installed_rpm(installed, &name, attribute(attributes, "arch")?)?;
+                let repository = first_tag(body, "source")
+                    .and_then(|source| attribute(source, "alias"))
+                    .map(unescape)
+                    .unwrap_or_default();
+                Some(Update::of(package, unescape(attribute(attributes, "edition")?)).origin(repository))
+            })
+            .collect();
+        let data_from = host
+            .read_dir(RAW_CACHE)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|repository| mtime(host, &repository.path))
+            .min();
+        Ok(Checked {
+            updates,
+            data_from,
+            warnings: messages("warning"),
+        })
     }
 }
 
@@ -132,5 +193,79 @@ impl Remover for Zypper {
 impl Simulator for Zypper {
     fn simulate(&self, host: &Host, package: &Package) -> Result<Simulation, SourceError> {
         rpm_simulation(host, package)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use housekeeper_core::testing::{FakeRunner, Fixture};
+    use housekeeper_core::{Scope, SourceId};
+
+    use crate::files::set_mtime;
+
+    /// `zypper --non-interactive --xmlout list-updates` as an ordinary user on Tumbleweed, cut to two updates, with a
+    /// warning of the kind zypper gives when a repository is out of date (that line written for the test).
+    const LIST_UPDATES: &str = r#"<?xml version='1.0'?>
+<stream>
+<message type="info">Loading repository data...</message>
+<message type="warning">Repository &apos;repo-update&apos; is out-of-date. You can run &apos;zypper refresh&apos; as root to update it.</message>
+<message type="info">Reading installed packages...</message>
+<update-status version="0.6">
+<update-list>
+<update kind="package" name="glibc" edition="2.44-5.1" arch="x86_64" edition-old="2.44-4.1"><summary>Standard Shared Libraries (from the GNU C Library)</summary><description>The GNU C Library provides the most important standard libraries used
+by nearly all programs.</description><license/><source url="http://download.opensuse.org/tumbleweed/repo/oss/" alias="repo-oss"/></update><update kind="package" name="login_defs" edition="4.20.4-2.1" arch="noarch" edition-old="4.20.3-1.1"><summary>Login and password configuration</summary><description>The login.defs file.</description><license/><source url="http://download.opensuse.org/update/tumbleweed/" alias="repo-update"/></update></update-list>
+</update-status>
+</stream>
+"#;
+
+    fn rpm(name: &str, version: &str, arch: &str) -> Package {
+        let mut package = Package::new(
+            SourceId::new("rpm"),
+            format!("{name}-{version}.{arch}"),
+            name,
+            Scope::System,
+        );
+        package.version = Some(version.into());
+        package
+    }
+
+    #[test]
+    fn lists_each_update_with_its_repository_and_how_old_the_repository_data_is() {
+        let fixture = Fixture::new();
+        let probe = fixture.host(FakeRunner::new());
+        for (repository, refreshed) in [("repo-oss", 1_796_218_807), ("repo-update", 1_796_218_787)] {
+            let folder = format!("{RAW_CACHE}/{repository}");
+            fixture.dir(&folder);
+            set_mtime(&probe, &folder, refreshed);
+        }
+        let runner = FakeRunner::new().respond("zypper --non-interactive --xmlout list-updates", LIST_UPDATES);
+        let installed = [
+            rpm("glibc", "2.44-4.1", "x86_64"),
+            rpm("login_defs", "4.20.3-1.1", "noarch"),
+        ];
+        let checked = Updater::check(&Zypper, &fixture.host(runner), &installed).unwrap();
+
+        let found: Vec<(&str, &str, Option<&str>)> = checked
+            .updates
+            .iter()
+            .map(|update| (update.id.as_str(), update.version.as_str(), update.origin.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("glibc-2.44-4.1.x86_64", "2.44-5.1", Some("repo-oss")),
+                ("login_defs-4.20.3-1.1.noarch", "4.20.4-2.1", Some("repo-update")),
+            ]
+        );
+        assert_eq!(
+            checked.data_from,
+            Some(1_796_218_787),
+            "the repository refreshed longest ago"
+        );
+        assert_eq!(
+            checked.warnings,
+            ["Repository 'repo-update' is out-of-date. You can run 'zypper refresh' as root to update it."]
+        );
     }
 }
