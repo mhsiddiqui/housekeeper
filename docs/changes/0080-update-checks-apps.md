@@ -36,6 +36,9 @@ gains `Source::updater()` and an `impl Updater`:
   and the new warnings use it.
 - **Docs:** D57 and the `Updater` row name the new sources and their fallbacks; the plan, the README ("What can be
   updated?") and the CHANGELOG are updated too.
+- **Desktop lock file:** `pin-project-lite` 0.2.18 → 0.2.19. 0.2.18 (like 0.2.16 and 0.2.17) was yanked from crates.io
+  during the day, which failed the `dependencies` job (cargo-deny's `yanked = "deny"`) on this pull request and on
+  `main` after #69.
 
 ## Why
 Plan chunk 7.2: a check that covers only the distribution's packages misses the apps most desktops get from Flatpak or
@@ -84,6 +87,12 @@ Found while building it:
 - **Snap's answer shape:** `/v2/find?select=refresh` answered on this machine earlier in the day, with firefox
   161.0-1 and six other snaps, and the test uses that shape.
 - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps`: clean.
+- **The yanked crate:** CI's `dependencies` job failed on this pull request twice and on `main`'s last push; the job's
+  log was not readable without signing in. Local `cargo deny check` (0.21.0 and 0.22.2) passed, presumably against a
+  stale copy of the crates.io index. Asking the sparse index (`index.crates.io`) for registry crates of the desktop's
+  lock file found `pin-project-lite 0.2.18` yanked. After the update, of the 430 registry crates in both lock files 428
+  answered "not yanked", one gave no answer the script could match, and tauri 2.13.0, which timed out, was asked again
+  and is not yanked.
 
 ## Known limits and follow-ups
 - **Homebrew:** never run against a real outdated formula. Installing one in the `homebrew/brew` container failed
