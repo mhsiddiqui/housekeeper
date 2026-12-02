@@ -90,3 +90,4 @@ links back.
 | [0074](0074-desktop-file-chooser-column-sort.md) | Choose a file to install from anywhere; sort Installed by any column | none | #64 |
 | [0075](0075-change-app-icon.md) | Change an app's menu icon, and put it back | none | #65 |
 | [0076](0076-release-0.4.3.md) | Prepare release 0.4.3 | — | #66 |
+| [0077](0077-release-0.4.3-published.md) | Release 0.4.3 published and checked; the PKGBUILD's checksum | — | `chore/aur-0.4.3-checksum` |
