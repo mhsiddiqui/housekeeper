@@ -1,9 +1,9 @@
 # 0078: Plan Phase 7 (updates and holds) and decide how it works
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `docs/phase-7-plan`, #N
+- **Branch / PR:** `docs/phase-7-plan`, #68
 - **Plan chunks:** Phase 7 split into 7.1–7.9; nothing built
-- **Commits:** fill in before merging
+- **Commits:** `f0164bb`, and the commit list
 
 ## What changed
 This change adds a plan and decisions only, as [0044](0044-phase-4-safety.md) did for Phase 4.

@@ -91,4 +91,4 @@ links back.
 | [0075](0075-change-app-icon.md) | Change an app's menu icon, and put it back | none | #65 |
 | [0076](0076-release-0.4.3.md) | Prepare release 0.4.3 | — | #66 |
 | [0077](0077-release-0.4.3-published.md) | Release 0.4.3 published and checked; the PKGBUILD's checksum | — | #67 |
-| [0078](0078-phase-7-plan.md) | Plan Phase 7 (updates and holds) and decide how it works | Phase 7 (design) | #N |
+| [0078](0078-phase-7-plan.md) | Plan Phase 7 (updates and holds) and decide how it works | Phase 7 (design) | #68 |
