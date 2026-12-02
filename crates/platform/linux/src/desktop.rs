@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use housekeeper_core::{FileType, Host, Launcher, ScanContext};
+use housekeeper_core::{Actor, FileType, Host, ICON_LIMIT, IconChoice, IconPlan, Launcher, ScanContext, Step};
 
 use crate::xdg::data_dirs;
 
@@ -254,6 +254,169 @@ pub(crate) fn appimage_entry(entry: Option<&str>, program: &Path, name: &str, ic
             }
             _ => out.push_str(line),
         }
+        out.push('\n');
+    }
+    out
+}
+
+/// How a copy of an app's menu entry that Housekeeper made to give it another icon starts (D56).
+const ICON_CHANGED: &str = "# Made by Housekeeper with another icon";
+
+/// How every file Housekeeper writes into a menu entry starts (D48, D56).
+const MADE_BY_HOUSEKEEPER: &str = "# Made by Housekeeper";
+
+/// Below `$XDG_DATA_HOME`: the icons people chose for apps, one folder per menu entry id.
+const CHOSEN_ICONS: &str = "icons/housekeeper";
+
+/// The user's own copy of `launcher`'s entry, which menus read before every other with its id, and the folder for the
+/// icon chosen for it.
+fn own_files(host: &Host, launcher: &Launcher) -> (PathBuf, PathBuf) {
+    let data = host.data_home();
+    let stem = launcher.id.strip_suffix(".desktop").unwrap_or(&launcher.id);
+    (
+        data.join("applications").join(&launcher.id),
+        data.join(CHOSEN_ICONS).join(stem),
+    )
+}
+
+/// How `launcher`'s menu icon would become `choice` (D56). Another image: the image is copied into a folder of the
+/// entry's own, and a copy of the entry naming it goes into `~/.local/share/applications`, which menus read before the
+/// app's own (an earlier copy, or the user's own, goes to the Trash first). The original: Housekeeper's copy of the
+/// entry and the icon go to the Trash, so the app's own entry shows again. Everything runs as the user.
+pub(crate) fn icon_plan(host: &Host, launcher: &Launcher, choice: &IconChoice) -> IconPlan {
+    let (own, icons) = own_files(host, launcher);
+    let mut plan = IconPlan::default();
+    let text = match host.read_to_string(&launcher.path) {
+        Ok(text) => text,
+        Err(error) => {
+            plan.blockers.push(format!("its menu entry could not be read: {error}"));
+            return plan;
+        }
+    };
+    let changed_here = launcher.path == own && text.starts_with(ICON_CHANGED);
+    let image = match choice {
+        IconChoice::Original if changed_here && !launcher.shadows.is_empty() => {
+            plan.steps.push(Step::trash(Actor::User, &own));
+            if host.symlink_metadata(&icons).is_some() {
+                plan.steps.push(Step::trash(Actor::User, &icons));
+            }
+            return plan;
+        }
+        IconChoice::Original => {
+            plan.blockers
+                .push("its menu entry shows its own icon: Housekeeper changed nothing there to put back".into());
+            return plan;
+        }
+        IconChoice::Image { path } => path,
+    };
+    let extension = image
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|extension| matches!(extension.as_str(), "png" | "svg"));
+    let Some(extension) = extension else {
+        plan.blockers
+            .push(format!("{} is not a PNG or SVG image", image.display()));
+        return plan;
+    };
+    match host.metadata(image) {
+        Some(meta) if meta.is_file() && meta.len() <= ICON_LIMIT as u64 => {}
+        Some(meta) if meta.is_file() => {
+            plan.blockers.push(format!(
+                "{} is larger than {} KiB, more than an icon needs",
+                image.display(),
+                ICON_LIMIT / 1024
+            ));
+            return plan;
+        }
+        _ => {
+            plan.blockers.push(format!("{} is not a file", image.display()));
+            return plan;
+        }
+    }
+    let sha256 = match host.sha256(image) {
+        Ok(sha256) => sha256,
+        Err(error) => {
+            plan.blockers.push(error.to_string());
+            return plan;
+        }
+    };
+    // The checksum names the copy, so planning again with a changed image gives another plan (D37).
+    let copy = icons.join(format!("{}.{extension}", &sha256[..12]));
+    if host.symlink_metadata(&icons).is_some() {
+        plan.steps.push(Step::trash(Actor::User, &icons));
+    }
+    plan.steps.push(Step::copy_file(Actor::User, image, &copy, sha256));
+    let original = if launcher.path == own {
+        plan.steps.push(Step::trash(Actor::User, &own));
+        if !text.starts_with(MADE_BY_HOUSEKEEPER) {
+            plan.cautions.push(format!(
+                "{} is your own copy of the menu entry: it goes to the Trash, and the new copy keeps everything else \
+                 in it",
+                own.display()
+            ));
+        }
+        launcher.shadows.first().unwrap_or(&launcher.path)
+    } else {
+        if host.symlink_metadata(&own).is_some() {
+            plan.blockers.push(format!(
+                "{} is there already; remove what is there first",
+                own.display()
+            ));
+        }
+        &launcher.path
+    };
+    plan.steps.push(Step::write_file(
+        Actor::User,
+        &own,
+        entry_with_icon(&text, original, &copy),
+    ));
+    plan
+}
+
+/// The files Housekeeper made for `launcher` to change its icon (D56): its copy of the entry and the icon's folder.
+pub(crate) fn made_for_launcher(host: &Host, launcher: &Launcher) -> Vec<PathBuf> {
+    let (own, icons) = own_files(host, launcher);
+    let mut made = Vec::new();
+    if launcher.path == own && host.read_head(&own, ICON_CHANGED.len()).ok().as_deref() == Some(ICON_CHANGED.as_bytes())
+    {
+        made.push(own);
+    }
+    if host.symlink_metadata(&icons).is_some() {
+        made.push(icons);
+    }
+    made
+}
+
+/// `entry` with `icon` (logical, absolute) as its main group's `Icon`, localised ones dropped, and a first line that
+/// says Housekeeper made it from `original`. Earlier first lines of Housekeeper's go.
+fn entry_with_icon(entry: &str, original: &Path, icon: &Path) -> String {
+    let icon_line = format!("Icon={}", escape(&icon.to_string_lossy()));
+    let mut out = format!(
+        "{ICON_CHANGED}, from {}. Putting its original icon back in Housekeeper removes this file.\n",
+        original.display()
+    );
+    let mut group = "";
+    for line in entry.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with(MADE_BY_HOUSEKEEPER) {
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            group = trimmed;
+            out.push_str(line);
+            out.push('\n');
+            if group == "[Desktop Entry]" {
+                out.push_str(&icon_line);
+                out.push('\n');
+            }
+            continue;
+        }
+        let key = trimmed.split_once('=').map(|(key, _)| key.trim_end());
+        if group == "[Desktop Entry]" && key.is_some_and(|key| key == "Icon" || key.starts_with("Icon[")) {
+            continue;
+        }
+        out.push_str(line);
         out.push('\n');
     }
     out
@@ -519,6 +682,119 @@ mod tests {
                 Some("/home/user/Applications/x.AppImage"),
                 Some("application-x-executable")
             )
+        );
+    }
+
+    /// Carries out the user's steps of `plan` on the fixture the way core does: trash, copy, write.
+    fn apply(host: &Host, plan: &IconPlan) {
+        for step in &plan.steps {
+            match &step.action {
+                housekeeper_core::Action::Trash { path } => {
+                    let real = host.real_path(path);
+                    if real.is_dir() {
+                        std::fs::remove_dir_all(real).unwrap();
+                    } else {
+                        std::fs::remove_file(real).unwrap();
+                    }
+                }
+                housekeeper_core::Action::CopyFile { from, to, sha256 } => {
+                    host.create_dir_all(to.parent().unwrap()).unwrap();
+                    assert_eq!(&host.copy_new(from, to).unwrap(), sha256);
+                }
+                housekeeper_core::Action::WriteFile { path, contents } => {
+                    host.create_dir_all(path.parent().unwrap()).unwrap();
+                    assert!(host.create_new(path, contents.as_bytes()).unwrap());
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn another_icon_goes_into_a_copy_of_the_entry_that_menus_read_first_and_can_be_put_back() {
+        let fixture = Fixture::new();
+        let system = "/usr/share/applications/org.gimp.GIMP.desktop";
+        fixture.file(
+            system,
+            entry(
+                "GIMP",
+                "gimp-3.0 %U",
+                "Icon=gimp\nIcon[de]=gimp-de\nMimeType=image/png;\n\n[Desktop Action new]\nName=New\nIcon=new\nExec=gimp\n",
+            ),
+        );
+        let image = format!("{HOME}/Pictures/brush.png");
+        fixture.file(&image, b"\x89PNG brush");
+        let host = fixture.host(FakeRunner::new());
+        let scan = || launchers(&host, &[], &ScanContext::default()).remove(0);
+        let icons = PathBuf::from(format!("{HOME}/.local/share/icons/housekeeper/org.gimp.GIMP"));
+
+        let choice = IconChoice::Image {
+            path: PathBuf::from(&image),
+        };
+        let plan = icon_plan(&host, &scan(), &choice);
+        assert!(plan.blockers.is_empty() && plan.cautions.is_empty(), "{plan:?}");
+        apply(&host, &plan);
+
+        let changed = scan();
+        let own = PathBuf::from(format!("{HOME}/.local/share/applications/org.gimp.GIMP.desktop"));
+        assert_eq!(changed.path, own, "menus read the copy first");
+        assert_eq!(changed.shadows, [PathBuf::from(system)]);
+        let icon = PathBuf::from(changed.icon.clone().unwrap());
+        assert!(icon.starts_with(&icons), "{}", icon.display());
+        assert_eq!(host.read_head(&icon, 64).unwrap(), b"\x89PNG brush");
+        let text = host.read_to_string(&own).unwrap();
+        assert!(text.starts_with(ICON_CHANGED), "{text}");
+        assert!(
+            !text.contains("Icon[de]") && text.contains("MimeType=image/png;"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[Desktop Action new]\nName=New\nIcon=new\n"),
+            "other groups keep theirs: {text}"
+        );
+        assert_eq!(made_for_launcher(&host, &changed), [own.clone(), icons.clone()]);
+
+        let back = icon_plan(&host, &changed, &IconChoice::Original);
+        assert_eq!(
+            back.steps,
+            [Step::trash(Actor::User, &own), Step::trash(Actor::User, &icons)]
+        );
+        apply(&host, &back);
+        let restored = scan();
+        assert_eq!(
+            (restored.path, restored.icon.as_deref()),
+            (PathBuf::from(system), Some("gimp"))
+        );
+        assert!(icon_plan(&host, &scan(), &IconChoice::Original).blockers[0].contains("its own icon"));
+    }
+
+    #[test]
+    fn only_a_small_png_or_svg_becomes_an_icon_and_a_users_own_entry_is_named() {
+        let fixture = Fixture::new();
+        let own = format!("{HOME}/.local/share/applications/tool.desktop");
+        fixture.file(&own, entry("Tool", "tool", "Icon=tool\n"));
+        fixture.file(&format!("{HOME}/photo.jpg"), "JPEG");
+        fixture.file(&format!("{HOME}/huge.png"), vec![0u8; ICON_LIMIT + 1]);
+        fixture.file(&format!("{HOME}/logo.SVG"), "<svg/>");
+        let host = fixture.host(FakeRunner::new());
+        let launcher = launchers(&host, &[], &ScanContext::default()).remove(0);
+        let plan = |file: &str| {
+            let path = PathBuf::from(format!("{HOME}/{file}"));
+            icon_plan(&host, &launcher, &IconChoice::Image { path })
+        };
+        assert!(plan("photo.jpg").blockers[0].ends_with("is not a PNG or SVG image"));
+        assert!(plan("huge.png").blockers[0].contains("is larger than 512 KiB"));
+        assert!(plan("missing.png").blockers[0].ends_with("is not a file"));
+        let svg = plan("logo.SVG");
+        assert!(svg.blockers.is_empty(), "{svg:?}");
+        assert!(
+            svg.cautions[0].contains("is your own copy of the menu entry"),
+            "{svg:?}"
+        );
+        assert_eq!(
+            svg.steps[1],
+            Step::trash(Actor::User, &own),
+            "the user's copy goes to the Trash first"
         );
     }
 }

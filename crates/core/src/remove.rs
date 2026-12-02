@@ -206,6 +206,19 @@ impl Step {
         }
     }
 
+    /// Copies the file `from` to `to` (both logical, absolute), never over something there, making `to`'s folder. The
+    /// copy must have the SHA-256 checksum `sha256`, the one `from` had when the plan was made.
+    pub fn copy_file(by: Actor, from: impl Into<PathBuf>, to: impl Into<PathBuf>, sha256: impl Into<String>) -> Self {
+        Self {
+            by,
+            action: Action::CopyFile {
+                from: from.into(),
+                to: to.into(),
+                sha256: sha256.into(),
+            },
+        }
+    }
+
     /// Removes `packages` through the system's package tool `tool`, which `argv` runs. Always the root helper.
     pub fn remove_packages(tool: &str, packages: Vec<String>, argv: Vec<String>) -> Self {
         Self {
@@ -261,4 +274,7 @@ pub enum Action {
         file: PathBuf,
         argv: Vec<String>,
     },
+    /// Copies a file the user chose (an app's new icon, D56) to a new file, never replacing one that is there. A copy
+    /// whose checksum is not `sha256` is removed again: the file changed since the plan was made.
+    CopyFile { from: PathBuf, to: PathBuf, sha256: String },
 }

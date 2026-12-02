@@ -287,6 +287,12 @@ select.sel { background: var(--panel); border: 1px solid var(--control); border-
 .li .title { font-weight: 560; display: block; }
 .li .desc, .task .desc, .hist .desc { color: var(--muted); font-size: 13px; display: block; }
 
+/* ---------- a new icon for an app ---------- */
+.icon-swap { display: flex; align-items: center; gap: 18px; margin: 4px 0 10px; font-size: 20px; color: var(--muted); }
+.icon-swap figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.icon-swap .app-ico { width: 56px; height: 56px; font-size: 22px; }
+.icon-swap figcaption { font-size: 12px; color: var(--dim); }
+
 /* ---------- activity and history ---------- */
 .task { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-top: 1px solid var(--line); }
 .task:first-child { border-top: 0; }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::helper::{PackageInstall, PackageRemoval, RootHelper};
 use crate::host::Host;
+use crate::icon::{IconChoice, IconPlan};
 use crate::inspect::Recognised;
 use crate::leftovers::LeftoverKind;
 use crate::model::{Launcher, Metainfo, SystemInfo};
@@ -113,6 +114,17 @@ pub trait Platform: Send + Sync {
     /// as launchers give it. `None` when there is none.
     fn icon_file(&self, _host: &Host, _name: &str) -> Option<PathBuf> {
         None
+    }
+
+    /// How the icon `launcher` shows in the menu would become `choice` (D56): steps the user runs, what blocks them
+    /// and what to know. `None` when the platform cannot change a launcher's icon.
+    fn icon_plan(&self, _host: &Host, _launcher: &Launcher, _choice: &IconChoice) -> Option<IconPlan> {
+        None
+    }
+
+    /// Files Housekeeper made for `launcher` to change its icon (logical, absolute), which go with the app (D56).
+    fn made_for_launcher(&self, _host: &Host, _launcher: &Launcher) -> Vec<PathBuf> {
+        Vec::new()
     }
 }
 

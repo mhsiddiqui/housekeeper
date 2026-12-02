@@ -123,7 +123,8 @@ export type Action =
   | { kind: "remove-packages"; tool: string; packages: string[]; argv: string[] }
   | { kind: "move"; from: string; to: string }
   | { kind: "write-file"; path: string; contents: string }
-  | { kind: "install-package-file"; tool: string; file: string; argv: string[] };
+  | { kind: "install-package-file"; tool: string; file: string; argv: string[] }
+  | { kind: "copy-file"; from: string; to: string; sha256: string };
 
 export interface Step {
   by: Actor;
@@ -240,6 +241,21 @@ export interface FileReview {
   root_helper: string | null;
 }
 
+/** What an app's menu entry should show: another image, or its own icon back. */
+export type IconChoice = { kind: "image"; path: string } | { kind: "original" };
+
+/** A new icon for one menu entry, or its own put back, for review; carried out by `change_icon` with its number. */
+export interface IconChangeReview {
+  review: number;
+  /** The app's `source:id`. */
+  item: string;
+  title: string;
+  launcher: Launcher;
+  choice: IconChoice;
+  plan: { steps: Step[]; blockers: string[]; cautions: string[] };
+  refusal: string | null;
+}
+
 /** Who holds a package manager's lock. */
 export interface LockHolder {
   lock: string;
@@ -249,7 +265,7 @@ export interface LockHolder {
 
 export type StepOutcome = { state: "done" } | { state: "failed"; reason: string } | { state: "skipped"; reason: string };
 
-export type Change = "remove" | "install";
+export type Change = "remove" | "install" | "icon";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {

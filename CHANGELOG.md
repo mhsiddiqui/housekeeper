@@ -5,6 +5,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- Desktop app: "Change icon…" in an app's details gives its menu entry an image you choose (PNG or SVG, at most
+  512 KiB). Housekeeper copies the app's entry, with the new icon, into `~/.local/share/applications`, which menus read
+  before the app's own, and keeps the image in `~/.local/share/icons/housekeeper`; the app's own files stay as they
+  are. "Restore original icon" moves the copy and the image to the Trash, and removing the app takes them too. The
+  change is reviewed first, runs as you, and is recorded in the history.
+
 ### Changed
 - Desktop app, Install from file: besides dropping a file on the window, "Choose a file…" opens the desktop's own file
   chooser, so an installer can be picked from anywhere on the computer. The list of installer files in Downloads is

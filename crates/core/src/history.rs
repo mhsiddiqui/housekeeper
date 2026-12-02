@@ -54,6 +54,8 @@ pub struct HistoryEntry {
 pub enum Change {
     Remove,
     Install,
+    /// An app's menu icon changed, or put back (D56).
+    Icon,
 }
 
 /// How a whole change ended.

@@ -2,6 +2,7 @@
 
 import { formatSize } from "./library";
 import type {
+  Change,
   ChangeOutcome,
   FilesSummary,
   Fit,
@@ -39,6 +40,8 @@ export function describeStep(step: Step): StepText {
       return { who, text: `Write ${action.path}`, command: null };
     case "install-package-file":
       return { who, text: `${action.tool} installs ${action.file}`, command: commandLine(action.argv) };
+    case "copy-file":
+      return { who, text: `Copy ${action.from} to ${action.to}`, command: null };
   }
 }
 
@@ -105,6 +108,27 @@ export const OUTCOME_TEXT: Record<ChangeOutcome, string> = {
   done: "Done",
   failed: "Failed",
   "not-done": "Not done",
+};
+
+/** What a change is, in a word: Activity's label for a task. */
+export const CHANGE_TEXT: Record<Change, string> = {
+  remove: "Remove",
+  install: "Install",
+  icon: "Icon",
+};
+
+/** A change once made: History's heading for an entry. */
+export const CHANGE_DONE_TEXT: Record<Change, string> = {
+  remove: "Removed",
+  install: "Installed",
+  icon: "Icon changed",
+};
+
+/** A change being made: the toast when it is queued. */
+export const CHANGE_DOING_TEXT: Record<Change, string> = {
+  remove: "Removing",
+  install: "Installing",
+  icon: "Changing the icon of",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

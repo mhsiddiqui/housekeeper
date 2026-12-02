@@ -10,6 +10,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "choose_file",
         "inspect_file",
         "install",
+        "plan_icon",
+        "change_icon",
         "tasks",
         "cancel_task",
         "history",

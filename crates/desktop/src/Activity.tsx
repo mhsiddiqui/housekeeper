@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { errorMessage } from "./api";
-import { formatDateTime, isCancellable, newestTasksFirst, taskStateText } from "./changes";
+import { CHANGE_TEXT, formatDateTime, isCancellable, newestTasksFirst, taskStateText } from "./changes";
 import { StepList } from "./Plan";
 import type { Task, TaskState } from "./types";
 
@@ -74,7 +74,7 @@ export function Activity(props: { tasks: Task[]; error: string | null; onCancel:
                 </span>
                 <div className="grow">
                   <div className="title">
-                    {task.title} <span className="pill">{task.change === "remove" ? "Remove" : "Install"}</span>
+                    {task.title} <span className="pill">{CHANGE_TEXT[task.change]}</span>
                   </div>
                   <div className={`task-state tone-${tone}`}>{taskStateText(task.state)}</div>
                   <div className="desc">

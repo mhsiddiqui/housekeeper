@@ -7,6 +7,7 @@ import type {
   About,
   FileReview,
   HistoryEntry,
+  IconChangeReview,
   RemovalReview,
   Scan,
   SourceReport,
@@ -46,9 +47,12 @@ export function remove(review: number, leftovers: number[]): Promise<Task> {
   return invoke<Task>("remove", { review, leftovers });
 }
 
+/** What a file is chosen for: an installer (any file, from Downloads) or an app's new icon (PNG and SVG images). */
+export type Purpose = "installer" | "icon";
+
 /** Opens the desktop's file chooser; the path of the file picked, or `null` when the user cancels. */
-export function chooseFile(): Promise<string | null> {
-  return invoke<string | null>("choose_file");
+export function chooseFile(purpose: Purpose): Promise<string | null> {
+  return invoke<string | null>("choose_file", { purpose });
 }
 
 /** Reads the installer at `path` (absolute) and plans installing it. */
@@ -59,6 +63,16 @@ export function inspectFile(path: string): Promise<FileReview> {
 /** Queues the reviewed install. */
 export function install(review: number): Promise<Task> {
   return invoke<Task>("install", { review });
+}
+
+/** Plans giving menu entry `launcher` of the item `key` the image at `image`, or its own icon back when `null`. */
+export function planIcon(key: string, launcher: string, image: string | null): Promise<IconChangeReview> {
+  return invoke<IconChangeReview>("plan_icon", { key, launcher, image });
+}
+
+/** Queues the reviewed icon change. */
+export function changeIcon(review: number): Promise<Task> {
+  return invoke<Task>("change_icon", { review });
 }
 
 /** Every change since the app started, oldest first. */

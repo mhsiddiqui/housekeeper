@@ -10,7 +10,7 @@ use crate::host::{FileType, Host};
 use crate::inventory::{Housekeeper, Selection, SourceStatus};
 use crate::leftovers::{self, Leftovers};
 use crate::model::{Package, SourceInfo};
-use crate::remove::{self, RemovalPlan};
+use crate::remove::{self, Action, Actor, RemovalPlan, Step};
 
 /// What a query names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,7 +174,7 @@ impl Housekeeper {
                 });
 
         let removal = match remove::plan(source.as_ref(), &self.host, &package, &scan.packages, &mut warnings) {
-            Ok(plan) => Some(plan),
+            Ok(plan) => Some(self.with_made_for_launchers(plan, &package)),
             Err(error) => {
                 warnings.push(format!(
                     "could not plan the removal of {} from {}: {error}",
@@ -196,6 +196,27 @@ impl Housekeeper {
             leftovers,
             warnings,
         }))
+    }
+
+    /// `plan` with the files Housekeeper made for the package's launchers (a copy of its menu entry with another icon,
+    /// and that icon, D56) moved to the Trash after its own steps, unless a step takes them already. A plan with no steps
+    /// stays as it is: nothing removes the app, so its menu entry stays too.
+    fn with_made_for_launchers(&self, mut plan: RemovalPlan, package: &Package) -> RemovalPlan {
+        if plan.steps.is_empty() {
+            return plan;
+        }
+        for launcher in &package.launchers {
+            for path in self.platform.made_for_launcher(&self.host, launcher) {
+                let taken = plan
+                    .steps
+                    .iter()
+                    .any(|step| matches!(&step.action, Action::Trash { path: trashed } if *trashed == path));
+                if !taken {
+                    plan.steps.push(Step::trash(Actor::User, path));
+                }
+            }
+        }
+        plan
     }
 }
 

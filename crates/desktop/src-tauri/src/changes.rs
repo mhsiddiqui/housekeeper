@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
-use housekeeper_core::{Cancel, Details, Event, Housekeeper, Inspection, Leftover, LockHolder};
+use housekeeper_core::{Cancel, Details, Event, Housekeeper, IconReview, Inspection, Leftover, LockHolder};
 use serde::Serialize;
 
 /// How many reviews are kept; the oldest is forgotten first. A forgotten review has to be made again.
@@ -17,6 +17,7 @@ const KEPT_REVIEWS: usize = 32;
 pub enum Reviewed {
     Removal(Box<Details>),
     Install(Box<Inspection>),
+    Icon(Box<IconReview>),
 }
 
 /// Reviews waiting to be carried out, by number.
@@ -132,6 +133,7 @@ impl Changes {
                 inspection.path.display().to_string(),
                 inspection.display_name(),
             ),
+            Reviewed::Icon(review) => (Change::Icon, review.item.clone(), review.title.clone()),
         };
         let cancel = Cancel::default();
         let task = {
@@ -210,6 +212,7 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
         let checked = match &work.reviewed {
             Reviewed::Removal(details) => housekeeper.still_as_reviewed(details),
             Reviewed::Install(inspection) => housekeeper.still_as_inspected(inspection),
+            Reviewed::Icon(review) => housekeeper.icon_still_as_reviewed(review),
         };
         if let Err(reason) = checked {
             tell(work.id, &|task| {
@@ -227,6 +230,7 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
         let recorded = match &work.reviewed {
             Reviewed::Removal(details) => housekeeper.remove(details, &work.leftovers, &work.cancel, &events),
             Reviewed::Install(inspection) => housekeeper.install(inspection, &work.cancel, &events),
+            Reviewed::Icon(review) => housekeeper.change_icon(review, &work.cancel, &events),
         };
         tell(work.id, &|task| {
             task.state = TaskState::Finished {

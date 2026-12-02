@@ -192,6 +192,7 @@ pub fn step_text(step: &Step) -> String {
         Action::Trash { path } => format!("move {} to the Trash", path.display()),
         Action::Move { from, to } => format!("move {} to {}", from.display(), to.display()),
         Action::WriteFile { path, .. } => format!("write {}", path.display()),
+        Action::CopyFile { from, to, .. } => format!("copy {} to {}", from.display(), to.display()),
     };
     format!("{by}: {what}")
 }

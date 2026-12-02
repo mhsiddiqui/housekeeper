@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use housekeeper_core::{
-    Host, Launcher, LeftoverKind, Metainfo, PackageInstall, PackageLock, PackageRemoval, Platform, Recognised,
-    RootHelper, ScanContext, Source, SourceError, SourceKind, SystemInfo, path_dirs,
+    Host, IconChoice, IconPlan, Launcher, LeftoverKind, Metainfo, PackageInstall, PackageLock, PackageRemoval,
+    Platform, Recognised, RootHelper, ScanContext, Source, SourceError, SourceKind, SystemInfo, path_dirs,
 };
 
 use crate::distro::Distro;
@@ -221,6 +221,16 @@ impl Platform for LinuxPlatform {
     /// In `hicolor` (the user's, then each XDG data directory's), then `/usr/share/pixmaps`.
     fn icon_file(&self, host: &Host, name: &str) -> Option<PathBuf> {
         icons::icon_file(host, name)
+    }
+
+    /// A copy of the app's menu entry in `~/.local/share/applications`, naming the image copied into
+    /// `~/.local/share/icons/housekeeper` (D56).
+    fn icon_plan(&self, host: &Host, launcher: &Launcher, choice: &IconChoice) -> Option<IconPlan> {
+        Some(desktop::icon_plan(host, launcher, choice))
+    }
+
+    fn made_for_launcher(&self, host: &Host, launcher: &Launcher) -> Vec<PathBuf> {
+        desktop::made_for_launcher(host, launcher)
     }
 }
 

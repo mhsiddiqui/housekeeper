@@ -10,7 +10,7 @@ import {
   REASON_LABELS,
 } from "./library";
 import { CodeSpans, SmallIcon, SourceBadge, Tile } from "./parts";
-import type { AppGroup, Package, SourceInfo } from "./types";
+import type { AppGroup, Launcher, Package, SourceInfo } from "./types";
 
 interface Props {
   /** The package to show; kept while closing so the drawer slides out with it. */
@@ -23,11 +23,13 @@ interface Props {
   onClose: () => void;
   /** Opens the removal review for the package shown. */
   onRemove: (key: string) => void;
+  /** Opens the review of a new icon for `launcher` of the package shown, or of its own put back. */
+  onIcon: (launcher: Launcher, restore: boolean) => void;
   /** A dialog over the drawer is open. */
   blocked: boolean;
 }
 
-export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, blocked }: Props) {
+export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, onIcon, blocked }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const key = pkg ? packageKey(pkg) : null;
   useEffect(() => {
@@ -91,6 +93,7 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
               <Details pkg={pkg} source={sourceOf(pkg.source)} />
             </div>
             <div className="drawer-foot">
+              <IconButtons pkg={pkg} onIcon={onIcon} />
               <button type="button" className="btn danger" onClick={() => onRemove(packageKey(pkg))}>
                 Remove…
               </button>
@@ -98,6 +101,27 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
           </>
         )}
       </div>
+    </>
+  );
+}
+
+/**
+ * Changing the icon of the app's menu entry, the first one menus show. Putting its own back is offered when a user's
+ * copy of the entry hides another, as Housekeeper's copy does; the review says whether it is Housekeeper's.
+ */
+function IconButtons({ pkg, onIcon }: { pkg: Package; onIcon: (launcher: Launcher, restore: boolean) => void }) {
+  const launcher = pkg.launchers.find((candidate) => !candidate.hidden);
+  if (!launcher) return null;
+  return (
+    <>
+      <button type="button" className="btn" onClick={() => onIcon(launcher, false)}>
+        Change icon…
+      </button>
+      {(launcher.shadows?.length ?? 0) > 0 && (
+        <button type="button" className="btn" onClick={() => onIcon(launcher, true)}>
+          Restore original icon
+        </button>
+      )}
     </>
   );
 }

@@ -38,7 +38,7 @@ pub use helper::{
     HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageInstall, PackageRemoval, RootHelper, carry_out,
 };
 pub use host::{Entry, FileType, Host};
-pub use icon::{ICON_LIMIT, Icon};
+pub use icon::{ICON_LIMIT, Icon, IconChoice, IconPlan, IconReview};
 pub use inspect::{FilePackage, Fit, FormatInfo, InspectError, Inspection, Recognised};
 pub use install::{FileInstaller, InstallFile, InstallPlan, InstallSimulation, InstallSimulator};
 pub use inventory::{Housekeeper, Scan, Selection, SourceReport, SourceStatus};

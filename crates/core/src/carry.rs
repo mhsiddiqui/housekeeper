@@ -1,6 +1,7 @@
-//! Carrying out a reviewed change (decisions D37, D41, D44, D47): a removal (plan 4.5) or an install from a file (5.5).
-//! The plan's steps run in order as one job of the operation queue, as the user or through the root helper; a removal
-//! then moves the leftovers the user chose to the Trash; one history entry records how it went.
+//! Carrying out a reviewed change (decisions D37, D41, D44, D47, D56): a removal (plan 4.5), an install from a file
+//! (5.5) or a new icon for an app's menu entry. The plan's steps run in order as one job of the operation queue, as
+//! the user or through the root helper; a removal then moves the leftovers the user chose to the Trash; one history
+//! entry records how it went.
 
 use std::io;
 use std::path::Path;
@@ -8,6 +9,7 @@ use std::path::Path;
 use crate::command::Cmd;
 use crate::helper::{HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, STEP_TIMEOUT};
 use crate::history::{Change, ChangeOutcome, HistoryEntry, StepOutcome, StepRecord, record, unix_now};
+use crate::icon::{IconChoice, IconReview};
 use crate::inspect::Inspection;
 use crate::inventory::Housekeeper;
 use crate::leftovers::Leftover;
@@ -73,6 +75,19 @@ impl Housekeeper {
         Ok(())
     }
 
+    /// Whether `reviewed` still describes the app and its menu entry (D37): planning the icon change again, from a
+    /// fresh scan, gives the same plan, so the entry, the image (whose checksum names its copy) and what is in the way
+    /// are as they were. `Err` says what changed.
+    pub fn icon_still_as_reviewed(&self, reviewed: &IconReview) -> Result<(), String> {
+        let now = self.plan_icon(&reviewed.item, &reviewed.launcher.id, reviewed.choice.clone())?;
+        if now.plan != reviewed.plan {
+            return Err(
+                "planning the icon change again gives a different plan (the menu entry or the image changed)".into(),
+            );
+        }
+        Ok(())
+    }
+
     /// Carries out `reviewed`'s removal plan, then moves `leftovers` (the folders the user chose) to the Trash, and
     /// records the outcome in the history. Steps run in order and stop at the first that fails; leftovers go only when
     /// every step was done. The change waits in the operation queue while its backend's lock is held; `cancel` stops it
@@ -133,6 +148,31 @@ impl Housekeeper {
             item: format!("{source}:{}", reviewed.package_name()),
             title: reviewed.display_name(),
             file: Some(reviewed.path.clone()),
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(entry, job, reviewed.refusal(), cancel, events)
+    }
+
+    /// Carries out `reviewed`'s icon change and records the outcome in the history (D56). Steps run in order, as the
+    /// user, and stop at the first that fails. A blocked or empty plan is not carried out.
+    pub fn change_icon(&self, reviewed: &IconReview, cancel: &Cancel, events: &(dyn Fn(Event) + Sync)) -> Recorded {
+        let job = ChangeJob {
+            housekeeper: self,
+            backend: "launchers".to_string(),
+            steps: &reviewed.plan.steps,
+            sha256: None,
+            leftovers: &[],
+        };
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Icon,
+            item: reviewed.item.clone(),
+            title: reviewed.title.clone(),
+            file: match &reviewed.choice {
+                IconChoice::Image { path } => Some(path.clone()),
+                IconChoice::Original => None,
+            },
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -216,6 +256,7 @@ impl Housekeeper {
                 },
             },
             (Actor::User, Action::Move { from, to }) => self.move_file(from, to),
+            (Actor::User, Action::CopyFile { from, to, sha256 }) => self.copy_file(from, to, sha256),
             (Actor::User, Action::WriteFile { path, contents }) => {
                 match self.host.create_new(path, contents.as_bytes()) {
                     Ok(true) => StepOutcome::Done,
@@ -228,9 +269,11 @@ impl Housekeeper {
             (Actor::Helper, Action::Run { .. }) => StepOutcome::Failed {
                 reason: "the root helper does not run commands it is given".into(),
             },
-            (Actor::Helper, Action::Move { .. } | Action::WriteFile { .. }) => StepOutcome::Failed {
-                reason: "the root helper does not move or write files it is told to".into(),
-            },
+            (Actor::Helper, Action::Move { .. } | Action::WriteFile { .. } | Action::CopyFile { .. }) => {
+                StepOutcome::Failed {
+                    reason: "the root helper does not move, copy or write files it is told to".into(),
+                }
+            }
         }
     }
 
@@ -253,6 +296,32 @@ impl Housekeeper {
             Err(e) => StepOutcome::Failed {
                 reason: SourceError::io(from, e).to_string(),
             },
+        }
+    }
+
+    /// Copies `from` to `to`, making `to`'s folder, unless something is at `to` already. The copy must have the checksum
+    /// `sha256`; otherwise it is removed again.
+    fn copy_file(&self, from: &Path, to: &Path, sha256: &str) -> StepOutcome {
+        if self.host.symlink_metadata(to).is_some() {
+            return StepOutcome::Failed {
+                reason: format!("{} is there already", to.display()),
+            };
+        }
+        if let Some(Err(e)) = to.parent().map(|dir| self.host.create_dir_all(dir)) {
+            return StepOutcome::Failed { reason: e.to_string() };
+        }
+        match self.host.copy_new(from, to) {
+            Ok(copied) if copied == sha256 => StepOutcome::Done,
+            Ok(copied) => {
+                let _ = self.host.remove_file(to);
+                StepOutcome::Failed {
+                    reason: format!(
+                        "{} changed since the plan was made: its SHA-256 checksum is {copied}, not {sha256}",
+                        from.display()
+                    ),
+                }
+            }
+            Err(e) => StepOutcome::Failed { reason: e.to_string() },
         }
     }
 
@@ -618,5 +687,55 @@ mod tests {
             "a file already there is kept"
         );
         assert!(helper.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_icon_change_copies_only_the_image_reviewed_and_is_recorded() {
+        let fixture = Fixture::new();
+        fixture.file(&home("Pictures/logo.png"), "PNG logo");
+        let (hk, _) = housekeeper_removing(&fixture, vec![], FakeRunner::new(), done());
+        let host = fixture.host(FakeRunner::new());
+        let sha256 = host.sha256(home("Pictures/logo.png")).unwrap();
+        let copy = home(".local/share/icons/housekeeper/app/logo.png");
+        let entry = home(".local/share/applications/app.desktop");
+        let review = |sha256: &str| IconReview {
+            item: "stub:app".into(),
+            title: "App".into(),
+            launcher: crate::model::Launcher {
+                id: "app.desktop".into(),
+                name: "App".into(),
+                icon: Some("app".into()),
+                path: "/usr/share/applications/app.desktop".into(),
+                shadows: Vec::new(),
+                program: None,
+                hidden: false,
+            },
+            choice: IconChoice::Image {
+                path: home("Pictures/logo.png").into(),
+            },
+            plan: crate::icon::IconPlan {
+                steps: vec![
+                    Step::copy_file(Actor::User, home("Pictures/logo.png"), &copy, sha256),
+                    Step::write_file(Actor::User, &entry, "[Desktop Entry]\n"),
+                ],
+                ..Default::default()
+            },
+        };
+
+        let changed_since = hk.change_icon(&review(&"0".repeat(64)), &Cancel::default(), &|_| {});
+        assert!(
+            matches!(outcomes(&changed_since)[0], StepOutcome::Failed { reason } if reason.contains("changed since")),
+            "{changed_since:?}"
+        );
+        assert!(!host.exists(&copy), "a copy that is not the image reviewed is removed");
+        assert!(!host.exists(&entry));
+
+        let changed = hk.change_icon(&review(&sha256), &Cancel::default(), &|_| {});
+        assert_eq!(outcomes(&changed), [&StepOutcome::Done, &StepOutcome::Done]);
+        assert_eq!(host.read_to_string(&copy).unwrap(), "PNG logo");
+        assert_eq!(
+            (changed.entry.change, changed.entry.outcome),
+            (Change::Icon, ChangeOutcome::Done)
+        );
     }
 }
