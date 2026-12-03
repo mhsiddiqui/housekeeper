@@ -4,8 +4,8 @@ use std::io::{self, Write};
 
 use housekeeper_core::history::{HistoryEntry, StepOutcome};
 use housekeeper_core::{
-    Action, Actor, Details, FilesFrom, Leftover, LeftoverKind, Leftovers, Package, PackageKind, RemovalPlan, Shared,
-    Step, Tier,
+    Action, Actor, Details, FilesFrom, HoldReview, Leftover, LeftoverKind, Leftovers, Package, PackageKind,
+    RemovalPlan, Shared, Step, Tier,
 };
 
 use crate::table::{Table, human_size};
@@ -52,6 +52,9 @@ pub fn render(details: &Details, all_files: bool, out: &mut impl Write) -> io::R
     }
     if let Some(why) = &package.protected {
         line("Protected", &format!("yes: {why}"))?;
+    }
+    if let Some(how) = &package.held {
+        line("Held", &format!("yes: {how}"))?;
     }
     if !package.commands.is_empty() {
         line("Commands", &package.commands.join(", "))?;
@@ -165,6 +168,35 @@ pub fn render_removal(details: &Details, dry_run: bool, out: &mut impl Write) ->
     Ok(())
 }
 
+/// `housekeeper hold` and `unhold`: the item, whether and how it is held now, and the plan; with `dry_run` it ends by
+/// saying nothing was changed.
+pub fn render_hold(review: &HoldReview, dry_run: bool, out: &mut impl Write) -> io::Result<()> {
+    let package = &review.package;
+    writeln!(out, "{}", package.display_name())?;
+    writeln!(out, "{}", package.key())?;
+    writeln!(out)?;
+    if let Some(version) = &package.version {
+        labelled(out, "Version", version)?;
+    }
+    labelled(out, "Held", package.held.as_deref().unwrap_or("no"))?;
+    let plan = &review.plan;
+    let lines = plan
+        .steps
+        .iter()
+        .map(step_text)
+        .chain(plan.cautions.iter().map(|caution| format!("note: {caution}")))
+        .chain(plan.blockers.iter().map(|blocker| format!("blocked: {blocker}")));
+    let title = if review.hold { "Hold" } else { "Release" };
+    for (n, text) in lines.enumerate() {
+        labelled(out, if n == 0 { title } else { "" }, &text)?;
+    }
+    if dry_run {
+        writeln!(out)?;
+        writeln!(out, "Nothing was changed: this is a dry run.")?;
+    }
+    Ok(())
+}
+
 /// How each step of a removal or an install went.
 pub fn render_outcome(entry: &HistoryEntry, out: &mut impl Write) -> io::Result<()> {
     writeln!(out)?;
@@ -190,7 +222,8 @@ pub fn step_text(step: &Step) -> String {
         | Action::RemovePackages { argv, .. }
         | Action::InstallPackageFile { argv, .. }
         | Action::UpgradePackages { argv, .. }
-        | Action::UpgradeSystem { argv, .. } => command_line(argv),
+        | Action::UpgradeSystem { argv, .. }
+        | Action::HoldPackage { argv, .. } => command_line(argv),
         Action::Trash { path } => format!("move {} to the Trash", path.display()),
         Action::Move { from, to } => format!("move {} to {}", from.display(), to.display()),
         Action::WriteFile { path, .. } => format!("write {}", path.display()),

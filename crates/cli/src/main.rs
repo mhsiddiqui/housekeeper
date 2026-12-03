@@ -176,6 +176,32 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Hold one installed item at the version it has, with its package manager's own holds (apt-mark, dnf
+    /// versionlock, zypper locks, snap refresh holds, Flatpak masks, Homebrew pins), so updates leave it out. Shows the
+    /// plan, asks, checks again, then holds it; system packages and snaps through Housekeeper's root helper. Exits 0
+    /// when it was held (with `--dry-run`: after showing the plan), 1 when the name matches several items, 2 when
+    /// nothing matches, 3 when nothing was changed (blocked, declined, changed since it was planned), 4 when a step
+    /// failed.
+    Hold(HoldArgs),
+    /// Release an item's hold, so updates include it again. Exit codes as for `hold`.
+    Unhold(HoldArgs),
+}
+
+/// What `hold` and `unhold` take.
+#[derive(clap::Args)]
+struct HoldArgs {
+    /// `source:id` from `list --json` or `show` (`dpkg:firefox`), or a name or title.
+    #[arg(value_name = "ID_OR_NAME")]
+    query: String,
+    /// Plan only: show the command, and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Go ahead without asking first.
+    #[arg(long, short = 'y')]
+    yes: bool,
+    /// Print JSON instead of text: the plan with `--dry-run`, otherwise what was done (as the history keeps it).
+    #[arg(long)]
+    json: bool,
 }
 
 fn main() -> Result<ExitCode> {
@@ -236,12 +262,60 @@ fn main() -> Result<ExitCode> {
             let options = UpdateOptions { dry_run, yes, json };
             update(&housekeeper, &choice, &options, &mut out)
         }
+        Command::Hold(args) => hold(&housekeeper, &args, true, &mut out),
+        Command::Unhold(args) => hold(&housekeeper, &args, false, &mut out),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
         Err(error) if is_broken_pipe(&error) => Ok(ExitCode::SUCCESS),
         other => other,
     }
+}
+
+/// Plans holding (`hold`) or releasing the item, shows the plan, asks, checks again (D37), and carries it out. Exit
+/// codes as `hold` documents.
+fn hold(housekeeper: &Housekeeper, args: &HoldArgs, hold: bool, out: &mut impl Write) -> Result<ExitCode> {
+    let name = if hold { "hold" } else { "unhold" };
+    let command = if args.dry_run {
+        format!("{name} --dry-run")
+    } else {
+        name.to_string()
+    };
+    lookup(housekeeper, &args.query, &command, args.json, out, |details, out| {
+        let review = housekeeper.plan_hold(&details.package, hold);
+        if args.json && args.dry_run {
+            serde_json::to_writer_pretty(&mut *out, &review)?;
+            writeln!(out)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if !args.json {
+            show::render_hold(&review, args.dry_run, out)?;
+        }
+        if args.dry_run {
+            return Ok(ExitCode::SUCCESS);
+        }
+        let not_done = ExitCode::from(3);
+        let title = review.package.display_name().to_string();
+        let (doing, done, question) = if hold {
+            ("hold", "held", format!("Hold {title}?"))
+        } else {
+            ("release", "released", format!("Release {title}?"))
+        };
+        if let Some(why) = review.refusal() {
+            eprintln!("housekeeper: {title} is not {done}: {why}. Nothing was changed.");
+            return Ok(not_done);
+        }
+        if !args.yes && !confirm(&format!("{doing} {title}"), &question)? {
+            return Ok(not_done);
+        }
+        if let Err(change) = housekeeper.hold_still_as_reviewed(&review) {
+            eprintln!("housekeeper: {title} changed since it was planned ({change}). Nothing was changed.");
+            return Ok(not_done);
+        }
+        let doing_title = if hold { "Holding" } else { "Releasing" };
+        let recorded = housekeeper.hold(&review, &Cancel::default(), &progress(format!("{doing_title} {title}")));
+        finish(&recorded, args.json, out)
+    })
 }
 
 fn is_broken_pipe(error: &anyhow::Error) -> bool {

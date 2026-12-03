@@ -249,6 +249,12 @@ did not show, or, for a whole-system update the user saw simulated, install anyt
 command it builds itself. Each source's update is one `update` entry in the history, with each package's version
 before and after (`HistoryEntry::versions`).
 
+Holds are each tool's own (D60). The scan reads them after each source's inventory: an updater that offers `Holds`
+says which packages its tool holds and how, and `Package::held` carries it. Planning updates reads them too, leaves
+held packages out of "all" and blocks a plan that names one. `housekeeper hold` and `unhold` find the item, ask its
+updater's `Holds::plan` for a `HoldPlan` (a `HoldPackage` step for the root helper's `hold-package`, or `Run` steps as
+the user for Flatpak and Homebrew), and carry it out like a removal, as one queue job recorded in the history.
+
 ### The desktop app
 
 The desktop app (`crates/desktop`, D50) is a front end like the CLI: its Rust backend calls core and the platform

@@ -700,6 +700,10 @@ old-mailer\told-mailer\trc \t\tlibc6 (>= 2.17), mail-transport-agent\t
                         "dpkg-query --show --showformat=${binary:Package}\\t${Architecture}\\n init",
                         "init\tamd64\n",
                     )
+                    .respond(
+                        "dpkg-query --show --showformat=${binary:Package}\\t${db:Status-Want}\\n",
+                        "",
+                    )
             })
             .unwrap();
             let plan = inspection.install.unwrap();

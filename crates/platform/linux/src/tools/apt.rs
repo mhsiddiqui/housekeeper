@@ -3,9 +3,10 @@
 use std::path::Path;
 
 use housekeeper_core::{
-    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Output, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover,
-    Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
+    InstallSimulator, LockHolder, Output, Package, PackageHold, PackageInstall, PackageLock, PackageRemoval,
+    PackageUpgrade, RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan,
+    UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
@@ -53,6 +54,10 @@ impl PackageTool for Apt {
     }
 
     fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        Some(self)
+    }
+
+    fn package_hold(&self) -> Option<&dyn PackageHold> {
         Some(self)
     }
 }
@@ -110,6 +115,41 @@ impl Updater for Apt {
     fn in_update_all(&self) -> bool {
         true
     }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
+}
+
+/// apt's holds are dpkg's selection state `hold`, which `apt-mark hold` sets and every apt front end honours (D60).
+impl Holds for Apt {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        let cmd = Cmd::new("dpkg-query").args(["--show", "--showformat=${binary:Package}\\t${db:Status-Want}\\n"]);
+        let listing = host.run_ok(&cmd)?;
+        Ok(listing
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(id, want)| *want == "hold" && installed.iter().any(|package| package.id == *id))
+            .map(|(id, _)| (id.to_string(), "held with apt-mark".to_string()))
+            .collect())
+    }
+
+    fn plan(&self, _: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        let argv = apt_mark(&package.id, hold);
+        Ok(HoldPlan::new(vec![Step::hold_package("apt", &package.id, hold, argv)]))
+    }
+}
+
+/// `apt-mark hold` or `unhold`, through the root helper.
+impl PackageHold for Apt {
+    fn hold_command(&self, _: &Host, package: &str, hold: bool) -> Option<Vec<String>> {
+        Some(apt_mark(package, hold))
+    }
+}
+
+fn apt_mark(package: &str, hold: bool) -> Vec<String> {
+    let verb = if hold { "hold" } else { "unhold" };
+    command_for(&["apt-mark", verb], &[package.to_string()])
 }
 
 /// The root helper refreshes the system's lists (`apt-get update`), asks apt what the update takes against them, and
@@ -837,6 +877,30 @@ mod tests {
                  2. shim-signed:amd64 Depends grub2-common (>= 2.04-1ubuntu24)",
                 "Error, pkgProblemResolver::Resolve generated breaks."
             ]
+        );
+    }
+
+    #[test]
+    fn a_package_dpkg_selects_to_hold_is_held_with_apt_mark() {
+        let runner = FakeRunner::new().respond(
+            "dpkg-query --show --showformat=${binary:Package}\\t${db:Status-Want}\\n",
+            "vim\thold\nlibc6:amd64\tinstall\ncurl\thold\n",
+        );
+        let host = Fixture::new().host(runner);
+        let installed = [at_version("vim", "2:9.1-1"), at_version("libc6:amd64", "2.41-12")];
+        assert_eq!(
+            Holds::held(&Apt, &host, &installed).unwrap(),
+            [("vim".to_string(), "held with apt-mark".to_string())],
+            "a held package that is not installed is left out"
+        );
+        assert_eq!(
+            Holds::plan(&Apt, &host, &installed[0], false).unwrap().steps,
+            [Step::hold_package(
+                "apt",
+                "vim",
+                false,
+                vec!["apt-mark".into(), "unhold".into(), "vim".into()]
+            )]
         );
     }
 }

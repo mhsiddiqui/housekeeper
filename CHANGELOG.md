@@ -26,6 +26,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   root helper refreshes the repository data, asks the package manager again what the update takes, and stops, installing
   nothing, if it would now remove a package the plan did not show (or, on Arch, bring anything else). Each source's
   update is recorded in `housekeeper history` with each package's version before and after.
+- `housekeeper hold <name>` and `unhold <name>` keep an item at its version, or release it, with its package
+  manager's own hold (`apt-mark`, `dnf versionlock`, `zypper addlock`, `snap refresh --hold`, `flatpak mask`,
+  `brew pin`), so every updater respects it. `housekeeper show` says whether and how an item is held, including holds
+  made outside Housekeeper; `update --all` leaves held items out, and naming one to `update` is refused until it is
+  released. On Arch, `IgnorePkg` in `pacman.conf` is shown but not changed.
 
 ## 0.4.3 (2026-12-02)
 

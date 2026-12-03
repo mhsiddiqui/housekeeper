@@ -64,6 +64,10 @@ pub enum Change {
     Icon,
     /// One source's packages updated (D59).
     Update,
+    /// A package held at its version with its tool's own holds (D60).
+    Hold,
+    /// A package's hold released (D60).
+    Unhold,
 }
 
 /// How a whole change ended.

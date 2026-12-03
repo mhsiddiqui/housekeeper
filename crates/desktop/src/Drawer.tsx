@@ -90,6 +90,11 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
                   <b>Protected.</b> {pkg.protected}
                 </div>
               )}
+              {pkg.held && (
+                <div className="callout info">
+                  <b>Held.</b> Updates leave it at its version: {pkg.held}.
+                </div>
+              )}
               <Details pkg={pkg} source={sourceOf(pkg.source)} />
             </div>
             <div className="drawer-foot">

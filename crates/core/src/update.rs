@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::history::unix_now;
+use crate::hold::Holds;
 use crate::host::Host;
 use crate::inventory::Housekeeper;
 use crate::model::{Availability, Package, SourceId, SourceInfo};
@@ -41,6 +42,11 @@ pub trait Updater: Send + Sync {
     /// package back (D58, D60). Updates of the others are installed only when named.
     fn in_update_all(&self) -> bool {
         false
+    }
+
+    /// Which packages the source's tool holds, and how to hold or release one (D60), for tools that keep holds.
+    fn holds(&self) -> Option<&dyn Holds> {
+        None
     }
 }
 

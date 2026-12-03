@@ -2,11 +2,12 @@
 
 use std::path::Path;
 
-use housekeeper_core::text::key_values;
+use housekeeper_core::text::{key_values, wildcard_match};
 use housekeeper_core::{
-    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, Simulation,
-    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
+    InstallSimulator, LockHolder, Package, PackageHold, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade,
+    RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
+    UpgradeTo, VersionChange,
 };
 
 use super::{
@@ -58,6 +59,10 @@ impl PackageTool for Zypper {
     }
 
     fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        Some(self)
+    }
+
+    fn package_hold(&self) -> Option<&dyn PackageHold> {
         Some(self)
     }
 }
@@ -138,6 +143,78 @@ impl Updater for Zypper {
     fn in_update_all(&self) -> bool {
         true
     }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
+}
+
+/// zypper's locks, which anyone may read.
+const LOCKS: &str = "/etc/zypp/locks";
+
+/// zypper's holds are package locks (`zypper addlock`, D60): blocks of `key: value` lines in `/etc/zypp/locks`, one
+/// per lock, whose `solvable_name` may be a pattern (`libz*`).
+impl Holds for Zypper {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        let patterns = locked(&host.read_optional(LOCKS)?.unwrap_or_default());
+        Ok(installed
+            .iter()
+            .filter(|package| patterns.iter().any(|pattern| wildcard_match(pattern, &package.name)))
+            .map(|package| (package.id.clone(), format!("locked in {LOCKS}")))
+            .collect())
+    }
+
+    /// `zypper addlock <name>`, or `removelock` of the lock naming it. A lock by a pattern that covers other packages
+    /// too is left to the user, who can see what else it covers.
+    fn plan(&self, host: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        if !hold {
+            let patterns = locked(&host.read_optional(LOCKS)?.unwrap_or_default());
+            if let Some(pattern) = patterns
+                .iter()
+                .find(|pattern| **pattern != package.name && wildcard_match(pattern, &package.name))
+            {
+                return Ok(HoldPlan::blocked(format!(
+                    "it is locked by the pattern {pattern}, which may cover other packages too; remove that lock \
+                     with `zypper removelock` yourself"
+                )));
+            }
+        }
+        let argv = lock_command(&package.name, hold);
+        Ok(HoldPlan::new(vec![Step::hold_package(
+            "zypper",
+            &package.name,
+            hold,
+            argv,
+        )]))
+    }
+}
+
+/// `zypper addlock` or `removelock`, through the root helper.
+impl PackageHold for Zypper {
+    fn hold_command(&self, _: &Host, package: &str, hold: bool) -> Option<Vec<String>> {
+        Some(lock_command(package, hold))
+    }
+}
+
+fn lock_command(package: &str, hold: bool) -> Vec<String> {
+    let verb = if hold { "addlock" } else { "removelock" };
+    command_for(&["zypper", "--non-interactive", verb], &[package.to_string()])
+}
+
+/// The `solvable_name`s of the package locks in zypper's locks file (a lock without a `type` is a package's).
+fn locked(locks: &str) -> Vec<String> {
+    locks
+        .split("\n\n")
+        .filter_map(|block| {
+            let field = |key: &str| {
+                block
+                    .lines()
+                    .find_map(|line| line.strip_prefix(key)?.strip_prefix(':').map(str::trim))
+            };
+            let package = field("type").is_none_or(|kind| kind == "package");
+            field("solvable_name").filter(|_| package).map(str::to_string)
+        })
+        .collect()
 }
 
 /// The root helper refreshes the repositories, asks zypper what the update takes (`--dry-run`), and updates the
@@ -501,5 +578,37 @@ by nearly all programs.</description><license/><source url="http://download.open
             "packages only, not patterns"
         );
         assert_eq!(simulation.removes, ["glibc-extra-2.44-4.1.x86_64"]);
+    }
+
+    #[test]
+    fn zypper_locks_are_holds_and_a_lock_by_pattern_is_left_to_the_user() {
+        let fixture = Fixture::new();
+        // `zypper addlock curl` and `zypper addlock 'libz*'` on Tumbleweed, and a lock of a pattern (not a package).
+        fixture.file(
+            "/etc/zypp/locks",
+            "\ntype: package\nmatch_type: glob\ncase_sensitive: on\nsolvable_name: curl\n\n\n\
+             type: package\nmatch_type: glob\ncase_sensitive: on\nsolvable_name: libz*\n\n\
+             type: pattern\nsolvable_name: devel_basis\n",
+        );
+        let installed = [
+            rpm("curl", "8.23.0-3.1", "x86_64"),
+            rpm("libzstd1", "1.5.7-1.1", "x86_64"),
+            rpm("devel_basis", "1-1", "noarch"),
+        ];
+        let host = fixture.host(FakeRunner::new());
+        let held: Vec<String> = Holds::held(&Zypper, &host, &installed)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(held, [installed[0].id.clone(), installed[1].id.clone()]);
+
+        let release = Holds::plan(&Zypper, &host, &installed[0], false).unwrap();
+        let Action::HoldPackage { argv, .. } = &release.steps[0].action else {
+            panic!("{release:?}");
+        };
+        assert_eq!(argv.join(" "), "zypper --non-interactive removelock curl");
+        let by_pattern = Holds::plan(&Zypper, &host, &installed[1], false).unwrap();
+        assert!(by_pattern.blockers[0].contains("libz*"), "{by_pattern:?}");
     }
 }

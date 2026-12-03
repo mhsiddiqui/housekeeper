@@ -9,6 +9,7 @@ use std::path::Path;
 use crate::command::Cmd;
 use crate::helper::{HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, STEP_TIMEOUT};
 use crate::history::{Change, ChangeOutcome, HistoryEntry, StepOutcome, StepRecord, record, unix_now};
+use crate::hold::HoldReview;
 use crate::icon::{IconChoice, IconReview};
 use crate::inspect::Inspection;
 use crate::inventory::Housekeeper;
@@ -229,6 +230,33 @@ impl Housekeeper {
         self.carry(entry, job, refusal, cancel, events)
     }
 
+    /// Holds or releases a package as `reviewed` plans (D60) and records the outcome in the history. Steps run in
+    /// order and stop at the first that fails, waiting in the operation queue while the tool's lock is held; `cancel`
+    /// stops it before it starts. A blocked or empty plan is not carried out.
+    pub fn hold(&self, reviewed: &HoldReview, cancel: &Cancel, events: &(dyn Fn(Event) + Sync)) -> Recorded {
+        let package = &reviewed.package;
+        let steps = &reviewed.plan.steps;
+        let job = ChangeJob {
+            housekeeper: self,
+            backend: backend(steps).unwrap_or(package.source.as_str()).to_string(),
+            steps,
+            sha256: None,
+            reviewed: None,
+            leftovers: &[],
+        };
+        let entry = HistoryEntry {
+            at: 0,
+            change: if reviewed.hold { Change::Hold } else { Change::Unhold },
+            item: package.key(),
+            title: package.display_name().to_string(),
+            file: None,
+            versions: Vec::new(),
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(entry, job, reviewed.refusal(), cancel, events)
+    }
+
     /// Runs `job` through the operation queue, unless `refusal` says why not, and records how it went in `entry`,
     /// which is then added to the history.
     fn carry(
@@ -338,6 +366,16 @@ impl Housekeeper {
                 removes: reviewed
                     .map(|simulation| simulation.removes.clone())
                     .unwrap_or_default(),
+            }),
+            (
+                _,
+                Action::HoldPackage {
+                    tool, package, hold, ..
+                },
+            ) => self.ask_helper(HelperOperation::HoldPackage {
+                tool: tool.clone(),
+                package: package.clone(),
+                hold: *hold,
             }),
         }
     }
@@ -486,7 +524,8 @@ fn backend(steps: &[Step]) -> Option<&str> {
         Action::RemovePackages { tool, .. }
         | Action::InstallPackageFile { tool, .. }
         | Action::UpgradePackages { tool, .. }
-        | Action::UpgradeSystem { tool, .. } => Some(tool.as_str()),
+        | Action::UpgradeSystem { tool, .. }
+        | Action::HoldPackage { tool, .. } => Some(tool.as_str()),
         _ => None,
     })
 }

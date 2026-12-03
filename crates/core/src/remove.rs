@@ -254,6 +254,20 @@ impl Step {
             },
         }
     }
+
+    /// Holds `package` at the version it has (`hold`) or releases it, through the package tool `tool`, which `argv`
+    /// runs. Always the root helper (D60).
+    pub fn hold_package(tool: &str, package: &str, hold: bool, argv: Vec<String>) -> Self {
+        Self {
+            by: Actor::Helper,
+            action: Action::HoldPackage {
+                tool: tool.to_string(),
+                package: package.to_string(),
+                hold,
+                argv,
+            },
+        }
+    }
 }
 
 /// One package of an update and the version it was reviewed at (D58).
@@ -319,4 +333,12 @@ pub enum Action {
     /// Copies a file the user chose (an app's new icon, D56) to a new file, never replacing one that is there. A copy
     /// whose checksum is not `sha256` is removed again: the file changed since the plan was made.
     CopyFile { from: PathBuf, to: PathBuf, sha256: String },
+    /// Holds a package at its version (`hold`) or releases it, through the package tool's own holds (D60). The root
+    /// helper is given `tool`, `package` and `hold` and builds the command itself; `argv` is that command, for review.
+    HoldPackage {
+        tool: String,
+        package: String,
+        hold: bool,
+        argv: Vec<String>,
+    },
 }

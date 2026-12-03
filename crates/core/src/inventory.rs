@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::cache;
 use crate::group::{AppGroup, group};
 use crate::history;
+use crate::hold::read_holds;
 use crate::host::Host;
 use crate::identity;
 use crate::model::{Availability, Package, SourceInfo, SystemInfo};
@@ -239,14 +240,24 @@ fn scan_one(source: &dyn Source, host: &Host, all: &[Arc<dyn Source>]) -> (Sourc
             match catch_unwind(AssertUnwindSafe(|| source.inventory(host, &context))) {
                 Err(_) => (failed("internal error while reading this source"), Vec::new()),
                 Ok(Err(error)) => (failed(error.to_string()), Vec::new()),
-                Ok(Ok(packages)) => (
-                    SourceStatus::Ok {
-                        version,
-                        packages: packages.len(),
-                        warnings: context.into_warnings(),
-                    },
-                    packages,
-                ),
+                Ok(Ok(mut packages)) => {
+                    let mut warnings = context.into_warnings();
+                    match catch_unwind(AssertUnwindSafe(|| read_holds(source, host, &mut packages))) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            warnings.push(format!("could not read which packages are held: {}", error.reason()));
+                        }
+                        Err(_) => warnings.push("internal error while reading which packages are held".into()),
+                    }
+                    (
+                        SourceStatus::Ok {
+                            version,
+                            packages: packages.len(),
+                            warnings,
+                        },
+                        packages,
+                    )
+                }
             }
         }
     };

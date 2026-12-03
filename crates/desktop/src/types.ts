@@ -55,6 +55,8 @@ export interface Package {
   app_ids: string[];
   /** Why removing it could break the system. */
   protected: string | null;
+  /** How its package manager keeps it at its version (`held with apt-mark`); missing when it is not held. */
+  held?: string;
   sandboxed: boolean;
 }
 
@@ -126,7 +128,8 @@ export type Action =
   | { kind: "install-package-file"; tool: string; file: string; argv: string[] }
   | { kind: "copy-file"; from: string; to: string; sha256: string }
   | { kind: "upgrade-packages"; tool: string; packages: UpgradeTo[]; argv: string[] }
-  | { kind: "upgrade-system"; tool: string; argv: string[] };
+  | { kind: "upgrade-system"; tool: string; argv: string[] }
+  | { kind: "hold-package"; tool: string; package: string; hold: boolean; argv: string[] };
 
 /** One package of an update and the version it was reviewed at (D58). */
 export interface UpgradeTo {
@@ -280,7 +283,7 @@ export interface LockHolder {
 
 export type StepOutcome = { state: "done" } | { state: "failed"; reason: string } | { state: "skipped"; reason: string };
 
-export type Change = "remove" | "install" | "icon" | "update";
+export type Change = "remove" | "install" | "icon" | "update" | "hold" | "unhold";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {
