@@ -50,6 +50,12 @@ export function describeStep(step: Step): StepText {
       };
     case "upgrade-system":
       return { who, text: `${action.tool} updates the whole system`, command: commandLine(action.argv) };
+    case "hold-package":
+      return {
+        who,
+        text: `${action.tool} ${action.hold ? "holds" : "releases"} ${action.package}`,
+        command: commandLine(action.argv),
+      };
   }
 }
 
@@ -124,6 +130,8 @@ export const CHANGE_TEXT: Record<Change, string> = {
   install: "Install",
   icon: "Icon",
   update: "Update",
+  hold: "Hold",
+  unhold: "Unhold",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -132,6 +140,8 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   install: "Installed",
   icon: "Icon changed",
   update: "Updated",
+  hold: "Held",
+  unhold: "Released",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -140,6 +150,8 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   install: "Installing",
   icon: "Changing the icon of",
   update: "Updating",
+  hold: "Holding",
+  unhold: "Releasing",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

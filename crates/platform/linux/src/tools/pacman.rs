@@ -2,10 +2,12 @@
 
 use std::path::Path;
 
+use housekeeper_core::text::wildcard_match;
 use housekeeper_core::{
-    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, Simulation,
-    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
+    InstallSimulator, LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan,
+    Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo,
+    VersionChange,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
@@ -116,6 +118,51 @@ impl Updater for Pacman {
     fn in_update_all(&self) -> bool {
         true
     }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
+}
+
+/// pacman's configuration, whose `IgnorePkg` lines name the packages `pacman -Syu` leaves alone.
+const PACMAN_CONF: &str = "/etc/pacman.conf";
+
+/// pacman's holds are the `IgnorePkg` patterns in `pacman.conf`: shown, never changed, because the file is not
+/// Housekeeper's to edit (D42) and holding one package back on Arch is a partial upgrade (D60).
+impl Holds for Pacman {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        let conf = host.read_optional(PACMAN_CONF)?.unwrap_or_default();
+        let patterns = ignored(&conf);
+        Ok(installed
+            .iter()
+            .filter(|package| patterns.iter().any(|pattern| wildcard_match(pattern, &package.name)))
+            .map(|package| (package.id.clone(), format!("IgnorePkg in {PACMAN_CONF}")))
+            .collect())
+    }
+
+    fn plan(&self, _: &Host, _: &Package, _: bool) -> Result<HoldPlan, SourceError> {
+        Ok(HoldPlan::blocked(format!(
+            "pacman keeps its holds in IgnorePkg in {PACMAN_CONF}, which Housekeeper does not change; edit it \
+             yourself, knowing that holding one package back on Arch is a partial upgrade"
+        )))
+    }
+}
+
+/// The `IgnorePkg` patterns of `[options]` in `pacman.conf`, which may be given on several lines.
+fn ignored(conf: &str) -> Vec<String> {
+    let mut section = "";
+    let mut patterns = Vec::new();
+    for line in conf.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            section = name;
+        } else if let Some((key, value)) = line.split_once('=') {
+            if section == "options" && key.trim() == "IgnorePkg" {
+                patterns.extend(value.split_whitespace().map(str::to_string));
+            }
+        }
+    }
+    patterns
 }
 
 /// The root helper refreshes the system's sync databases (`pacman -Sy`), asks pacman what the whole update takes, and
@@ -588,6 +635,39 @@ mod tests {
                 "failed to prepare transaction (could not satisfy dependencies)",
                 "unable to satisfy dependency 'libfoo' required by bar"
             ]
+        );
+    }
+
+    #[test]
+    fn ignorepkg_is_shown_as_a_hold_and_never_changed() {
+        let fixture = Fixture::new();
+        fixture.file(
+            "/etc/pacman.conf",
+            "[options]\nHoldPkg = pacman glibc\nIgnorePkg = linux* # the kernel waits\nIgnorePkg = vim\n\n\
+             [core]\nIgnorePkg = curl\nInclude = /etc/pacman.d/mirrorlist\n",
+        );
+        let host = fixture.host(FakeRunner::new());
+        let installed = [
+            package("linux-lts"),
+            package("vim"),
+            package("curl"),
+            package("util-linux"),
+        ];
+        let held: Vec<String> = Holds::held(&Pacman, &host, &installed)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(
+            held,
+            ["linux-lts", "vim"],
+            "only [options] counts, and patterns match whole names"
+        );
+        assert!(
+            !Holds::plan(&Pacman, &host, &installed[1], false)
+                .unwrap()
+                .blockers
+                .is_empty()
         );
     }
 }

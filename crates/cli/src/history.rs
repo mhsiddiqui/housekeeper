@@ -22,6 +22,8 @@ pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> 
                 Change::Install => "install".to_string(),
                 Change::Icon => "icon".to_string(),
                 Change::Update => "update".to_string(),
+                Change::Hold => "hold".to_string(),
+                Change::Unhold => "unhold".to_string(),
             },
             match entry.versions.len() {
                 0 => entry.title.clone(),

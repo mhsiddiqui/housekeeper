@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 
 use housekeeper_core::history::unix_now;
-use housekeeper_core::text::parse_human_size;
+use housekeeper_core::text::{parse_human_size, wildcard_match};
 use housekeeper_core::{
-    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile,
-    InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source,
-    SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
+    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, HoldPlan, Holds, Host,
+    InstallFile, InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, RemovalPlan, Remover, ScanContext,
+    Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 
 use super::version_line;
@@ -264,6 +264,86 @@ impl Updater for FlatpakSource {
     fn in_update_all(&self) -> bool {
         true
     }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
+}
+
+/// Flatpak's holds are masks: patterns of each installation that `flatpak update` leaves alone (`flatpak mask`, D60).
+/// They are changed as the user; flatpak's system helper asks for authorisation for the system installation (D25).
+impl Holds for FlatpakSource {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        let mut held = Vec::new();
+        let mut masks: Vec<(&str, Vec<String>)> = Vec::new();
+        for package in installed {
+            let Some((installation, flatpak_ref)) = package.id.split_once('/') else {
+                continue;
+            };
+            if !masks.iter().any(|(name, _)| *name == installation) {
+                masks.push((installation, masks_of(host, installation)?));
+            }
+            let patterns = masks.iter().find(|(name, _)| *name == installation).map(|(_, p)| p);
+            if patterns.is_some_and(|patterns| matching(patterns, &package.name, flatpak_ref).next().is_some()) {
+                held.push((package.id.clone(), "masked with flatpak mask".to_string()));
+            }
+        }
+        Ok(held)
+    }
+
+    /// Holding masks the app's (or runtime's) ID in its installation; releasing removes every mask that covers it,
+    /// with a caution for a pattern that covers others too.
+    fn plan(&self, host: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        let Some((installation, flatpak_ref)) = package.id.split_once('/') else {
+            return Err(SourceError::parse(
+                "flatpak package id",
+                format!("no installation: {:?}", package.id),
+            ));
+        };
+        let mask = |pattern: &str, remove: bool| {
+            let mut argv = vec![
+                "flatpak".to_string(),
+                "mask".to_string(),
+                installation_flag(installation),
+            ];
+            if remove {
+                argv.push("--remove".to_string());
+            }
+            argv.push(pattern.to_string());
+            Step::run(Actor::User, argv)
+        };
+        if hold {
+            return Ok(HoldPlan::new(vec![mask(&package.name, false)]));
+        }
+        let patterns = masks_of(host, installation)?;
+        let covering: Vec<&String> = matching(&patterns, &package.name, flatpak_ref).collect();
+        let mut plan = HoldPlan::new(covering.iter().map(|pattern| mask(pattern, true)).collect());
+        for pattern in covering.iter().filter(|pattern| ***pattern != package.name) {
+            plan = plan.caution(format!(
+                "the mask {pattern} may cover other apps and runtimes too; removing it releases them as well"
+            ));
+        }
+        Ok(plan)
+    }
+}
+
+/// The masks of `installation`: `flatpak mask` lists one pattern per line.
+fn masks_of(host: &Host, installation: &str) -> Result<Vec<String>, SourceError> {
+    let listing = host.run_ok(&Cmd::new("flatpak").args(["mask".to_string(), installation_flag(installation)]))?;
+    Ok(listing
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// The masks among `patterns` that cover the app or runtime `name`, whose ref is `flatpak_ref`
+/// (`app/org.gimp.GIMP/x86_64/stable`): a pattern for its ID, or one for its whole ref.
+fn matching<'p>(patterns: &'p [String], name: &'p str, flatpak_ref: &'p str) -> impl Iterator<Item = &'p String> {
+    patterns
+        .iter()
+        .filter(move |pattern| wildcard_match(pattern, name) || wildcard_match(pattern, flatpak_ref))
 }
 
 /// The `flatpak remote-ls --updates` lines of `installation`, from its remotes or, when `cached`, from the summaries
@@ -833,6 +913,9 @@ org.gnome.Builder\tx86_64\tstable\tsystem\torg.gnome.Platform/x86_64/47
                 FakeRunner::new()
                     .respond("flatpak --version", "Flatpak 1.16.0\n")
                     .respond(&format!("flatpak list {COLUMNS}"), LISTING)
+                    .respond("flatpak mask --system", "")
+                    .respond("flatpak mask --user", "")
+                    .respond("flatpak mask --installation=extra-disk", "")
             })
             .unwrap();
             let plan = found.install.unwrap();
@@ -868,5 +951,44 @@ org.gnome.Builder\tx86_64\tstable\tsystem\torg.gnome.Platform/x86_64/47
         assert!(before.is_some());
         set_mtime(&host, changed, 2_000);
         assert_ne!(FlatpakSource.fingerprint(&host), before);
+    }
+
+    #[test]
+    fn masks_hold_apps_and_releasing_one_removes_every_mask_that_covers_it() {
+        let flatpak = |id: &str, name: &str| Package::new(ID, id, name, Scope::User);
+        let installed = [
+            flatpak("user/app/org.gimp.GIMP/x86_64/stable", "org.gimp.GIMP"),
+            flatpak("user/app/org.gnome.Maps/x86_64/stable", "org.gnome.Maps"),
+            flatpak("system/runtime/org.gnome.Platform/x86_64/49", "org.gnome.Platform"),
+        ];
+        // How `flatpak mask` lists patterns (seen with flatpak 1.16).
+        let runner = FakeRunner::new()
+            .respond("flatpak mask --user", "  org.gnome.*\n  org.gimp.GIMP\n")
+            .respond("flatpak mask --system", "");
+        let host = Fixture::new().host(runner);
+        let held: Vec<String> = Holds::held(&FlatpakSource, &host, &installed)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(held, [installed[0].id.clone(), installed[1].id.clone()]);
+
+        let release = Holds::plan(&FlatpakSource, &host, &installed[1], false).unwrap();
+        assert_eq!(
+            release.steps,
+            [Step::run(
+                Actor::User,
+                ["flatpak", "mask", "--user", "--remove", "org.gnome.*"]
+            )]
+        );
+        assert_eq!(release.cautions.len(), 1, "the pattern covers more than this app");
+        let hold = Holds::plan(&FlatpakSource, &host, &installed[2], true).unwrap();
+        assert_eq!(
+            hold.steps,
+            [Step::run(
+                Actor::User,
+                ["flatpak", "mask", "--system", "org.gnome.Platform"]
+            )]
+        );
     }
 }

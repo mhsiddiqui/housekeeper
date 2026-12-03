@@ -149,6 +149,10 @@ pub struct Package {
     /// Why removing it could break the system (`dpkg marks it Essential`); `None` when nothing protects it. A
     /// protected package's removal plan is blocked.
     pub protected: Option<String>,
+    /// How its tool keeps it at the version it has (`held with apt-mark`, D60); `None` when it is not held. Its
+    /// update is not installed until it is released.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
     /// Runs in a sandbox that keeps its settings and data out of the per-user folders other programs share (a Flatpak
     /// app in its own folder under `~/.var/app`, a strictly confined snap under `~/snap`), so its leftovers are only
     /// looked for in its source's own folders (D36).
@@ -208,6 +212,7 @@ impl Package {
             icon: None,
             app_ids: Vec::new(),
             protected: None,
+            held: None,
             sandboxed: false,
         }
     }

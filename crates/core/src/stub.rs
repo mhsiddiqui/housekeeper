@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::helper::{HelperReply, HelperRequest, RootHelper};
+use crate::hold::{HoldPlan, Holds};
 use crate::host::Host;
 use crate::inspect::{FilePackage, FormatInfo, Recognised};
 use crate::install::{FileInstaller, InstallFile, InstallPlan};
@@ -54,6 +55,8 @@ pub struct Stub {
     pub in_update_all: bool,
     /// What its update plans' simulation answers; `None` means it cannot simulate.
     pub update_simulation: Option<UpdateSimulation>,
+    /// Its updater keeps holds: `(id, how)` of the packages held.
+    pub held: Option<Vec<(&'static str, &'static str)>>,
 }
 
 impl Source for Stub {
@@ -197,6 +200,29 @@ impl Updater for Stub {
 
     fn in_update_all(&self) -> bool {
         self.in_update_all
+    }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        self.held.is_some().then_some(self as &dyn Holds)
+    }
+}
+
+/// Holds as `held` says; a hold is one `stub` step for the helper.
+impl Holds for Stub {
+    fn held(&self, _: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        Ok(self
+            .held
+            .iter()
+            .flatten()
+            .filter(|(id, _)| installed.iter().any(|package| package.id == *id))
+            .map(|(id, how)| (id.to_string(), how.to_string()))
+            .collect())
+    }
+
+    fn plan(&self, _: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        let verb = if hold { "hold" } else { "unhold" };
+        let argv = vec![verb.to_string(), package.id.clone()];
+        Ok(HoldPlan::new(vec![Step::hold_package("stub", &package.id, hold, argv)]))
     }
 }
 

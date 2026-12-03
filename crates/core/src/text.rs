@@ -88,6 +88,36 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// Whether `text` matches the shell-style `pattern`, where `*` stands for any run of characters and `?` for one, as
+/// package tools write their holds (`IgnorePkg = linux*`, `flatpak mask 'org.gnome.*'`).
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let (pattern, text): (Vec<char>, Vec<char>) = (pattern.chars().collect(), text.chars().collect());
+    let (mut p, mut t) = (0, 0);
+    // Where the last `*` was, and where in `text` it is tried to end next.
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some('*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == '?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((at, from)) => {
+                    p = at + 1;
+                    t = from + 1;
+                    star = Some((at, from + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|&c| c == '*')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +154,15 @@ mod tests {
         assert_eq!(utc_timestamp(1_794_206_843), "2026-11-09T06:47:23");
         assert_eq!(utc_timestamp(951_782_400), "2000-02-29T00:00:00", "a leap day");
         assert_eq!(utc_timestamp(-1), "1969-12-31T23:59:59");
+    }
+
+    #[test]
+    fn wildcards_match_as_the_shell_does() {
+        assert!(wildcard_match("linux*", "linux-lts"));
+        assert!(wildcard_match("org.*.App", "org.test.App"));
+        assert!(wildcard_match("v?m", "vim"));
+        assert!(wildcard_match("*", ""));
+        assert!(!wildcard_match("linux*", "util-linux"));
+        assert!(!wildcard_match("vim", "vim-tiny"));
     }
 }

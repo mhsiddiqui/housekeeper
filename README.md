@@ -106,6 +106,8 @@ housekeeper updates                            # what the package manager could 
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper update --dry-run --all             # how every update would be installed, and what it takes; changes nothing
 housekeeper update --all                       # install them that way, after asking (root steps ask for a password)
+housekeeper hold firefox                       # keep it at its version with its package manager's own hold
+housekeeper unhold firefox                     # let updates include it again
 housekeeper inspect ~/Downloads/app.deb        # what a downloaded installer is, and whether it fits this system
 housekeeper install ~/Downloads/app.deb        # install it the way its format intends, after asking
 ```
@@ -350,6 +352,23 @@ Nothing was changed: this is a dry run.
 The exit status is 0 when every update was installed (with `--dry-run`, when every plan could go ahead), 1 when a plan
 is blocked, 2 when there is nothing to update or a name has no update, 3 when nothing was changed (you said no, there
 is no terminal to ask on and no `--yes`, or the updates changed since they were planned), and 4 when a step failed.
+
+### Holding a package back
+`housekeeper hold <name>` keeps an item at the version it has, with its package manager's own hold, so every updater
+leaves it alone, not only Housekeeper: `apt-mark hold`, `dnf versionlock`, `zypper addlock`, `snap refresh --hold`,
+`flatpak mask` or `brew pin`. `housekeeper unhold <name>` releases it. Both show the command first and ask;
+`--dry-run` only shows it. System packages and snaps are held through Housekeeper's root helper, Flatpak and Homebrew
+as you.
+
+`housekeeper show` says whether an item is held and how (including holds you made yourself), `housekeeper update
+--all` leaves held items out, and naming one to `housekeeper update` is refused until it is released.
+
+- **Arch:** packages in `IgnorePkg` in `/etc/pacman.conf` are shown as held, but Housekeeper does not edit that file;
+  holding one package back on Arch is a partial upgrade.
+- **dnf4** (RHEL and AlmaLinux 9) holds only with its versionlock plugin, `python3-dnf-plugin-versionlock`.
+- **Patterns:** a zypper lock or Flatpak mask written as a pattern (`libz*`) holds every package it matches. Releasing a
+  Flatpak app removes the masks that cover it, and says so; a zypper pattern lock is left for you to remove.
+- **Homebrew** pins formulae only, not casks.
 
 ### What Housekeeper keeps
 Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in

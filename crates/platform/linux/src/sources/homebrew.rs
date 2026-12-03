@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use housekeeper_core::{
-    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan,
-    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan,
-    Updater,
+    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, HoldPlan, Holds, Host, InstallReason, Package,
+    PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step,
+    Tier, Update, UpdatePlan, Updater,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -213,7 +213,45 @@ impl Updater for HomebrewSource {
     fn in_update_all(&self) -> bool {
         true
     }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
 }
+
+/// Homebrew's holds are pins: `brew pin` keeps a formula at its version, and `brew upgrade` leaves it alone. Each pin
+/// is a link in `<prefix>/var/homebrew/pinned` named after the formula (D60). Casks cannot be pinned.
+impl Holds for HomebrewSource {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        Ok(installed
+            .iter()
+            .filter(|package| {
+                prefix_of(package).is_some_and(|(prefix, cask)| {
+                    !cask && host.symlink_metadata(prefix.join(PINNED).join(&package.name)).is_some()
+                })
+            })
+            .map(|package| (package.id.clone(), "pinned with brew pin".to_string()))
+            .collect())
+    }
+
+    fn plan(&self, _: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        Ok(match prefix_of(package) {
+            Some((_, true)) => HoldPlan::blocked("Homebrew pins formulae only, not casks"),
+            Some((prefix, false)) => {
+                let verb = if hold { "pin" } else { "unpin" };
+                let brew = prefix.join("bin/brew").display().to_string();
+                HoldPlan::new(vec![Step::run(
+                    Actor::User,
+                    [brew, verb.to_string(), package.name.clone()],
+                )])
+            }
+            None => HoldPlan::blocked(format!("{} is not installed in a Homebrew prefix", package.name)),
+        })
+    }
+}
+
+/// Where a prefix keeps its pins, one link per pinned formula.
+const PINNED: &str = "var/homebrew/pinned";
 
 /// What `brew outdated --json=v2` of the prefix at `prefix` answers: `{"formulae": […], "casks": […]}`, each entry
 /// with its `name` and `current_version`.
@@ -679,5 +717,32 @@ mod tests {
             HomebrewSource.inventory(&host, &ScanContext::default()),
             Err(SourceError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn a_pinned_formula_is_held_and_released_with_its_own_brew() {
+        let fixture = Fixture::new();
+        brew(&fixture, PREFIX);
+        for name in ["jq", "gh"] {
+            fixture.file(
+                &format!("{PREFIX}/Cellar/{name}/1.0/INSTALL_RECEIPT.json"),
+                receipt(true, "homebrew/core"),
+            );
+        }
+        fixture.symlink(&format!("{PREFIX}/var/homebrew/pinned/jq"), "../../../Cellar/jq/1.0");
+        let installed = scan(&fixture, &[]);
+        let host = fixture.host(FakeRunner::new());
+        assert_eq!(
+            Holds::held(&HomebrewSource, &host, &installed).unwrap(),
+            [("formula/jq".to_string(), "pinned with brew pin".to_string())]
+        );
+        let plan = Holds::plan(&HomebrewSource, &host, find(&installed, "formula/jq"), false).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::run(
+                Actor::User,
+                [format!("{PREFIX}/bin/brew"), "unpin".into(), "jq".into()]
+            )]
+        );
     }
 }

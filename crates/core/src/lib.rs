@@ -8,6 +8,7 @@ pub mod command;
 pub mod group;
 pub mod helper;
 pub mod history;
+pub mod hold;
 pub mod host;
 pub mod icon;
 mod identity;
@@ -37,9 +38,10 @@ pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use group::{AppGroup, Shared};
 pub use helper::{
-    HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageInstall, PackageRemoval, PackageUpgrade,
-    RootHelper, carry_out,
+    HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageHold, PackageInstall, PackageRemoval,
+    PackageUpgrade, RootHelper, carry_out,
 };
+pub use hold::{HoldPlan, HoldReview, Holds};
 pub use host::{Entry, FileType, Host};
 pub use icon::{ICON_LIMIT, Icon, IconChoice, IconPlan, IconReview};
 pub use inspect::{FilePackage, Fit, FormatInfo, InspectError, Inspection, Recognised};

@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
-    Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan,
-    InstallReason, Package, PackageInstall, PackageKind, PackageRemoval, PackageUpgrade, RemovalPlan, Remover,
-    ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Update, UpdatePlan, Updater,
-    UpgradeTo,
+    Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, HoldPlan, Holds, Host,
+    InstallFile, InstallPlan, InstallReason, Package, PackageHold, PackageInstall, PackageKind, PackageRemoval,
+    PackageUpgrade, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind,
+    Step, Update, UpdatePlan, Updater, UpgradeTo,
 };
 use serde::Deserialize;
 
@@ -148,6 +148,10 @@ impl Source for SnapSource {
         Some(self)
     }
 
+    fn package_hold(&self) -> Option<&dyn PackageHold> {
+        Some(self)
+    }
+
     fn updater(&self) -> Option<&dyn Updater> {
         Some(self)
     }
@@ -202,6 +206,49 @@ impl Updater for SnapSource {
 
     fn in_update_all(&self) -> bool {
         true
+    }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
+}
+
+/// Refreshes held with `snap refresh --hold`, which snapd reports as `hold` (when the hold ends) in `/v2/snaps` (D60).
+/// Holding and releasing go through the root helper, like every snap change (D54).
+impl Holds for SnapSource {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        let snaps: Vec<Snap> = get(&host.real_path(SOCKET), "/v2/snaps")?;
+        Ok(snaps
+            .into_iter()
+            .filter(|snap| installed.iter().any(|package| package.id == snap.name))
+            .filter_map(|snap| Some((snap.name, held_until(&snap.hold?))))
+            .collect())
+    }
+
+    fn plan(&self, _: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        let argv = hold_command(&package.id, hold);
+        Ok(HoldPlan::new(vec![Step::hold_package("snap", &package.id, hold, argv)]))
+    }
+}
+
+/// `snap refresh --hold` or `--unhold`, through the root helper.
+impl PackageHold for SnapSource {
+    fn hold_command(&self, _: &Host, package: &str, hold: bool) -> Option<Vec<String>> {
+        Some(hold_command(package, hold))
+    }
+}
+
+fn hold_command(package: &str, hold: bool) -> Vec<String> {
+    let flag = if hold { "--hold" } else { "--unhold" };
+    command_for(&["snap", "refresh", flag], &[package.to_string()])
+}
+
+/// How a hold ending at `until` (RFC 3339) reads: a hold without an end is one that ends centuries from now.
+fn held_until(until: &str) -> String {
+    let year: Option<u32> = until.get(..4).and_then(|year| year.parse().ok());
+    match (year, until.get(..10)) {
+        (Some(year), Some(day)) if year < 2100 => format!("refreshes held with snap refresh --hold until {day}"),
+        _ => "refreshes held with snap refresh --hold".to_string(),
     }
 }
 
@@ -373,6 +420,9 @@ struct Snap {
     base: Option<String>,
     /// `strict`, `devmode` or `classic`.
     confinement: Option<String>,
+    /// When `snap refresh --hold` of this snap ends (RFC 3339); absent when it is not held.
+    #[serde(default)]
+    hold: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -813,6 +863,27 @@ mod tests {
                 }],
                 vec!["snap".into(), "refresh".into(), "firefox".into()]
             )]
+        );
+    }
+
+    #[test]
+    fn a_hold_without_an_end_reads_as_held_and_one_with_an_end_names_its_day() {
+        // snapd keeps a hold without a duration as one ending centuries from now.
+        assert_eq!(
+            held_until("2315-07-02T16:05:28+01:00"),
+            "refreshes held with snap refresh --hold"
+        );
+        assert_eq!(
+            held_until("2026-12-24T10:00:00Z"),
+            "refreshes held with snap refresh --hold until 2026-12-24"
+        );
+        assert_eq!(
+            Holds::plan(&SnapSource, &Fixture::new().host(FakeRunner::new()), &scan()[0], true)
+                .unwrap()
+                .steps[0]
+                .by,
+            housekeeper_core::Actor::Helper,
+            "snap changes need root without a terminal (D54)"
         );
     }
 

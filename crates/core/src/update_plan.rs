@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::inventory::Housekeeper;
+use crate::hold::read_holds;
+use crate::inventory::{Housekeeper, Selection};
 use crate::model::{Package, SourceInfo};
 use crate::remove::{Step, UpgradeTo};
 use crate::source::{ScanContext, SourceError};
@@ -163,7 +164,8 @@ pub struct UpdateReview {
 impl Housekeeper {
     /// Checks for updates, then plans the chosen ones, one plan per source, each by its own updater (D58). A plan whose
     /// simulation says the package manager refuses, or would remove a protected package, is blocked; protection never
-    /// blocks updating a package itself.
+    /// blocks updating a package itself. A held package (D60) is left out of "all", like its tool does, and blocks the
+    /// plan when named, until it is released.
     pub fn plan_updates(&self, choice: &UpdateChoice<'_>) -> UpdateReview {
         let check = self.check_updates();
         let all = self.platform.sources();
@@ -199,7 +201,7 @@ impl Housekeeper {
         let mut warnings = Vec::new();
         for source in all {
             let info = source.info();
-            let updates: Vec<Update> = chosen
+            let mut updates: Vec<Update> = chosen
                 .iter()
                 .filter(|update| update.source == info.id)
                 .map(|update| (*update).clone())
@@ -208,13 +210,42 @@ impl Housekeeper {
                 continue;
             };
             let context = ScanContext::new(all);
-            let installed = match source.inventory(&self.host, &context) {
+            let mut installed = match source.inventory(&self.host, &context) {
                 Ok(installed) => installed,
                 Err(e) => {
                     warnings.push(format!("could not read {}: {e}", info.label));
                     continue;
                 }
             };
+            if let Err(e) = read_holds(source.as_ref(), &self.host, &mut installed) {
+                warnings.push(format!("could not read which {} are held: {}", info.label, e.reason()));
+            }
+            let held = |update: &Update| {
+                installed
+                    .iter()
+                    .find(|package| package.id == update.id)
+                    .and_then(|package| package.held.clone())
+            };
+            let mut held_named = Vec::new();
+            for update in &updates {
+                if let Some(how) = held(update) {
+                    match choice {
+                        UpdateChoice::All => {
+                            warnings.push(format!("{} is held ({how}), so it is left out", update.name))
+                        }
+                        UpdateChoice::Only(_) => held_named.push(format!(
+                            "{} is held ({how}); `housekeeper unhold {}:{}` releases it",
+                            update.name, update.source, update.id
+                        )),
+                    }
+                }
+            }
+            if matches!(choice, UpdateChoice::All) {
+                updates.retain(|update| held(update).is_none());
+                if updates.is_empty() {
+                    continue;
+                }
+            }
             let mut plan = match updater.plan(&self.host, &installed, &updates) {
                 Ok(plan) => plan,
                 Err(e) => {
@@ -222,11 +253,29 @@ impl Housekeeper {
                     continue;
                 }
             };
+            plan.blockers.extend(held_named);
             if let Some(simulation) = &plan.simulation {
                 let blockers = blockers(simulation, &installed);
                 plan.blockers.extend(blockers);
             }
             plans.push(SourcePlan { info, plan });
+        }
+        // Most tools leave a held package out of their own update lists, so a name without an update may be held.
+        if !unmatched.is_empty() {
+            let scan = self.scan(&Selection::All);
+            for query in &unmatched {
+                let held = scan.packages.iter().find_map(|package| {
+                    let named =
+                        package.key() == *query || package.id == *query || package.name.eq_ignore_ascii_case(query);
+                    package.held.as_ref().filter(|_| named).map(|how| (package.key(), how))
+                });
+                if let Some((key, how)) = held {
+                    warnings.push(format!(
+                        "{query} is held ({how}), so its tool lists no update for it; `housekeeper unhold {key}` \
+                         releases it"
+                    ));
+                }
+            }
         }
         UpdateReview {
             check,
@@ -368,6 +417,36 @@ mod tests {
         );
         assert_eq!(only.unmatched, ["nothing-here"]);
         assert_eq!(only.plans[0].plan.steps.len(), 1);
+    }
+
+    #[test]
+    fn a_held_package_is_left_out_of_all_and_blocks_the_plan_when_named() {
+        let fixture = Fixture::new();
+        // The stub's check lists no update for libc6, as apt lists none for a package it holds.
+        let mut apt = stub("apt", &["curl", "vim", "libc6"], true, None);
+        apt.held = Some(vec![("vim", "held with apt-mark"), ("libc6", "held with apt-mark")]);
+        let hk = housekeeper(&fixture, "/usr/bin", vec![apt]);
+
+        let all = hk.plan_updates(&UpdateChoice::All);
+        assert_eq!(planned(&all), [("apt", vec!["curl"])]);
+        assert!(all.plans[0].plan.blockers.is_empty());
+        assert_eq!(all.warnings, ["vim is held (held with apt-mark), so it is left out"]);
+
+        let named = hk.plan_updates(&UpdateChoice::Only(&["vim".to_string()]));
+        assert_eq!(
+            named.plans[0].plan.blockers,
+            ["vim is held (held with apt-mark); `housekeeper unhold apt:vim` releases it"]
+        );
+
+        let unlisted = hk.plan_updates(&UpdateChoice::Only(&["libc6".to_string()]));
+        assert_eq!(unlisted.unmatched, ["libc6"]);
+        assert_eq!(
+            unlisted.warnings,
+            [
+                "libc6 is held (held with apt-mark), so its tool lists no update for it; `housekeeper unhold apt:libc6` \
+              releases it"
+            ]
+        );
     }
 
     #[test]

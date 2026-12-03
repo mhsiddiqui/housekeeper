@@ -90,6 +90,9 @@ pub enum HelperOperation {
         #[serde(default)]
         removes: Vec<String>,
     },
+    /// Holds an installed package at its version (`hold`) or releases it with the tool's own holds (D60): the `tool`,
+    /// `package` and `hold` of a plan's [`Action::HoldPackage`](crate::remove::Action::HoldPackage) step.
+    HoldPackage { tool: String, package: String, hold: bool },
 }
 
 /// How a front end reaches the root helper: through `pkexec`, which asks for an administrator's password, or directly
@@ -209,6 +212,14 @@ pub trait PackageUpgrade: PackageRemoval {
     fn system_command(&self, host: &Host) -> Option<Vec<String>>;
 }
 
+/// What the root helper needs to hold packages with a package tool's own holds (D60). The same command is shown in
+/// hold plans.
+pub trait PackageHold: PackageRemoval {
+    /// The command that holds `package` at its version (`hold`) or releases it, or `None` when the tool here cannot
+    /// (dnf4 without its versionlock plugin).
+    fn hold_command(&self, host: &Host, package: &str, hold: bool) -> Option<Vec<String>>;
+}
+
 /// Checks `request` against `platform` and carries it out on `host`.
 pub fn carry_out(platform: &dyn Platform, host: &Host, request: &HelperRequest) -> HelperReply {
     if request.protocol != HELPER_PROTOCOL {
@@ -231,6 +242,7 @@ pub fn carry_out(platform: &dyn Platform, host: &Host, request: &HelperRequest) 
         HelperOperation::UpgradeSystem { tool, brings, removes } => {
             upgrade_system(platform, host, tool, brings.as_deref(), removes)
         }
+        HelperOperation::HoldPackage { tool, package, hold } => hold_package(platform, host, tool, package, *hold),
     }
 }
 
@@ -350,6 +362,33 @@ fn remove_packages(platform: &dyn Platform, host: &Host, tool: &str, packages: &
         }
     }
     run_tool(host, tool, removal.command(packages))
+}
+
+/// Holds or releases `package`, an installed package named plainly, with the hold tool named `tool`: the system's, or a
+/// source's own that needs root (D54).
+fn hold_package(platform: &dyn Platform, host: &Host, tool: &str, package: &str, hold: bool) -> HelperReply {
+    let found = platform
+        .package_hold()
+        .into_iter()
+        .chain(platform.sources().iter().filter_map(|source| source.package_hold()))
+        .find(|holds| holds.tool() == tool);
+    let Some(holds) = found else {
+        return HelperReply::refused(format!(
+            "this system has no package tool named {tool} that holds packages"
+        ));
+    };
+    if !is_package_name(package) {
+        return HelperReply::refused(format!("{package:?} is not a package name"));
+    }
+    match holds.is_installed(host, package) {
+        Ok(true) => {}
+        Ok(false) => return HelperReply::refused(format!("{package} is not installed")),
+        Err(e) => return HelperReply::refused(format!("could not check whether {package} is installed: {e}")),
+    }
+    match holds.hold_command(host, package, hold) {
+        Some(command) => run_tool(host, tool, command),
+        None => HelperReply::refused(format!("{tool} cannot hold packages on this system")),
+    }
 }
 
 /// The package tool named `tool` that updates packages: the system's, or a source's own that needs root (D54).
@@ -779,6 +818,14 @@ mod tests {
         }
     }
 
+    /// Holds with `tool mark <name>` and releases with `tool unmark <name>`.
+    impl PackageHold for Tool {
+        fn hold_command(&self, _: &Host, package: &str, hold: bool) -> Option<Vec<String>> {
+            let verb = if hold { "mark" } else { "unmark" };
+            Some(vec!["tool".into(), verb.into(), package.into()])
+        }
+    }
+
     struct System {
         system: SystemInfo,
         tool: Option<Tool>,
@@ -799,6 +846,9 @@ mod tests {
         }
         fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
             self.tool.as_ref().map(|tool| tool as &dyn PackageUpgrade)
+        }
+        fn package_hold(&self) -> Option<&dyn PackageHold> {
+            self.tool.as_ref().map(|tool| tool as &dyn PackageHold)
         }
         fn helper_staging(&self) -> Option<&'static str> {
             Some("/var/cache/housekeeper")
@@ -1162,6 +1212,27 @@ mod tests {
         }
         let reason = refusal(reply_of(FakeRunner::new(), &upgrade(&[], &[])));
         assert!(reason.contains("1 to"), "{reason}");
+    }
+
+    #[test]
+    fn an_installed_package_is_held_with_the_tools_own_command_and_nothing_else_is() {
+        let hold = |package: &str, hold: bool| HelperRequest {
+            protocol: HELPER_PROTOCOL,
+            operation: HelperOperation::HoldPackage {
+                tool: "tool".into(),
+                package: package.into(),
+                hold,
+            },
+        };
+        let runner = FakeRunner::new().respond("db vim", "").respond("tool unmark vim", "");
+        let released = reply_of(runner, &hold("vim", false));
+        assert!(
+            matches!(&released, HelperReply::Done { command, .. } if command.join(" ") == "tool unmark vim"),
+            "{released:?}"
+        );
+        let runner = FakeRunner::new().respond("db emacs", "");
+        assert!(refusal(reply_of(runner, &hold("emacs", true))).contains("not installed"));
+        assert!(refusal(reply_of(FakeRunner::new(), &hold("*", true))).contains("not a package name"));
     }
 
     fn reply_of(runner: FakeRunner, request: &HelperRequest) -> HelperReply {

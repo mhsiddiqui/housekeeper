@@ -5,9 +5,10 @@ use std::path::Path;
 
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
-    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, Simulation,
-    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
+    CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
+    InstallSimulator, LockHolder, Package, PackageHold, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade,
+    RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
+    UpgradeTo, VersionChange,
 };
 
 use super::{
@@ -57,6 +58,10 @@ impl PackageTool for Dnf {
     }
 
     fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        Some(self)
+    }
+
+    fn package_hold(&self) -> Option<&dyn PackageHold> {
         Some(self)
     }
 }
@@ -128,6 +133,89 @@ impl Updater for Dnf {
     fn in_update_all(&self) -> bool {
         true
     }
+
+    fn holds(&self) -> Option<&dyn Holds> {
+        Some(self)
+    }
+}
+
+/// dnf5's version locks (`dnf versionlock`, built in).
+const DNF5_LOCKS: &str = "/etc/dnf/versionlock.toml";
+/// dnf4's version locks, kept by its versionlock plugin.
+const DNF4_LOCKS: &str = "/etc/dnf/plugins/versionlock.list";
+/// The plugin's configuration, there when dnf4's versionlock plugin is installed.
+const DNF4_PLUGIN: &str = "/etc/dnf/plugins/versionlock.conf";
+
+/// dnf's holds are version locks (D60), read from their files, which anyone may read: dnf5's TOML (`name = "curl"`
+/// under `[[packages]]`) and dnf4's plugin's list (`curl-0:8.6.0-1.fc40.*`; `!` lines exclude, not lock).
+impl Holds for Dnf {
+    fn held(&self, host: &Host, installed: &[Package]) -> Result<Vec<(String, String)>, SourceError> {
+        let mut names = Vec::new();
+        if let Some(toml) = host.read_optional(DNF5_LOCKS)? {
+            names.extend(dnf5_locked(&toml));
+        }
+        if let Some(list) = host.read_optional(DNF4_LOCKS)? {
+            names.extend(dnf4_locked(&list));
+        }
+        Ok(installed
+            .iter()
+            .filter(|package| names.contains(&package.name))
+            .map(|package| (package.id.clone(), "locked with dnf versionlock".to_string()))
+            .collect())
+    }
+
+    fn plan(&self, host: &Host, package: &Package, hold: bool) -> Result<HoldPlan, SourceError> {
+        Ok(match self.hold_command(host, &package.name, hold) {
+            Some(argv) => HoldPlan::new(vec![Step::hold_package("dnf", &package.name, hold, argv)]),
+            None => HoldPlan::blocked(
+                "this dnf locks versions only with its versionlock plugin, which is not installed \
+                 (python3-dnf-plugin-versionlock)",
+            ),
+        })
+    }
+}
+
+/// `dnf versionlock add` (which locks the installed version) or `delete`, through the root helper; with dnf4 only when
+/// its plugin is installed.
+impl PackageHold for Dnf {
+    fn hold_command(&self, host: &Host, package: &str, hold: bool) -> Option<Vec<String>> {
+        let dnf5 = host.exists("/usr/bin/dnf5");
+        if !dnf5 && !host.exists(DNF4_PLUGIN) {
+            return None;
+        }
+        let verb = if hold { "add" } else { "delete" };
+        Some(command_for(&["dnf", "versionlock", verb], &[package.to_string()]))
+    }
+}
+
+/// The package names dnf5's `versionlock.toml` locks: each `name` of a `[[packages]]` table.
+fn dnf5_locked(toml: &str) -> Vec<String> {
+    let mut table = "";
+    let mut names = Vec::new();
+    for line in toml.lines().map(str::trim) {
+        if line.starts_with('[') {
+            table = line;
+        } else if let Some((key, value)) = line.split_once('=') {
+            if table == "[[packages]]" && key.trim() == "name" {
+                names.push(value.trim().trim_matches('"').to_string());
+            }
+        }
+    }
+    names
+}
+
+/// The package names dnf4's plugin locks: `name-[epoch:]version-release.*` lines, without comments and excludes.
+fn dnf4_locked(list: &str) -> Vec<String> {
+    list.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('!'))
+        .filter_map(|line| {
+            let nevr = line.strip_suffix(".*").unwrap_or(line);
+            let (name_version, _release) = nevr.rsplit_once('-')?;
+            let (name, _version) = name_version.rsplit_once('-')?;
+            Some(name.to_string())
+        })
+        .collect()
 }
 
 /// The root helper refreshes dnf's metadata, asks dnf as root what the update takes, and updates by
@@ -568,5 +656,49 @@ Operation aborted.
         );
         assert_eq!(simulation.upgrades[2].to, "7.76.1-44.el9_9.1");
         assert_eq!(simulation.removes, ["curl-plugin-1.0-1.el9.x86_64"]);
+    }
+
+    #[test]
+    fn version_locks_of_dnf5_and_dnf4_are_holds_and_dnf4_needs_its_plugin_to_add_one() {
+        let fixture = Fixture::new();
+        // What `dnf versionlock add curl` wrote on Fedora 45, and dnf4's plugin on AlmaLinux 9 (an exclude added).
+        fixture.file(
+            "/etc/dnf/versionlock.toml",
+            "version = \"1.0\"\n\n[[packages]]\nname = \"curl\"\ncomment = \"Added by 'versionlock add' command\"\n\n\
+             [[packages.conditions]]\nkey = \"evr\"\ncomparator = \"=\"\nvalue = \"8.21.0-8.fc45\"\n",
+        );
+        fixture.file(
+            "/etc/dnf/plugins/versionlock.list",
+            "\n# Added lock on Thu Dec  3 10:01:42 2026\nexpat-0:2.5.0-9.el9_9.8.*\n!vim-enhanced-2:9.1-1.el9.*\n",
+        );
+        let installed = [
+            rpm("curl", "8.21.0-8.fc45", "x86_64", 10),
+            rpm("expat", "2.5.0-9.el9_9.8", "x86_64", 10),
+            rpm("vim-enhanced", "2:9.1-1.el9", "x86_64", 10),
+        ];
+        let host = fixture.host(FakeRunner::new());
+        let held: Vec<String> = Holds::held(&Dnf, &host, &installed)
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(held, [installed[0].id.clone(), installed[1].id.clone()]);
+
+        let blocked = Holds::plan(&Dnf, &host, &installed[2], true).unwrap();
+        assert!(
+            blocked.blockers[0].contains("python3-dnf-plugin-versionlock"),
+            "{blocked:?}"
+        );
+        fixture.file("/usr/bin/dnf5", "");
+        let plan = Holds::plan(&Dnf, &fixture.host(FakeRunner::new()), &installed[2], true).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::hold_package(
+                "dnf",
+                "vim-enhanced",
+                true,
+                vec!["dnf".into(), "versionlock".into(), "add".into(), "vim-enhanced".into()]
+            )]
+        );
     }
 }
