@@ -65,8 +65,11 @@ their project publishes. Each updates with its own command, as the user.
     | Deno | `deno --version` | `denoland/deno` | `deno upgrade` |
     | Homebrew | `brew --version` | `Homebrew/brew`, plain tags | `brew update` |
 - **None of these sources is in `update --all`;** they update when named.
-- **Build:** `scripts/package.sh` builds ring's C with `musl-gcc` (`CC_<target>`, overridable). The packages workflow
-  installs `musl-tools`.
+- **Build:**
+  - `scripts/package.sh` builds ring's C with `musl-gcc` (`CC_<target>`, overridable), and the packages workflow
+    installs `musl-tools`.
+  - The AUR package's PKGBUILD sets `options=('!lto')`: makepkg's `-flto=auto` makes ring's C into GCC LTO objects,
+    which the release link of the Rust binaries cannot use.
 - **Dependencies:** `ureq` 3.5 (without default features: no gzip, no Mozilla roots), `rustls` 0.23 (ring, no
   aws-lc), `rustls-native-certs` 0.8. `deny.toml` allows ISC (`ring`, `rustls-webpki`, `untrusted`), which is
   GPL-compatible.
@@ -120,6 +123,14 @@ Decisions taken while building it, the first three chosen by the owner:
 - **The static build:** `cargo build --release --target x86_64-unknown-linux-musl` fails without a musl C compiler
   (`failed to find tool "x86_64-linux-musl-gcc"`). With `CC_x86_64_unknown_linux_musl=musl-gcc`, in a `rust:latest`
   container with `musl-tools`, it built a `static-pie linked` binary.
+- **The AUR package:**
+  - On this pull request, CI's `packages / test (aur, x86_64)` failed and every other job passed. The log was not
+    readable without signing in to GitHub.
+  - Reproduced in an `archlinux:latest` container with makepkg's flags: with `LTOFLAGS` (`-flto=auto`) in `CFLAGS`,
+    `cargo build --release -p housekeeper-cli` failed (`linking with x86_64-linux-gnu-gcc failed`), and
+    `cargo test -p housekeeper-core` passed. Without them, the build passed.
+  - With `options=('!lto')`, `scripts/test-aur.sh` ended "OK: the AUR package builds, installs and removes on Arch
+    Linux".
 - **This machine (Ubuntu 26.04), as the user, `housekeeper updates`:** after the debug build, about 16 seconds in
   all. It found:
   - cargo-deny 0.21.0 → 0.22.3 and rmux 0.8.0 → 0.11.0 (cargo);
