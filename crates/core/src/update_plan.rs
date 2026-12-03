@@ -1,6 +1,8 @@
 //! Update plans (decision D58): how chosen updates would be installed, by the rules of each source's tool, so they can
 //! be reviewed before anything changes. A plan only describes; nothing here installs anything.
 
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 
 use crate::hold::read_holds;
@@ -29,6 +31,19 @@ pub struct UpdatePlan {
     /// What the package manager says the update takes; `None` when it was not asked or could not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulation: Option<UpdateSimulation>,
+    /// Files the steps download that are then installed through the install review (D61), each replacing an
+    /// installed package: an app from a downloaded file updates that way.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installs: Vec<InstallAfter>,
+}
+
+/// A downloaded file to install after an update's steps, in place of an installed package of the same source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallAfter {
+    /// Where the steps put it (logical, absolute).
+    pub file: PathBuf,
+    /// The `Package::id` of what it replaces.
+    pub replacing: String,
 }
 
 impl UpdatePlan {
@@ -40,6 +55,7 @@ impl UpdatePlan {
             cautions: Vec::new(),
             restart: false,
             simulation: None,
+            installs: Vec::new(),
         }
     }
 

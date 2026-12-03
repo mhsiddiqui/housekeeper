@@ -10,16 +10,18 @@ use std::path::{Path, PathBuf};
 use housekeeper_core::text::wildcard_match;
 use housekeeper_core::update_source::update_sources;
 use housekeeper_core::{
-    Actor, Availability, Checked, FileInstaller, FilePackage, FileType, Host, InstallFile, InstallPlan, InstallReason,
-    Package, PackageKind, RemovalPlan, Remover, ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind,
-    Step, Tier, Update, UpdatePlan, UpdateSource, Updater,
+    Action, Actor, Availability, Checked, DigestAlgorithm, Fetched, FileDigest, FileInstaller, FilePackage, FileType,
+    Host, InstallAfter, InstallFile, InstallPlan, InstallReason, Package, PackageKind, RemovalPlan, Remover,
+    ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, UpdateSource,
+    Updater,
 };
 
 use crate::desktop::{appimage_entry, icon_of};
 use crate::files::{is_appimage, is_appimage_head, looks_like_version, resolve_symlinks, scope_of};
 use crate::formats::{elf_machine, path_arg};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
-use crate::published::{Lookups, compare_versions, github_release};
+use crate::published::{Asset, Lookups, compare_versions, github_release};
+use crate::xdg::download_dir;
 use crate::{elf, squashfs, zsync};
 
 pub const ID: SourceId = SourceId::new("appimage");
@@ -153,7 +155,7 @@ impl Updater for AppImageSource {
             let Some(path) = &package.location else {
                 continue;
             };
-            let lookup = match chosen.get(&format!("{ID}:{}", package.id)) {
+            let lookup = match chosen.get(&format!("{ID}:{}", package.name)) {
                 Some(source) => Lookup::GitHub(source.clone()),
                 None => match update_information(host, path) {
                     Ok(Some(info)) => match lookup_of(&info) {
@@ -173,7 +175,7 @@ impl Updater for AppImageSource {
                     }
                 },
             };
-            let found = newer(host, package, path, &lookup).map(|found| found.map(|(update, _)| update));
+            let found = newer(host, package, path, &lookup).map(|found| found.map(|found| found.update));
             lookups.answered(package, found);
         }
         if !nowhere.is_empty() {
@@ -191,11 +193,14 @@ impl Updater for AppImageSource {
         lookups.finish()
     }
 
-    /// Housekeeper does not yet download and install a newer build itself (plan 7.9), so each plan is blocked and
-    /// says where the new file is.
+    /// Each new build is downloaded into the download folder, checked against the checksum its publisher gives, and
+    /// then installed as `housekeeper install` installs a file, in place of the copy it updates (D61). That install has
+    /// its own plan, shown when the download is there.
     fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
         let chosen = update_sources(host)?;
-        let mut blockers = Vec::new();
+        let downloads = download_dir(host).unwrap_or_else(|| host.home().join("Downloads"));
+        let mut plan = UpdatePlan::new(updates, Vec::new());
+        let mut taken: Vec<PathBuf> = Vec::new();
         for update in updates {
             let Some((package, path)) = installed
                 .iter()
@@ -204,29 +209,43 @@ impl Updater for AppImageSource {
             else {
                 continue;
             };
-            let lookup = match chosen.get(&format!("{ID}:{}", package.id)) {
+            let lookup = match chosen.get(&format!("{ID}:{}", package.name)) {
                 Some(source) => Some(Lookup::GitHub(source.clone())),
                 None => update_information(host, path)?.and_then(|info| lookup_of(&info).ok()),
             };
-            let url = match lookup.map(|lookup| newer(host, package, path, &lookup)) {
-                Some(Ok(Some((_, url)))) => url,
+            let found = match lookup.map(|lookup| newer(host, package, path, &lookup)) {
+                Some(Ok(Some(found))) => found,
                 Some(Err(error)) => {
-                    blockers.push(format!("{}: {}", update.name, error.reason()));
+                    plan.blockers.push(format!("{}: {}", update.name, error.reason()));
                     continue;
                 }
                 _ => {
-                    blockers.push(format!("{} has no newer build any more", update.name));
+                    plan.blockers
+                        .push(format!("{} has no newer build any more", update.name));
                     continue;
                 }
             };
-            blockers.push(format!(
-                "Housekeeper does not install new builds of downloaded apps yet: download {url}, install it with \
-                 `housekeeper install`, then remove {}",
-                path.display()
-            ));
+            let to = free_path(host, &downloads, &file_name_of(&found.url), &taken);
+            if found.digest.is_none() {
+                plan.cautions.push(format!(
+                    "{}'s release publishes no checksum, so only the HTTPS connection vouches for the download",
+                    update.name
+                ));
+            }
+            plan.steps.push(Step::download(found.url, &to, found.digest));
+            plan.installs.push(InstallAfter {
+                file: to.clone(),
+                replacing: package.id.clone(),
+            });
+            taken.push(to);
         }
-        let mut plan = UpdatePlan::new(updates, Vec::new());
-        plan.blockers = blockers;
+        if !plan.installs.is_empty() {
+            plan.cautions.push(
+                "each download is then installed as `housekeeper install` installs a file, after its plan is shown: \
+                 it replaces the copy it updates, which goes to the Trash with its menu entry and icon"
+                    .to_string(),
+            );
+        }
         Ok(plan)
     }
 
@@ -280,22 +299,23 @@ fn lookup_of(info: &str) -> Result<Lookup, String> {
     }
 }
 
-/// The update `lookup` finds for the AppImage at `path`, with the address of the new build's file; `None` when the
-/// installed file is the newest.
-fn newer(
-    host: &Host,
-    package: &Package,
-    path: &Path,
-    lookup: &Lookup,
-) -> Result<Option<(Update, String)>, SourceError> {
+/// A newer build: the update, where its file is, and the checksum its publisher gives.
+struct Found {
+    update: Update,
+    url: String,
+    digest: Option<FileDigest>,
+}
+
+/// The update `lookup` finds for the AppImage at `path`; `None` when the installed file is the newest.
+fn newer(host: &Host, package: &Package, path: &Path, lookup: &Lookup) -> Result<Option<Found>, SourceError> {
     let missing = |what: String| SourceError::parse(package.name.as_str(), what);
     match lookup {
-        Lookup::Zsync(url) => by_zsync(host, package, path, url, None),
+        Lookup::Zsync(url) => by_zsync(host, package, path, url, None, None),
         Lookup::GitHubZsync { repo, tag, pattern } => {
             let Some(release) = github_release(host, repo, tag.as_deref())? else {
                 return Ok(None);
             };
-            let asset = release
+            let zsync = release
                 .assets
                 .iter()
                 .find(|asset| wildcard_match(pattern, &asset.name))
@@ -305,7 +325,15 @@ fn newer(
                         release.tag
                     ))
                 })?;
-            by_zsync(host, package, path, &asset.url, Some(release_version(&release.tag)))
+            // The build itself sits beside its `.zsync` file; GitHub gives its SHA-256.
+            let build = zsync.name.strip_suffix(".zsync").unwrap_or(&zsync.name);
+            let digest = release
+                .assets
+                .iter()
+                .find(|asset| asset.name == build)
+                .and_then(github_digest);
+            let version = Some(release_version(&release.tag));
+            by_zsync(host, package, path, &zsync.url, version, digest)
         }
         Lookup::GitHub(source) => {
             let Some(release) = github_release(host, &source.github, None)? else {
@@ -343,28 +371,39 @@ fn newer(
                 Some(installed) => compare_versions(&version, installed) == Ordering::Greater,
                 None => asset.name != file_name,
             };
-            Ok(is_newer.then(|| {
-                let mut update = Update::of(package, version);
-                update.origin = Some(format!("github.com/{}", source.github));
-                (update, asset.url.clone())
+            if !is_newer {
+                return Ok(None);
+            }
+            let digest = match github_digest(asset) {
+                Some(digest) => Some(digest),
+                None => published_checksum(host, &release.assets, &asset.name)?,
+            };
+            let mut update = Update::of(package, version);
+            update.origin = Some(format!("github.com/{}", source.github));
+            Ok(Some(Found {
+                update,
+                url: asset.url.clone(),
+                digest,
             }))
         }
     }
 }
 
 /// The update a `.zsync` file at `url` describes, when its build is not the installed file; `version` is the release's,
-/// else the one its file name gives, else its file name.
+/// else the one its file name gives, else its file name. The download is checked against `digest`, else against the
+/// SHA-1 the `.zsync` file gives.
 fn by_zsync(
     host: &Host,
     package: &Package,
     path: &Path,
     url: &str,
     version: Option<String>,
-) -> Result<Option<(Update, String)>, SourceError> {
+    digest: Option<FileDigest>,
+) -> Result<Option<Found>, SourceError> {
     let Some(header) = zsync::fetch(host, url)? else {
         return Err(SourceError::parse(url, "there is no such .zsync file"));
     };
-    if header.sha1.eq_ignore_ascii_case(&zsync::sha1_of(host, path)?) {
+    if header.sha1.eq_ignore_ascii_case(&host.sha1(path)?) {
         return Ok(None);
     }
     let version = version
@@ -376,7 +415,103 @@ fn by_zsync(
         .strip_prefix("https://")
         .and_then(|rest| rest.split('/').next())
         .map(str::to_string);
-    Ok(Some((update, zsync::file_url(url, &header))))
+    let digest = digest.or_else(|| {
+        Some(FileDigest {
+            algorithm: DigestAlgorithm::Sha1,
+            hex: header.sha1.to_ascii_lowercase(),
+            from: "its .zsync file".to_string(),
+        })
+    });
+    Ok(Some(Found {
+        update,
+        url: zsync::file_url(url, &header),
+        digest,
+    }))
+}
+
+/// The SHA-256 GitHub gives for a release file (`sha256:<hex>`).
+fn github_digest(asset: &Asset) -> Option<FileDigest> {
+    let hex = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+    Some(FileDigest {
+        algorithm: DigestAlgorithm::Sha256,
+        hex: hex.to_ascii_lowercase(),
+        from: "the GitHub release".to_string(),
+    })
+}
+
+/// The SHA-256 of the release file `name` in a checksum file the release publishes beside it (`<name>.sha256`,
+/// `SHA256SUMS`, `checksums.txt`…): a line with the file's name, or the file's only checksum.
+fn published_checksum(host: &Host, assets: &[Asset], name: &str) -> Result<Option<FileDigest>, SourceError> {
+    let own = [format!("{name}.sha256"), format!("{name}.sha256sum")];
+    let shared = ["sha256sums", "sha256sums.txt", "checksums.txt", "checksums.sha256"];
+    let Some(file) = assets
+        .iter()
+        .find(|asset| own.contains(&asset.name) || shared.contains(&asset.name.to_ascii_lowercase().as_str()))
+    else {
+        return Ok(None);
+    };
+    let Fetched::Found(text) = host.fetch(&file.url)? else {
+        return Ok(None);
+    };
+    let is_hex = |word: &&str| word.len() == 64 && word.chars().all(|c| c.is_ascii_hexdigit());
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let line = lines
+        .iter()
+        .find(|line| line.split_whitespace().any(|word| word.trim_start_matches('*') == name))
+        .or_else(|| lines.first().filter(|_| lines.len() == 1 && own.contains(&file.name)));
+    Ok(line
+        .and_then(|line| line.split_whitespace().find(is_hex))
+        .map(|hex| FileDigest {
+            algorithm: DigestAlgorithm::Sha256,
+            hex: hex.to_ascii_lowercase(),
+            from: format!("{} in the GitHub release", file.name),
+        }))
+}
+
+/// The file name at the end of `url`, with `%XX` escapes undone.
+fn file_name_of(url: &str) -> String {
+    let last = url.rsplit('/').next().unwrap_or(url);
+    let last = last.split(['?', '#']).next().unwrap_or(last);
+    let bytes = last.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let escaped = (bytes[index] == b'%')
+            .then(|| last.get(index + 1..index + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                decoded.push(byte);
+                index += 3;
+            }
+            None => {
+                decoded.push(bytes[index]);
+                index += 1;
+            }
+        }
+    }
+    let name = String::from_utf8_lossy(&decoded).replace('/', "_");
+    if name.is_empty() {
+        "download.AppImage".to_string()
+    } else {
+        name
+    }
+}
+
+/// `dir/name`, or `dir/name (2)`… when something is there or another download of the plan takes it.
+fn free_path(host: &Host, dir: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
+    (1..)
+        .map(|n| match n {
+            1 => dir.join(name),
+            n => dir.join(format!("{stem} ({n}){extension}")),
+        })
+        .find(|path| host.symlink_metadata(path).is_none() && !taken.contains(path))
+        .unwrap_or_else(|| dir.join(name))
 }
 
 /// A release's version: its tag without a leading `v`.
@@ -450,7 +585,8 @@ impl Remover for AppImageSource {
 /// already), made executable, its icon taken out of its image into a folder of its own, and a menu entry written that
 /// starts it, made from the entry it carries. An image Housekeeper cannot read because it is DwarFS gives up its icon
 /// to the AppImage's own `--appimage-extract`, run once after the plan is confirmed (D55); without any icon the entry
-/// shows the desktop's generic one. Installing it does not touch other copies of the same app.
+/// shows the desktop's generic one. Installing it does not touch other copies of the same app, except the one a new
+/// build replaces (D61): that copy is removed first, as `housekeeper remove` would, so its place is free.
 impl FileInstaller for AppImageSource {
     fn plan(&self, host: &Host, file: &InstallFile<'_>) -> Result<InstallPlan, SourceError> {
         let applications = host.home().join(APPLICATIONS);
@@ -473,12 +609,30 @@ impl FileInstaller for AppImageSource {
             .join("applications")
             .join(format!("appimage-{slug}.desktop"));
         let icon_dir = host.data_home().join(ICONS).join(&slug);
-        let mut steps = Vec::new();
+        let mut steps = match file.replacing {
+            Some(old) => Remover::plan(self, host, old)?.steps,
+            None => Vec::new(),
+        };
+        let freed: Vec<PathBuf> = steps
+            .iter()
+            .filter_map(|step| match &step.action {
+                Action::Trash { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
         let mut blockers = Vec::new();
         let mut cautions = Vec::new();
+        if let Some(old) = file.replacing {
+            cautions.push(format!(
+                "it replaces {}{}, which goes to the Trash first with its menu entry and icon",
+                old.location.as_deref().unwrap_or(Path::new(&old.id)).display(),
+                old.version.as_deref().map(|v| format!(" ({v})")).unwrap_or_default()
+            ));
+        }
+        let is_taken = |path: &Path| host.symlink_metadata(path).is_some() && !freed.iter().any(|free| free == path);
         let taken = |path: &Path| format!("{} is there already; remove what is there first", path.display());
         if target != file.path {
-            if host.symlink_metadata(&target).is_some() {
+            if is_taken(&target) {
                 blockers.push(taken(&target));
             } else if !same_file_system(host, file.path, &applications) {
                 blockers.push(format!(
@@ -505,7 +659,7 @@ impl FileInstaller for AppImageSource {
         // Steps after the menu entry: a failing extractor then leaves a working app, only without its icon.
         let mut after_entry = Vec::new();
         let icon = if let Some((offset, member)) = inside.icon {
-            if host.symlink_metadata(&icon_dir).is_some() {
+            if is_taken(&icon_dir) {
                 blockers.push(taken(&icon_dir));
             }
             // unsquashfs makes its destination folder, but not the folders above it.
@@ -531,7 +685,7 @@ impl FileInstaller for AppImageSource {
             ));
             icon_dir.join(member).to_string_lossy().into_owned()
         } else if let Some(why) = extract {
-            if host.symlink_metadata(&icon_dir).is_some() {
+            if is_taken(&icon_dir) {
                 blockers.push(taken(&icon_dir));
             }
             steps.push(Step::run(
@@ -566,7 +720,7 @@ impl FileInstaller for AppImageSource {
         } else {
             GENERIC_ICON.to_string()
         };
-        if host.symlink_metadata(&entry_path).is_some() {
+        if is_taken(&entry_path) {
             blockers.push(taken(&entry_path));
         }
         let contents = appimage_entry(inside.entry.as_deref(), &target, &name, &icon);
@@ -961,6 +1115,15 @@ mod tests {
         /// The plan for `~/Downloads/<FILE>` on Ubuntu, with `prepare` adding files first; `runner` is given the real
         /// path of the fixture's root.
         fn plan(prepare: impl FnOnce(&Fixture), runner: impl FnOnce(&str) -> FakeRunner) -> InstallPlan {
+            plan_replacing(prepare, runner, None)
+        }
+
+        /// [`plan`] for a newer build of the installed item `replacing` (`source:id`) names.
+        fn plan_replacing(
+            prepare: impl FnOnce(&Fixture),
+            runner: impl FnOnce(&str) -> FakeRunner,
+            replacing: Option<&str>,
+        ) -> InstallPlan {
             let fixture = Fixture::new();
             fixture.file("/etc/os-release", "ID=ubuntu\nID_LIKE=debian\n");
             let path = format!("{HOME}/Downloads/{FILE}");
@@ -971,11 +1134,17 @@ mod tests {
             let vars = [("HOME".to_string(), HOME.to_string())].into_iter().collect();
             let host = Host::new(root, HOME, vars, runner);
             let platform = LinuxPlatform::detect(&host);
-            let inspection = Housekeeper::new(Box::new(platform), host)
-                .inspect(Path::new(&path))
-                .unwrap()
-                .unwrap();
-            inspection.install.unwrap()
+            let housekeeper = Housekeeper::new(Box::new(platform), host);
+            let inspection = match replacing {
+                Some(query) => {
+                    let housekeeper_core::Lookup::Found(old) = housekeeper.show(query) else {
+                        panic!("{query} is not installed");
+                    };
+                    housekeeper.inspect_replacing(Path::new(&path), &old.package)
+                }
+                None => housekeeper.inspect(Path::new(&path)),
+            };
+            inspection.unwrap().unwrap().install.unwrap()
         }
 
         const LISTING: &str = "\
@@ -1062,6 +1231,62 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
             );
             assert!(!contents.contains("TryExec"), "{contents}");
             assert!(lines.contains(&"Categories=Qt;KDE;Graphics;"), "{contents}");
+        }
+
+        #[test]
+        fn a_new_build_takes_the_place_of_the_copy_it_updates_after_moving_that_to_the_trash() {
+            let old = format!("{HOME}/Applications/{FILE}");
+            let entry = format!("{HOME}/.local/share/applications/appimage-krita.desktop");
+            let icons = format!("{HOME}/.local/share/icons/appimage/krita");
+            let plan = plan_replacing(
+                |fixture| {
+                    fixture
+                        .file(&old, appimage())
+                        .file(
+                            &entry,
+                            format!(
+                                "[Desktop Entry]\nType=Application\nName=Krita\nExec={old} %F\n\
+                                 Icon={icons}/krita.png\n"
+                            ),
+                        )
+                        .file(&format!("{icons}/krita.png"), "png");
+                },
+                |root| {
+                    let real = format!("{root}{HOME}/Downloads/{FILE}");
+                    FakeRunner::new()
+                        .respond(&format!("unsquashfs -o {OFFSET} -lls {real}"), LISTING)
+                        .respond(
+                            &format!("unsquashfs -o {OFFSET} -cat {real} org.kde.krita.desktop"),
+                            ENTRY,
+                        )
+                },
+                Some(&format!("appimage:{old}")),
+            );
+            assert!(
+                plan.blockers.is_empty(),
+                "what the old copy frees is not taken: {plan:?}"
+            );
+            assert_eq!(
+                plan.steps[..4],
+                [
+                    Step::trash(Actor::User, &old),
+                    Step::trash(Actor::User, &entry),
+                    Step::trash(Actor::User, &icons),
+                    Step::move_file(Actor::User, format!("{HOME}/Downloads/{FILE}"), &old),
+                ]
+            );
+            assert!(
+                plan.cautions
+                    .iter()
+                    .any(|caution| caution.starts_with(&format!("it replaces {old}"))),
+                "{:?}",
+                plan.cautions
+            );
+            assert!(
+                plan.cautions.iter().all(|caution| !caution.contains("stays installed")),
+                "the copy it replaces is no other copy: {:?}",
+                plan.cautions
+            );
         }
 
         #[test]
@@ -1192,6 +1417,8 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
         const ZSYNC: &str = "https://github.com/AppImageCommunity/AppImageUpdate/releases/download/continuous/\
             AppImageUpdate-x86_64.AppImage.zsync";
 
+        const OBSIDIAN: &str = "https://example.org/Obsidian%201.7.4.AppImage";
+
         /// An AppImage whose `.upd_info` holds `info` (none when empty).
         fn appimage(info: &str) -> Vec<u8> {
             let mut padded = info.as_bytes().to_vec();
@@ -1208,10 +1435,14 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
             file
         }
 
+        /// GitHub gives the SHA-256 of the build, beside its `.zsync` file.
+        const BUILD_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
         fn release() -> String {
             format!(
                 "{{\"tag_name\": \"continuous\", \"assets\": [\
-                 {{\"name\": \"AppImageUpdate-x86_64.AppImage\", \"browser_download_url\": \"{}\"}},\
+                 {{\"name\": \"AppImageUpdate-x86_64.AppImage\", \"browser_download_url\": \"{}\", \
+                 \"digest\": \"sha256:{BUILD_SHA256}\"}},\
                  {{\"name\": \"AppImageUpdate-x86_64.AppImage.zsync\", \"browser_download_url\": \"{ZSYNC}\"}}]}}",
                 ZSYNC.trim_end_matches(".zsync")
             )
@@ -1229,21 +1460,33 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 )
                 .file(&format!("{HOME}/Applications/Obsidian-1.6.7.AppImage"), appimage(""))
                 .file(&format!("{HOME}/Downloads/Tool-2.0.AppImage"), appimage(""))
+                // Not an AppImage: a download that broke off, in the way of the new build's name.
+                .file(&format!("{HOME}/Downloads/Obsidian 1.7.4.AppImage"), "partial")
                 .file(
                     &format!("{HOME}/.local/state/housekeeper/update-sources.json"),
-                    format!(
-                        "{{\"schema\": 1, \"sources\": {{\"appimage:{HOME}/Applications/Obsidian-1.6.7.AppImage\": \
-                         {{\"github\": \"obsidianmd/obsidian-releases\", \"pattern\": \"Obsidian-*.AppImage\"}}}}}}"
-                    ),
+                    "{\"schema\": 1, \"sources\": {\"appimage:Obsidian\": \
+                     {\"github\": \"obsidianmd/obsidian-releases\", \"pattern\": \"Obsidian-*.AppImage\"}}}",
                 );
+            let sums = "https://example.org/SHA256SUMS";
             let web = FakeWeb::new()
                 .respond(RELEASE, &release())
                 .respond(ZSYNC, HEADER)
                 .respond(
                     "https://api.github.com/repos/obsidianmd/obsidian-releases/releases/latest",
-                    "{\"tag_name\": \"v1.7.4\", \"assets\": [\
-                     {\"name\": \"Obsidian-1.7.4.AppImage\", \"browser_download_url\": \"https://example.org/Obsidian-1.7.4.AppImage\"},\
-                     {\"name\": \"Obsidian-1.7.4-arm64.AppImage\", \"browser_download_url\": \"https://example.org/arm\"}]}",
+                    &format!(
+                        "{{\"tag_name\": \"v1.7.4\", \"assets\": [\
+                         {{\"name\": \"Obsidian-1.7.4.AppImage\", \"browser_download_url\": \"{OBSIDIAN}\"}},\
+                         {{\"name\": \"Obsidian-1.7.4-arm64.AppImage\", \"browser_download_url\": \"https://example.org/arm\"}},\
+                         {{\"name\": \"SHA256SUMS\", \"browser_download_url\": \"{sums}\"}}]}}"
+                    ),
+                )
+                .respond(
+                    sums,
+                    &format!(
+                        "{}  Obsidian-1.7.4-arm64.AppImage\n{}  *Obsidian-1.7.4.AppImage\n",
+                        "1".repeat(64),
+                        "AB".repeat(32)
+                    ),
                 );
             let host = fixture.host_with_web(FakeRunner::new(), web);
             let installed = AppImageSource.inventory(&host, &ScanContext::default()).unwrap();
@@ -1268,17 +1511,77 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
             );
 
             let plan = Updater::plan(&AppImageSource, &host, &installed, &checked.updates).unwrap();
-            assert!(plan.steps.is_empty());
-            assert_eq!(plan.blockers.len(), 2);
-            assert!(
-                plan.blockers[0].contains(
-                    "download https://github.com/AppImageCommunity/AppImageUpdate/releases/download/continuous/\
-                     AppImageUpdate-x86_64.AppImage,"
-                ),
-                "{:?}",
-                plan.blockers
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            let digest = |algorithm, hex: &str, from: &str| {
+                Some(FileDigest {
+                    algorithm,
+                    hex: hex.to_string(),
+                    from: from.to_string(),
+                })
+            };
+            assert_eq!(
+                plan.steps,
+                [
+                    Step::download(
+                        ZSYNC.trim_end_matches(".zsync"),
+                        format!("{HOME}/Downloads/AppImageUpdate-x86_64.AppImage"),
+                        digest(DigestAlgorithm::Sha256, BUILD_SHA256, "the GitHub release")
+                    ),
+                    Step::download(
+                        OBSIDIAN,
+                        format!("{HOME}/Downloads/Obsidian 1.7.4 (2).AppImage"),
+                        digest(
+                            DigestAlgorithm::Sha256,
+                            &"ab".repeat(32),
+                            "SHA256SUMS in the GitHub release"
+                        )
+                    ),
+                ]
             );
-            assert!(plan.blockers[1].contains("download https://example.org/Obsidian-1.7.4.AppImage,"));
+            let installs: Vec<_> = plan
+                .installs
+                .iter()
+                .map(|after| (after.file.clone(), after.replacing.as_str()))
+                .collect();
+            assert_eq!(
+                installs,
+                [
+                    (
+                        PathBuf::from(format!("{HOME}/Downloads/AppImageUpdate-x86_64.AppImage")),
+                        installed[0].id.as_str()
+                    ),
+                    (
+                        PathBuf::from(format!("{HOME}/Downloads/Obsidian 1.7.4 (2).AppImage")),
+                        installed[1].id.as_str()
+                    ),
+                ]
+            );
+        }
+
+        #[test]
+        fn a_build_without_any_other_checksum_is_checked_against_the_sha1_its_zsync_file_gives() {
+            let fixture = Fixture::new();
+            fixture.file(
+                &format!("{HOME}/Applications/App.AppImage"),
+                appimage("zsync|https://example.org/App.AppImage.zsync"),
+            );
+            let web = FakeWeb::new().respond("https://example.org/App.AppImage.zsync", HEADER);
+            let host = fixture.host_with_web(FakeRunner::new(), web);
+            let installed = AppImageSource.inventory(&host, &ScanContext::default()).unwrap();
+            let checked = AppImageSource.check(&host, &installed).unwrap();
+            let plan = Updater::plan(&AppImageSource, &host, &installed, &checked.updates).unwrap();
+            assert_eq!(
+                plan.steps,
+                [Step::download(
+                    "https://example.org/AppImageUpdate-x86_64.AppImage",
+                    format!("{HOME}/Downloads/AppImageUpdate-x86_64.AppImage"),
+                    Some(FileDigest {
+                        algorithm: DigestAlgorithm::Sha1,
+                        hex: "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83".into(),
+                        from: "its .zsync file".into(),
+                    })
+                )]
+            );
         }
 
         #[test]
@@ -1291,7 +1594,7 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 &format!("{HOME}/Applications/Old.AppImage"),
                 appimage("zsync|http://example.org/Old.zsync"),
             );
-            let sha1 = zsync::sha1_of(&fixture.host(FakeRunner::new()), Path::new(&path)).unwrap();
+            let sha1 = fixture.host(FakeRunner::new()).sha1(&path).unwrap();
             let same = HEADER.replace("4e1243bd22c66e76c2ba9eddc1f91394e57f9f83", &sha1);
             let web = FakeWeb::new().respond(RELEASE, &release()).respond(ZSYNC, &same);
             let host = fixture.host_with_web(FakeRunner::new(), web);

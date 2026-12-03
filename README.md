@@ -316,8 +316,11 @@ Debian packages: 166 updates, against repository data from just now.
   a build whose checksum differs from your file is newer, as AppImageUpdate decides. For an AppImage that says
   nowhere, `housekeeper update-source <name> --github owner/name` names the GitHub repository whose latest release
   carries it (`--pattern` names its file there, by default the current file's name with the version as `*`); a newer
-  release version is then an update. `--clear` forgets it. Housekeeper does not download the new build yet: the plan
-  says where it is.
+  release version is then an update. `--clear` forgets it. `housekeeper update` downloads the new build into your
+  download folder and checks it against the checksum its publisher gives (GitHub's for the release file, a checksum
+  file in the release, or the `.zsync` file's); one that does not match is removed. The new file's install plan is
+  then shown, as `housekeeper install` shows it, and once you agree it takes the old copy's place: the old file, its
+  menu entry and its icon go to the Trash.
 - **Housekeeper's own lookups** use HTTPS only, trust the certificates your system trusts, follow `HTTPS_PROXY`, send
   no account or cookie, and keep each answer in `~/.cache/housekeeper/web` so an unchanged one is not sent again.
   GitHub answers 60 lookups an hour without an account; when that is used up, Housekeeper waits until it resets.

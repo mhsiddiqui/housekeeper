@@ -2,17 +2,11 @@
 //! (AppImages: `zsync|…`, `gh-releases-zsync|…`). Only the header is read: the build it describes is new when its
 //! `SHA-1` differs from the installed file's, as AppImageUpdate decides (D61).
 
-use std::path::Path;
-
 use housekeeper_core::{Fetched, Host, SourceError};
-use sha1::{Digest, Sha1};
 
 /// How much of a `.zsync` file is read: its header is a few hundred bytes; the block checksums after it can be
 /// megabytes.
 const HEADER_BYTES: u64 = 16 * 1024;
-
-/// How much of a file is hashed at a time.
-const CHUNK: usize = 1 << 20;
 
 /// What a `.zsync` header says about the build it describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,25 +67,9 @@ pub(crate) fn file_url(zsync_url: &str, header: &Header) -> String {
     }
 }
 
-/// The SHA-1 of the file at `path`, in lowercase hexadecimal.
-pub(crate) fn sha1_of(host: &Host, path: &Path) -> Result<String, SourceError> {
-    let mut hasher = Sha1::new();
-    let mut offset = 0u64;
-    loop {
-        let chunk = host.read_at(path, offset, CHUNK)?;
-        hasher.update(&chunk);
-        if chunk.len() < CHUNK {
-            break;
-        }
-        offset += CHUNK as u64;
-    }
-    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use housekeeper_core::testing::{FakeRunner, Fixture};
 
     /// The header of AppImageUpdate's `.zsync` file, as zsyncmake writes it; binary block checksums follow.
     pub(crate) const HEADER: &str = "zsync: 0.6.2\nFilename: AppImageUpdate-x86_64.AppImage\nMTime: Wed, 25 Dec 2024 \
@@ -111,16 +89,5 @@ pub(crate) mod tests {
             AppImageUpdate-x86_64.AppImage"
         );
         assert_eq!(header("zsync: 0.6.2\nFilename: x\n\n"), None);
-    }
-
-    #[test]
-    fn the_sha1_is_of_the_whole_file() {
-        let fixture = Fixture::new();
-        fixture.file("/app", "hello\n");
-        let host = fixture.host(FakeRunner::new());
-        assert_eq!(
-            sha1_of(&host, Path::new("/app")).unwrap(),
-            "f572d396fae9206628714fb2ce00f72e94f2258f"
-        );
     }
 }

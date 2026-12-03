@@ -640,6 +640,7 @@ mod tests {
                 path,
                 format: "pacman",
                 package: None,
+                replacing: None,
             };
             InstallSimulator::simulate(&Pacman, &host, &file).unwrap()
         };

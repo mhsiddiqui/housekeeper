@@ -1252,6 +1252,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "ureq",
@@ -1277,7 +1278,6 @@ dependencies = [
  "housekeeper-core",
  "serde",
  "serde_json",
- "sha1",
  "toml 0.9.12+spec-1.1.0",
 ]
 

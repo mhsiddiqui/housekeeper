@@ -56,6 +56,12 @@ export function describeStep(step: Step): StepText {
         text: `${action.tool} ${action.hold ? "holds" : "releases"} ${action.package}`,
         command: commandLine(action.argv),
       };
+    case "download": {
+      const checked = action.digest
+        ? `, checked against the ${action.digest.algorithm === "sha1" ? "SHA-1" : "SHA-256"} ${action.digest.from} gives`
+        : "";
+      return { who, text: `Download ${action.url} to ${action.to}${checked}`, command: null };
+    }
   }
 }
 

@@ -268,6 +268,38 @@ impl Step {
             },
         }
     }
+
+    /// Downloads `url` into a new file at `to`, as the user, checked against `digest` when its publisher gives one
+    /// (D61).
+    pub fn download(url: impl Into<String>, to: impl Into<PathBuf>, digest: Option<FileDigest>) -> Self {
+        Self {
+            by: Actor::User,
+            action: Action::Download {
+                url: url.into(),
+                to: to.into(),
+                digest,
+            },
+        }
+    }
+}
+
+/// A checksum a file's publisher gives, to check a download against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileDigest {
+    pub algorithm: DigestAlgorithm,
+    /// Lowercase hexadecimal.
+    pub hex: String,
+    /// Where the publisher gives it, for people: `the GitHub release`, `its .zsync file`.
+    pub from: String,
+}
+
+/// How a [`FileDigest`] is computed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DigestAlgorithm {
+    Sha256,
+    /// What a `.zsync` file names a build by.
+    Sha1,
 }
 
 /// One package of an update and the version it was reviewed at (D58).
@@ -340,5 +372,13 @@ pub enum Action {
         package: String,
         hold: bool,
         argv: Vec<String>,
+    },
+    /// Downloads a file (an app's new build) into a new file, never replacing one that is there, and checks it against
+    /// `digest` when there is one; a download that does not match is removed again.
+    Download {
+        url: String,
+        to: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<FileDigest>,
     },
 }

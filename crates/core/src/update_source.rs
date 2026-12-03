@@ -1,6 +1,7 @@
 //! Update sources the user names for apps from downloaded files whose files say nowhere where newer releases are
 //! (decision D61): a GitHub repository and the name of the app's file in its releases. Kept in Housekeeper's state,
-//! `$XDG_STATE_HOME/housekeeper/update-sources.json` (D42), by the package's `source:id`.
+//! `$XDG_STATE_HOME/housekeeper/update-sources.json` (D42), by the package's source and name (`appimage:Obsidian`), so
+//! the choice outlives the file it was made for: an update replaces an AppImage with a file of another name.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -60,12 +61,12 @@ fn path(host: &Host) -> PathBuf {
     host.state_home().join("housekeeper/update-sources.json")
 }
 
-/// The key of `package` in the file: `source:id`.
+/// The key of `package` in the file: `source:name`.
 fn key(package: &Package) -> String {
-    format!("{}:{}", package.source, package.id)
+    format!("{}:{}", package.source, package.name)
 }
 
-/// Every update source the user set, by `source:id`.
+/// Every update source the user set, by `source:name`.
 pub fn update_sources(host: &Host) -> Result<BTreeMap<String, UpdateSource>, SourceError> {
     let path = path(host);
     let Some(text) = host.read_optional(&path)? else {

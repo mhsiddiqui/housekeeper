@@ -15,7 +15,7 @@ use crate::model::{Availability, Launcher, Metainfo, Package, Scope, SourceId, S
 use crate::platform::Platform;
 use crate::remove::{RemovalPlan, Remover, Simulation, Simulator, Step, UpgradeTo};
 use crate::source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
-use crate::testing::{FakeRunner, Fixture, HOME};
+use crate::testing::{FakeRunner, FakeWeb, Fixture, HOME};
 use crate::update::{Checked, Update, Updater};
 use crate::update_plan::{UpdatePlan, UpdateSimulation};
 
@@ -354,6 +354,17 @@ pub fn housekeeper_removing(
     let host = fixture.host_with_vars(runner, &[("PATH", "/usr/bin")]);
     let housekeeper = build(host, sources, Vec::new(), Vec::new(), Some(Arc::clone(&helper)));
     (housekeeper, helper)
+}
+
+/// For downloads: web lookups answered by `web`.
+pub fn housekeeper_downloading(fixture: &Fixture, web: FakeWeb) -> Housekeeper {
+    build(
+        fixture.host_with_web(FakeRunner::new(), web),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+    )
 }
 
 fn build(

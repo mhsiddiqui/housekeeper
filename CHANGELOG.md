@@ -42,7 +42,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 - `housekeeper updates` finds new builds of AppImages that carry update information (a `.zsync` file, or one in a
   GitHub release), the way AppImageUpdate does: a build whose checksum differs from yours. For an AppImage that says
   nowhere, `housekeeper update-source <name> --github owner/name` names the GitHub repository that publishes it.
-  Installing the new build is still yours to do; the plan says where it is.
+- `housekeeper update <AppImage>` downloads the new build into your download folder, checks it against the checksum
+  its publisher gives (GitHub's for the release file, a `SHA256SUMS`-style file in the release, or the `.zsync`
+  file's), and removes it again if it does not match. It then shows the install plan for the new file, as `housekeeper
+  install` does, asks, and installs it in place of the old copy, which goes to the Trash with its menu entry and icon.
 
 ## 0.4.3 (2026-12-02)
 

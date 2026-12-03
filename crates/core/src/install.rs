@@ -45,6 +45,9 @@ pub struct InstallFile<'a> {
     pub format: &'a str,
     /// What is inside, when it could be read.
     pub package: Option<&'a FilePackage>,
+    /// The installed package of the same source it is a newer build of, which the install replaces: an app from a
+    /// downloaded file being updated (D61). An installer that keeps copies side by side removes this one first.
+    pub replacing: Option<&'a Package>,
 }
 
 /// How a file would be installed.
@@ -135,8 +138,8 @@ impl Step {
 /// can be. A refusal blocks it, and so does a protected package of the source that it would remove. The installed copy
 /// of the same package, if any, is what it replaces, and the same version installed already is a caution; for an
 /// installer that installs beside other copies, each copy that stays is a caution instead. The file itself, when its
-/// source lists it where it is, is no other copy. A simulation that fails leaves the plan without one and says why in
-/// `warnings`.
+/// source lists it where it is, is no other copy, nor is the package it is a newer build of (`file.replacing`). A
+/// simulation that fails leaves the plan without one and says why in `warnings`.
 pub(crate) fn check(
     installer: &dyn FileInstaller,
     mut plan: InstallPlan,
@@ -148,6 +151,7 @@ pub(crate) fn check(
     let name = file.package.and_then(|package| package.name.as_deref());
     let mut copies = installed.iter().filter(|p| {
         p.location.as_deref() != Some(file.path)
+            && file.replacing.is_none_or(|replaced| replaced.id != p.id)
             && name.is_some_and(|name| p.name == name || p.app_ids.iter().any(|id| id == name))
     });
     if !installer.replaces_installed() {

@@ -4,8 +4,8 @@ use std::io::{self, Write};
 
 use housekeeper_core::history::{HistoryEntry, StepOutcome};
 use housekeeper_core::{
-    Action, Actor, Details, FilesFrom, HoldReview, Leftover, LeftoverKind, Leftovers, Package, PackageKind,
-    RemovalPlan, Shared, Step, Tier,
+    Action, Actor, Details, DigestAlgorithm, FilesFrom, HoldReview, Leftover, LeftoverKind, Leftovers, Package,
+    PackageKind, RemovalPlan, Shared, Step, Tier,
 };
 
 use crate::table::{Table, human_size};
@@ -228,6 +228,18 @@ pub fn step_text(step: &Step) -> String {
         Action::Move { from, to } => format!("move {} to {}", from.display(), to.display()),
         Action::WriteFile { path, .. } => format!("write {}", path.display()),
         Action::CopyFile { from, to, .. } => format!("copy {} to {}", from.display(), to.display()),
+        Action::Download { url, to, digest } => match digest {
+            Some(digest) => format!(
+                "download {url} to {}, checked against the {} {} gives",
+                to.display(),
+                match digest.algorithm {
+                    DigestAlgorithm::Sha256 => "SHA-256",
+                    DigestAlgorithm::Sha1 => "SHA-1",
+                },
+                digest.from
+            ),
+            None => format!("download {url} to {}", to.display()),
+        },
     };
     format!("{by}: {what}")
 }

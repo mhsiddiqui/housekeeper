@@ -10,6 +10,7 @@ use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use crate::command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
@@ -248,7 +249,15 @@ impl Host {
     pub fn sha256(&self, path: impl AsRef<Path>) -> Result<String, SourceError> {
         let path = path.as_ref();
         let file = fs::File::open(self.resolve(path)).map_err(|e| SourceError::io(path, e))?;
-        copy_hashing(file, io::sink()).map_err(|e| SourceError::io(path, e))
+        copy_hashing::<Sha256>(file, io::sink()).map_err(|e| SourceError::io(path, e))
+    }
+
+    /// The SHA-1 checksum of the file at `path`, in lowercase hexadecimal: what a `.zsync` file names a build by
+    /// (D61). Never to tell whether a file is genuine on its own.
+    pub fn sha1(&self, path: impl AsRef<Path>) -> Result<String, SourceError> {
+        let path = path.as_ref();
+        let file = fs::File::open(self.resolve(path)).map_err(|e| SourceError::io(path, e))?;
+        copy_hashing::<Sha1>(file, io::sink()).map_err(|e| SourceError::io(path, e))
     }
 
     /// Copies the file at `from` to a new file at `to` (nothing may be there yet; on Unix it gets mode 644), and
@@ -262,7 +271,7 @@ impl Host {
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
         let target = options.open(&real).map_err(|e| SourceError::io(to, e))?;
-        copy_hashing(source, target).map_err(|e| {
+        copy_hashing::<Sha256>(source, target).map_err(|e| {
             let _ = fs::remove_file(&real);
             SourceError::io(to, e)
         })
@@ -419,9 +428,9 @@ fn file_type_of(meta: &fs::Metadata) -> FileType {
     }
 }
 
-/// Copies everything `from` reads to `to`, and returns its SHA-256 checksum in lowercase hexadecimal.
-fn copy_hashing(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
-    let mut hasher = Sha256::new();
+/// Copies everything `from` reads to `to`, and returns its checksum by `D` in lowercase hexadecimal.
+fn copy_hashing<D: Digest>(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
+    let mut hasher = D::new();
     let mut buffer = vec![0; 64 * 1024];
     loop {
         let read = match from.read(&mut buffer) {
@@ -435,7 +444,7 @@ fn copy_hashing(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
     }
     to.flush()?;
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut hex = String::with_capacity(64);
+    let mut hex = String::with_capacity(2 * <D as Digest>::output_size());
     for byte in hasher.finalize() {
         hex.push(char::from(HEX[usize::from(byte >> 4)]));
         hex.push(char::from(HEX[usize::from(byte & 0xf)]));
