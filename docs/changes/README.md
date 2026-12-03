@@ -95,3 +95,4 @@ links back.
 | [0079](0079-update-checks.md) | Check what the native package manager could update | 7.1 | #69 |
 | [0080](0080-update-checks-apps.md) | Check Flatpak, Snap, Homebrew and npm for updates | 7.2 | #70 |
 | [0081](0081-update-plans.md) | Plan updates without making them (`housekeeper update --dry-run`) | 7.3 | #71 |
+| [0082](0082-carry-out-updates.md) | Install updates (`housekeeper update`) | 7.4 | #72 |

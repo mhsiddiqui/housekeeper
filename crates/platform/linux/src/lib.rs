@@ -29,7 +29,8 @@ use std::sync::Arc;
 
 use housekeeper_core::{
     Host, IconChoice, IconPlan, Launcher, LeftoverKind, Metainfo, PackageInstall, PackageLock, PackageRemoval,
-    Platform, Recognised, RootHelper, ScanContext, Source, SourceError, SourceKind, SystemInfo, path_dirs,
+    PackageUpgrade, Platform, Recognised, RootHelper, ScanContext, Source, SourceError, SourceKind, SystemInfo,
+    path_dirs,
 };
 
 use crate::distro::Distro;
@@ -120,6 +121,10 @@ impl Platform for LinuxPlatform {
 
     fn package_install(&self) -> Option<&dyn PackageInstall> {
         self.tool.as_deref().and_then(PackageTool::package_install)
+    }
+
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        self.tool.as_deref().and_then(PackageTool::package_upgrade)
     }
 
     /// Under `/var/cache`, which only root writes to, and which stays writable on image-based systems (D47).

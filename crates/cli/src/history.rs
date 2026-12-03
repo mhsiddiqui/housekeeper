@@ -21,8 +21,13 @@ pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> 
                 Change::Remove => "remove".to_string(),
                 Change::Install => "install".to_string(),
                 Change::Icon => "icon".to_string(),
+                Change::Update => "update".to_string(),
             },
-            entry.title.clone(),
+            match entry.versions.len() {
+                0 => entry.title.clone(),
+                1 => format!("{} (1 package)", entry.title),
+                n => format!("{} ({n} packages)", entry.title),
+            },
             entry.item.clone(),
             match entry.outcome {
                 ChangeOutcome::Done => "done",

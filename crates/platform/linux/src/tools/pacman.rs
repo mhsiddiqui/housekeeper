@@ -4,8 +4,8 @@ use std::path::Path;
 
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
-    SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
+    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, Simulation,
+    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
@@ -51,7 +51,14 @@ impl PackageTool for Pacman {
     fn updater(&self) -> Option<&dyn Updater> {
         Some(self)
     }
+
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        Some(self)
+    }
 }
+
+/// `pacman --sync --sysupgrade`, after the root helper refreshed the sync databases: together, `pacman -Syu`.
+const SYSTEM_UPGRADE: &[&str] = &["pacman", "--sync", "--sysupgrade", "--noconfirm"];
 
 /// pacman's databases: `local` (what is installed) and `sync` (the repositories), whose folder `pacman -Sy` touches
 /// each time it refreshes them.
@@ -97,13 +104,13 @@ impl Updater for Pacman {
     /// The whole system, whichever packages were chosen: Arch supports no partial upgrades (D58). Simulated as the
     /// user.
     fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
-        let argv = command_for(&["pacman", "--sync", "--refresh", "--sysupgrade", "--noconfirm"], &[]);
+        let argv = command_for(SYSTEM_UPGRADE, &[]);
         Ok(UpdatePlan::new(updates, vec![Step::upgrade_system("pacman", argv)])
             .caution(
                 "Arch is updated only as a whole: every package with a newer version is updated, not only the ones \
                  chosen, because updating some alone is a partial upgrade, which Arch does not support",
             )
-            .simulated(simulate_upgrade(host, installed)))
+            .simulated(simulate_upgrade(host, installed, true)))
     }
 
     fn in_update_all(&self) -> bool {
@@ -111,12 +118,33 @@ impl Updater for Pacman {
     }
 }
 
-/// `pacman --sync --sysupgrade --print`, as the user, against the copy of the sync databases the check compared against
-/// (the system's when it has never fetched one): every package the update would install, in pacman's order.
-fn simulate_upgrade(host: &Host, installed: &[Package]) -> Result<UpdateSimulation, SourceError> {
+/// The root helper refreshes the system's sync databases (`pacman -Sy`), asks pacman what the whole update takes, and
+/// runs it (`pacman -Su`), which together are the `pacman -Syu` Arch asks for (D58, D59).
+impl PackageUpgrade for Pacman {
+    fn refresh(&self) -> Option<Vec<String>> {
+        Some(command_for(&["pacman", "--sync", "--refresh"], &[]))
+    }
+
+    fn simulate(&self, host: &Host, packages: Option<&[UpgradeTo]>) -> Option<Result<UpdateSimulation, SourceError>> {
+        packages.is_none().then(|| simulate_upgrade(host, &[], false))
+    }
+
+    fn upgrade_command(&self, _: &Host, _: &[UpgradeTo]) -> Option<Vec<String>> {
+        None
+    }
+
+    fn system_command(&self, _: &Host) -> Option<Vec<String>> {
+        Some(command_for(SYSTEM_UPGRADE, &[]))
+    }
+}
+
+/// `pacman --sync --sysupgrade --print`: every package the update would install, in pacman's order, those of
+/// `installed` as upgrades. With `own_copy`, against the copy of the sync databases the check compared against (the
+/// system's when it has never fetched one); otherwise against the system's, as the root helper asks.
+fn simulate_upgrade(host: &Host, installed: &[Package], own_copy: bool) -> Result<UpdateSimulation, SourceError> {
     let dir = check_dir(host, "pacman");
     let mut cmd = Cmd::new("pacman").args(["--sync", "--sysupgrade", "--print", "--print-format", "%n %v"]);
-    if host.exists(dir.join("fetched")) {
+    if own_copy && host.exists(dir.join("fetched")) {
         cmd = cmd.args(["--dbpath".to_string(), path_arg(host, &dir.join("db"))]);
     }
     let output = host.run(&cmd)?;
@@ -147,11 +175,10 @@ fn simulate_upgrade(host: &Host, installed: &[Package]) -> Result<UpdateSimulati
     };
     for (name, version) in output.stdout.lines().filter_map(|line| line.trim().split_once(' ')) {
         match installed.iter().find(|package| package.id == name) {
-            Some(package) => simulation.upgrades.push(format!(
-                "{name} {} → {version}",
-                package.version.as_deref().unwrap_or("?")
-            )),
-            None => simulation.installs.push(format!("{name} {version}")),
+            Some(package) => simulation
+                .upgrades
+                .push(VersionChange::new(name, package.version.clone(), version)),
+            None => simulation.installs.push(VersionChange::new(name, None, version)),
         }
     }
     Ok(simulation)
@@ -423,18 +450,19 @@ mod tests {
             plan.steps,
             [Step::upgrade_system(
                 "pacman",
-                ["pacman", "--sync", "--refresh", "--sysupgrade", "--noconfirm"]
+                ["pacman", "--sync", "--sysupgrade", "--noconfirm"]
                     .map(String::from)
                     .to_vec()
             )]
         );
         assert_eq!(plan.cautions.len(), 1, "says why everything is updated");
         let simulation = plan.simulation.unwrap();
+        let shown = |changes: &[VersionChange]| changes.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(
-            simulation.upgrades,
+            shown(&simulation.upgrades),
             ["coreutils 9.12-2 → 9.12-3", "cryptsetup 2.8.8-1 → 2.8.9-1"]
         );
-        assert_eq!(simulation.installs, ["newdep 1.0-1"]);
+        assert_eq!(shown(&simulation.installs), ["newdep 1.0-1"]);
     }
 
     #[test]

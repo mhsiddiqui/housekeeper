@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::helper::{PackageInstall, PackageRemoval, RootHelper};
+use crate::helper::{PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
 use crate::host::Host;
 use crate::icon::{IconChoice, IconPlan};
 use crate::inspect::Recognised;
@@ -60,6 +60,12 @@ pub trait Platform: Send + Sync {
     /// How the system's package tool installs the system's own package files, for the root helper (D46, D47); `None`
     /// when the system has no tool Housekeeper can use.
     fn package_install(&self) -> Option<&dyn PackageInstall> {
+        None
+    }
+
+    /// How the system's package tool updates packages, for the root helper (D59); `None` when the system has no tool
+    /// Housekeeper can use.
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
         None
     }
 

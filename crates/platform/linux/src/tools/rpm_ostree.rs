@@ -5,8 +5,8 @@ use std::path::Path;
 
 use housekeeper_core::{
     Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallReason, InstallSimulation, InstallSimulator,
-    Package, PackageInstall, PackageRemoval, RemovalPlan, Remover, SourceError, Step, Tier, Update, UpdatePlan,
-    Updater,
+    Package, PackageInstall, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, SourceError, Step, Tier, Update,
+    UpdatePlan, Updater, UpgradeTo,
 };
 use serde::Deserialize;
 
@@ -49,6 +49,10 @@ impl PackageTool for RpmOstree {
     fn updater(&self) -> Option<&dyn Updater> {
         Some(self)
     }
+
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        Some(self)
+    }
 }
 
 /// rpm-ostree's daemon keeps what its last look for a new image found (`rpm-ostree upgrade --check`, or its automatic
@@ -88,7 +92,7 @@ impl Updater for RpmOstree {
     /// A new deployment of the whole image with the packages layered on it (`rpm-ostree upgrade`), used after a
     /// restart (D3, D58).
     fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
-        let argv = command_for(&["rpm-ostree", "upgrade"], &[]);
+        let argv = command_for(UPGRADE, &[]);
         Ok(UpdatePlan::new(updates, vec![Step::upgrade_system("rpm-ostree", argv)])
             .needs_restart()
             .caution(
@@ -99,6 +103,21 @@ impl Updater for RpmOstree {
 
     fn in_update_all(&self) -> bool {
         true
+    }
+}
+
+/// A new deployment of the image and its layered packages.
+const UPGRADE: &[&str] = &["rpm-ostree", "upgrade"];
+
+/// `rpm-ostree upgrade` makes the new deployment; rpm-ostree fetches what it needs itself, and the running system is
+/// left as it is (D59).
+impl PackageUpgrade for RpmOstree {
+    fn upgrade_command(&self, _: &Host, _: &[UpgradeTo]) -> Option<Vec<String>> {
+        None
+    }
+
+    fn system_command(&self, _: &Host) -> Option<Vec<String>> {
+        Some(command_for(UPGRADE, &[]))
     }
 }
 

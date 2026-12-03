@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inventory::Housekeeper;
 use crate::model::{Package, SourceInfo};
-use crate::remove::Step;
+use crate::remove::{Step, UpgradeTo};
 use crate::source::{ScanContext, SourceError};
 use crate::update::{Update, UpdateCheck};
 
@@ -70,18 +70,63 @@ impl UpdatePlan {
 pub struct UpdateSimulation {
     /// Who answered, for people: "`apt-get --simulate install --only-upgrade`".
     pub by: String,
-    /// Installed packages that would be updated: `name installed → new`.
+    /// Installed packages that would be updated, by the names the tool gives them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub upgrades: Vec<String>,
-    /// Packages that would be newly installed with them: `name version`.
+    pub upgrades: Vec<VersionChange>,
+    /// Packages that would be newly installed with them (`from` is `None`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub installs: Vec<String>,
+    pub installs: Vec<VersionChange>,
     /// The `Package::id`s of the source's packages that would be removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removes: Vec<String>,
     /// Why the package manager would refuse, in its words; empty when it would go ahead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
+}
+
+impl UpdateSimulation {
+    /// Every package it would install, updated or new, at the version it would install: what a whole-system update
+    /// was reviewed to bring (D59).
+    pub fn brings(&self) -> Vec<UpgradeTo> {
+        self.upgrades
+            .iter()
+            .chain(&self.installs)
+            .map(|change| UpgradeTo {
+                package: change.package.clone(),
+                version: change.to.clone(),
+            })
+            .collect()
+    }
+}
+
+/// One package's version before and after a change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionChange {
+    pub package: String,
+    /// The version installed before; `None` for a package new to the system, or when the tool does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub to: String,
+}
+
+impl VersionChange {
+    pub fn new(package: impl Into<String>, from: Option<String>, to: impl Into<String>) -> Self {
+        Self {
+            package: package.into(),
+            from,
+            to: to.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for VersionChange {
+    /// `name old → new`, or `name new` without an old version.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.from {
+            Some(from) => write!(f, "{} {from} → {}", self.package, self.to),
+            None => write!(f, "{} {}", self.package, self.to),
+        }
+    }
 }
 
 /// Which updates to plan.
@@ -189,6 +234,37 @@ impl Housekeeper {
             unmatched,
             warnings,
         }
+    }
+
+    /// Whether `reviewed` still describes the system (D37, D59): checking and planning the same updates again gives
+    /// the same plans, the package manager's answers included. `Err` says what changed.
+    pub fn updates_still_as_reviewed(&self, reviewed: &UpdateReview) -> Result<(), String> {
+        let keys: Vec<String> = reviewed
+            .plans
+            .iter()
+            .flat_map(|planned| &planned.plan.updates)
+            .map(|update| format!("{}:{}", update.source, update.id))
+            .collect();
+        let now = self.plan_updates(&UpdateChoice::Only(&keys));
+        if let Some(gone) = now.unmatched.first() {
+            return Err(format!("{gone} has no update any more"));
+        }
+        for planned in &reviewed.plans {
+            let label = &planned.info.label;
+            let Some(again) = now.plans.iter().find(|again| again.info.id == planned.info.id) else {
+                return Err(format!("{label} could not be planned again"));
+            };
+            let (then, plan) = (&planned.plan, &again.plan);
+            if plan.updates != then.updates {
+                return Err(format!("the updates of {label} changed"));
+            }
+            if plan.steps != then.steps || plan.simulation != then.simulation || plan.blockers != then.blockers {
+                return Err(format!(
+                    "planning the updates of {label} again gives a different plan (what they take changed)"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -299,7 +375,7 @@ mod tests {
         let fixture = Fixture::new();
         let simulation = UpdateSimulation {
             by: "stub".into(),
-            upgrades: vec!["curl 1.0 → 2.0".into()],
+            upgrades: vec![VersionChange::new("curl", Some("1.0".into()), "2.0")],
             removes: vec!["libc6".into()],
             refused: vec!["held broken packages".into()],
             ..UpdateSimulation::default()

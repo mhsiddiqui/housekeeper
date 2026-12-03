@@ -16,8 +16,9 @@ use housekeeper_core::{HelperReply, HelperRequest, Host, SystemRunner, carry_out
 /// Where the programs the helper runs come from, whatever `PATH` it was started with.
 const PATH: &str = "/usr/sbin:/usr/bin:/sbin:/bin";
 
-/// A request is a few hundred bytes; anything larger is not one.
-const MAX_REQUEST: u64 = 64 * 1024;
+/// A request is a few hundred bytes, or for an update of thousands of packages, some hundred kilobytes; anything larger
+/// is not one.
+const MAX_REQUEST: u64 = 1024 * 1024;
 
 fn main() -> ExitCode {
     let reply = reply(io::stdin().lock());

@@ -20,7 +20,12 @@ the project uses [Semantic Versioning](https://semver.org/).
   Homebrew and npm update as you, the rest through the root helper. Where the package manager can say so as you (apt,
   pacman, dnf5), the plan shows what else the update upgrades, installs or removes; a plan it refuses, or that would
   remove a package the system needs, is blocked. `--all` takes the system packages, Flatpak, Snap and Homebrew; npm
-  packages are updated only when named. Installing updates comes in a later release.
+  packages are updated only when named.
+- `housekeeper update <name>…` (or `--all`) installs the updates after showing the plan and asking (`--yes` skips the
+  question). It checks again first, then updates one source after another. For system packages and snaps, Housekeeper's
+  root helper refreshes the repository data, asks the package manager again what the update takes, and stops, installing
+  nothing, if it would now remove a package the plan did not show (or, on Arch, bring anything else). Each source's
+  update is recorded in `housekeeper history` with each package's version before and after.
 
 ## 0.4.3 (2026-12-02)
 

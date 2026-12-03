@@ -5,8 +5,8 @@ use std::path::Path;
 use housekeeper_core::text::key_values;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
-    SourceError, Step, Update, UpdatePlan, Updater,
+    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, Simulation,
+    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
 use super::{
@@ -54,6 +54,10 @@ impl PackageTool for Zypper {
     }
 
     fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
         Some(self)
     }
 }
@@ -117,23 +121,131 @@ impl Updater for Zypper {
         let as_root = "zypper works out what else the update takes only as root, so the root helper asks it before \
                        changing anything and stops if it would remove a package";
         if rolling(host)? {
-            let argv = command_for(&["zypper", "--non-interactive", "dist-upgrade"], &[]);
-            return Ok(UpdatePlan::new(updates, vec![Step::upgrade_system("zypper", argv)])
-                .caution(
-                    "openSUSE Tumbleweed is updated only as a whole (`zypper dist-upgrade`): every package with a \
-                     newer version is updated, not only the ones chosen",
-                )
-                .caution(as_root));
+            return Ok(
+                UpdatePlan::new(updates, vec![Step::upgrade_system("zypper", system_command())])
+                    .caution(
+                        "openSUSE Tumbleweed is updated only as a whole (`zypper dist-upgrade`): every package with \
+                         a newer version is updated, not only the ones chosen",
+                    )
+                    .caution(as_root),
+            );
         }
         let packages: Vec<_> = updates.iter().map(rpm_upgrade_to).collect();
-        let names: Vec<String> = packages.iter().map(|to| to.package.clone()).collect();
-        let argv = command_for(&["zypper", "--non-interactive", "update"], &names);
+        let argv = upgrade_command(&packages);
         Ok(UpdatePlan::new(updates, vec![Step::upgrade_packages("zypper", packages, argv)]).caution(as_root))
     }
 
     fn in_update_all(&self) -> bool {
         true
     }
+}
+
+/// The root helper refreshes the repositories, asks zypper what the update takes (`--dry-run`), and updates the
+/// whole system on openSUSE's rolling releases, the chosen packages elsewhere (D58, D59). Without a readable
+/// `os-release`, it does neither.
+impl PackageUpgrade for Zypper {
+    fn refresh(&self) -> Option<Vec<String>> {
+        Some(command_for(&["zypper", "--non-interactive", "refresh"], &[]))
+    }
+
+    fn simulate(&self, host: &Host, packages: Option<&[UpgradeTo]>) -> Option<Result<UpdateSimulation, SourceError>> {
+        Some(dry_run(host, packages))
+    }
+
+    fn upgrade_command(&self, host: &Host, packages: &[UpgradeTo]) -> Option<Vec<String>> {
+        (!rolling(host).ok()?).then(|| upgrade_command(packages))
+    }
+
+    fn system_command(&self, host: &Host) -> Option<Vec<String>> {
+        rolling(host).ok()?.then(system_command)
+    }
+}
+
+fn system_command() -> Vec<String> {
+    command_for(&["zypper", "--non-interactive", "dist-upgrade"], &[])
+}
+
+/// `zypper update` of each package by `name.arch`.
+fn upgrade_command(packages: &[UpgradeTo]) -> Vec<String> {
+    let names: Vec<String> = packages.iter().map(|to| to.package.clone()).collect();
+    command_for(&["zypper", "--non-interactive", "update"], &names)
+}
+
+/// What `zypper --xmlout update --dry-run <packages>` (or `dist-upgrade --dry-run` for the whole system) says it would
+/// do: its `install-summary`'s packages to upgrade, install and remove. Only root may ask.
+fn dry_run(host: &Host, packages: Option<&[UpgradeTo]>) -> Result<UpdateSimulation, SourceError> {
+    let cmd = Cmd::new("zypper").args(["--non-interactive", "--xmlout"]);
+    let (cmd, by) = match packages {
+        Some(packages) => (
+            cmd.args(["update", "--dry-run"])
+                .args(packages.iter().map(|to| to.package.clone())),
+            "`zypper update --dry-run`",
+        ),
+        None => (
+            cmd.args(["dist-upgrade", "--dry-run"]),
+            "`zypper dist-upgrade --dry-run`",
+        ),
+    };
+    let cmd = cmd.timeout(CHECK_TIMEOUT);
+    let output = host.run(&cmd)?;
+    let errors: Vec<String> = tagged(&output.stdout, "message")
+        .filter(|(attributes, _)| attribute(attributes, "type") == Some("error"))
+        .map(|(_, text)| unescape(text.trim()))
+        .collect();
+    if !output.success() {
+        return Err(SourceError::CommandFailed {
+            command: cmd.to_string(),
+            code: output.code,
+            stderr: if errors.is_empty() {
+                output.stderr.trim().to_string()
+            } else {
+                errors.join(" ")
+            },
+        });
+    }
+    Ok(install_summary(&output.stdout, by))
+}
+
+/// The packages of zypper's `<install-summary>`: `<to-upgrade>` (with `edition-old`), `<to-install>` and `<to-remove>`
+/// solvables of type `package`, removals as RPM ids (`name-edition.arch`). Empty when zypper has nothing to do.
+fn install_summary(xml: &str, by: &str) -> UpdateSimulation {
+    let mut simulation = UpdateSimulation {
+        by: by.to_string(),
+        ..UpdateSimulation::default()
+    };
+    let packages = |group: &str| -> Vec<(String, String, String, Option<String>)> {
+        tagged(xml, group)
+            .flat_map(|(_, body)| solvables(body))
+            .filter(|attributes| attribute(attributes, "type") == Some("package"))
+            .filter_map(|attributes| {
+                Some((
+                    unescape(attribute(attributes, "name")?),
+                    unescape(attribute(attributes, "edition")?),
+                    unescape(attribute(attributes, "arch")?),
+                    attribute(attributes, "edition-old").map(unescape),
+                ))
+            })
+            .collect()
+    };
+    for (name, edition, _, old) in packages("to-upgrade") {
+        simulation.upgrades.push(VersionChange::new(name, old, edition));
+    }
+    for (name, edition, _, _) in packages("to-install") {
+        simulation.installs.push(VersionChange::new(name, None, edition));
+    }
+    for (name, edition, arch, _) in packages("to-remove") {
+        simulation.removes.push(format!("{name}-{edition}.{arch}"));
+    }
+    simulation
+}
+
+/// The attributes of every `<solvable …>` in `body`, with or without a body of its own.
+fn solvables(body: &str) -> Vec<&str> {
+    body.split("<solvable")
+        .skip(1)
+        .filter(|rest| rest.starts_with([' ', '\t', '\n', '\r']))
+        .filter_map(|rest| rest.find('>').map(|end| rest[..end].trim_end_matches('/')))
+        .collect()
 }
 
 /// Whether this is one of openSUSE's rolling releases, by its `os-release` ID.
@@ -341,5 +453,53 @@ by nearly all programs.</description><license/><source url="http://download.open
         );
         assert_eq!(argv.join(" "), "zypper --non-interactive update glibc.x86_64");
         assert!(leap.simulation.is_none());
+
+        // The root helper builds the same commands, and refuses the other kind of update.
+        let host = fixture.host(FakeRunner::new());
+        let packages = [rpm_upgrade_to(&Update::of(
+            &rpm("glibc", "2.44-4.1", "x86_64"),
+            "2.44-5.1",
+        ))];
+        assert_eq!(
+            PackageUpgrade::upgrade_command(&Zypper, &host, &packages).as_ref(),
+            Some(argv)
+        );
+        assert_eq!(PackageUpgrade::system_command(&Zypper, &host), None);
+    }
+
+    /// `zypper --non-interactive --xmlout update --dry-run glibc.x86_64` as root on Tumbleweed, with the descriptions
+    /// and the prompt after the summary cut, and a `to-remove` group written for the test.
+    const DRY_RUN: &str = r#"<?xml version='1.0'?>
+<stream>
+<message type="info">Resolving package dependencies...</message>
+<install-summary download-size="2336617" space-usage-diff="55" packages-to-change="2" need-restart="0" need-reboot="0">
+<to-upgrade>
+<solvable type="package" name="glibc" edition="2.44-5.1" arch="x86_64" repository="repo-oss" edition-old="2.44-4.1" arch-old="x86_64" summary="Standard Shared Libraries (from the GNU C Library)">
+<description>The GNU C Library provides the most important standard libraries.</description></solvable>
+</to-upgrade>
+<to-install>
+<solvable type="package" name="patterns-glibc-hwcaps-x86_64_v3" edition="20230201-3.7" arch="x86_64" repository="repo-oss" summary="Install x86-64-v3 optimized libraries">
+<description>This package triggers the installation of x86-64-v3 optimized glibc HWCAPS overlay libraries.</description></solvable>
+<solvable type="pattern" name="x86_64_v3" edition="20230201-3.7" arch="x86_64" repository="repo-oss" summary="Install x86-64-v3 optimized libraries">
+<description>This package triggers the installation of x86-64-v3 optimized glibc HWCAPS overlay libraries.</description></solvable>
+</to-install>
+<to-remove>
+<solvable type="package" name="glibc-extra" edition="2.44-4.1" arch="x86_64" repository="@System"/>
+</to-remove>
+</install-summary>
+</stream>
+"#;
+
+    #[test]
+    fn the_root_helper_reads_what_zyppers_dry_run_would_upgrade_install_and_remove() {
+        let simulation = install_summary(DRY_RUN, "`zypper update --dry-run`");
+        let shown = |changes: &[VersionChange]| changes.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(shown(&simulation.upgrades), ["glibc 2.44-4.1 → 2.44-5.1"]);
+        assert_eq!(
+            shown(&simulation.installs),
+            ["patterns-glibc-hwcaps-x86_64_v3 20230201-3.7"],
+            "packages only, not patterns"
+        );
+        assert_eq!(simulation.removes, ["glibc-extra-2.44-4.1.x86_64"]);
     }
 }
