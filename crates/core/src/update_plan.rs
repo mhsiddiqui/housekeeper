@@ -318,7 +318,7 @@ impl Housekeeper {
 }
 
 /// Whether `query` names `update`: `source:id`, its id, or its name ignoring case.
-fn names(update: &Update, query: &str) -> bool {
+pub(crate) fn names(update: &Update, query: &str) -> bool {
     query == format!("{}:{}", update.source, update.id) || query == update.id || update.name.eq_ignore_ascii_case(query)
 }
 

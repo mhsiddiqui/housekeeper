@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use housekeeper_core::history::ChangeOutcome;
 use housekeeper_core::{
     Availability, Cancel, Details, Event, Host, Housekeeper, Inspection, Leftover, Leftovers, Lookup, MEASURE_BUDGET,
-    Package, Recorded, RemovalPlan, Selection, SourceStatus, UpdateChoice,
+    NotesLookup, Package, Recorded, RemovalPlan, Selection, SourceStatus, UpdateChoice,
 };
 use serde::Serialize;
 
@@ -176,6 +176,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// What is new in an update, from where its source keeps it: apt's changelog (`apt-get changelog`, which fetches
+    /// it), dnf's advisories, the release notes in a Flatpak remote's catalog data. Shown as plain text. Uses the last
+    /// check, or checks first when there is none. Exits 0 when notes were shown, 1 when the name matches several
+    /// updates, 2 when no update has that name, 3 when the source keeps no notes for it or they could not be read.
+    Notes {
+        /// The update: `source:id` (from `housekeeper updates --json`), an id, or a name.
+        #[arg(value_name = "ID_OR_NAME")]
+        query: String,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Hold one installed item at the version it has, with its package manager's own holds (apt-mark, dnf
     /// versionlock, zypper locks, snap refresh holds, Flatpak masks, Homebrew pins), so updates leave it out. Shows the
     /// plan, asks, checks again, then holds it; system packages and snaps through Housekeeper's root helper. Exits 0
@@ -262,6 +274,7 @@ fn main() -> Result<ExitCode> {
             let options = UpdateOptions { dry_run, yes, json };
             update(&housekeeper, &choice, &options, &mut out)
         }
+        Command::Notes { query, json } => notes(&housekeeper, &query, json, &mut out),
         Command::Hold(args) => hold(&housekeeper, &args, true, &mut out),
         Command::Unhold(args) => hold(&housekeeper, &args, false, &mut out),
     };
@@ -354,6 +367,24 @@ fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Wri
         return Ok(());
     }
     Ok(updates::render(&check, last, out, &mut io::stderr().lock())?)
+}
+
+/// The release notes of the update `query` names. Exit codes as `notes` documents.
+fn notes(housekeeper: &Housekeeper, query: &str, json: bool, out: &mut impl Write) -> Result<ExitCode> {
+    let found = housekeeper.release_notes(query);
+    let code = match &found {
+        NotesLookup::Update { notes: Some(_), .. } => ExitCode::SUCCESS,
+        NotesLookup::Update { .. } => ExitCode::from(3),
+        NotesLookup::Several { .. } => ExitCode::from(1),
+        NotesLookup::None => ExitCode::from(2),
+    };
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &found)?;
+        writeln!(out)?;
+    } else {
+        updates::render_notes(&found, query, out, &mut io::stderr().lock())?;
+    }
+    Ok(code)
 }
 
 /// What `update` was told.

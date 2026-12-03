@@ -104,6 +104,7 @@ housekeeper remove code                        # remove it that way, after askin
 housekeeper history                            # what Housekeeper changed on this computer
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
+housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
 housekeeper update --dry-run --all             # how every update would be installed, and what it takes; changes nothing
 housekeeper update --all                       # install them that way, after asking (root steps ask for a password)
 housekeeper hold firefox                       # keep it at its version with its package manager's own hold
@@ -352,6 +353,22 @@ Nothing was changed: this is a dry run.
 The exit status is 0 when every update was installed (with `--dry-run`, when every plan could go ahead), 1 when a plan
 is blocked, 2 when there is nothing to update or a name has no update, 3 when nothing was changed (you said no, there
 is no terminal to ask on and no `--yes`, or the updates changed since they were planned), and 4 when a step failed.
+
+### What's new before updating
+`housekeeper notes <name>` shows what is new in an update found by the last check, as plain text, from where the
+package manager keeps it:
+
+- **apt:** the package's changelog, as `apt-get changelog` fetches it, cut to the entries newer than the installed
+  version.
+- **dnf:** the repositories' advisories for it (`dnf advisory info`, `dnf updateinfo info` on dnf4). Many packages,
+  and every package from a repository that publishes no advisories, have none.
+- **Flatpak:** the release notes in the remote's catalog data that flatpak keeps.
+- **Arch** and **openSUSE:** the release notes in the distribution's AppStream catalog, for packages that ship an app:
+  Arch's needs `archlinux-appstream-data`; zypper downloads its own with each repository.
+- **Snap**, **Homebrew**, **npm** and image-based systems (rpm-ostree) keep no release notes Housekeeper can read.
+
+The exit status is 0 when notes were shown, 1 when the name matches several updates (name one as `source:id`), 2 when
+no update has that name, and 3 when there are no notes for it or they could not be read.
 
 ### Holding a package back
 `housekeeper hold <name>` keeps an item at the version it has, with its package manager's own hold, so every updater

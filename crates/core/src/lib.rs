@@ -17,6 +17,7 @@ pub mod install;
 pub mod inventory;
 pub mod leftovers;
 pub mod model;
+pub mod notes;
 mod ownership;
 pub mod platform;
 pub mod queue;
@@ -52,11 +53,14 @@ pub use model::{
     Availability, InstallReason, Launcher, Metainfo, Package, PackageKind, Scope, SourceId, SourceInfo, SourceKind,
     SystemInfo,
 };
+pub use notes::NotesLookup;
 pub use platform::{Platform, path_dirs};
 pub use queue::{Cancel, Event, Job, LockHolder, Outcome, PackageLock, Queue};
 pub use remove::{Action, Actor, RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo};
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
-pub use update::{CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, UPDATES_SCHEMA, Update, UpdateCheck, Updater};
+pub use update::{
+    CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,
+};
 pub use update_plan::{SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange};
 pub use who::{Evidence, Found, Owner, Who};

@@ -6,14 +6,15 @@ use housekeeper_core::text::{key_values, wildcard_match};
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
     InstallSimulator, LockHolder, Package, PackageHold, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade,
-    RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
-    UpgradeTo, VersionChange,
+    ReleaseNotes, RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation,
+    Updater, UpgradeTo, VersionChange,
 };
 
 use super::{
     RPM_LOCKS, command_for, install_command_for, installation, installed_rpm, removal, rpm_install_simulation,
     rpm_installed, rpm_signed, rpm_simulation, rpm_upgrade_to,
 };
+use crate::appstream::{self, upstream_version};
 use crate::files::mtime;
 use crate::lock::{self, LockFile};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -146,6 +147,35 @@ impl Updater for Zypper {
 
     fn holds(&self) -> Option<&dyn Holds> {
         Some(self)
+    }
+
+    /// The release notes in the AppStream data of the repositories zypper last refreshed
+    /// (`/var/cache/zypp/raw/<repository>/repodata/*-appdata.xml.gz`) of the app the package ships (D61). Packages
+    /// that ship no app, and repositories without such data, have none.
+    fn notes(&self, host: &Host, package: &Package, update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        let mut catalogs = Vec::new();
+        if host.exists(RAW_CACHE) {
+            for repository in host.read_dir(RAW_CACHE)? {
+                let repodata = repository.path.join("repodata");
+                if host.exists(&repodata) {
+                    catalogs.extend(
+                        host.read_dir(&repodata)?
+                            .into_iter()
+                            .filter(|file| file.name.ends_with("-appdata.xml.gz"))
+                            .map(|file| file.path),
+                    );
+                }
+            }
+        }
+        catalogs.sort();
+        let installed = package.version.as_deref().map(upstream_version);
+        let available = upstream_version(&update.version);
+        Ok(
+            appstream::catalog_notes(host, &catalogs, &package.name, installed, available)?.map(|text| ReleaseNotes {
+                from: "the repositories' AppStream data".to_string(),
+                text,
+            }),
+        )
     }
 }
 
@@ -610,5 +640,27 @@ by nearly all programs.</description><license/><source url="http://download.open
         assert_eq!(argv.join(" "), "zypper --non-interactive removelock curl");
         let by_pattern = Holds::plan(&Zypper, &host, &installed[1], false).unwrap();
         assert!(by_pattern.blockers[0].contains("libz*"), "{by_pattern:?}");
+    }
+
+    #[test]
+    fn notes_come_from_the_appstream_data_zypper_downloaded_with_each_repository() {
+        let catalog = "<components><component><id>org.example.Tagger</id><pkgname>tagger</pkgname><releases>\
+            <release timestamp=\"1786924800\" version=\"1.0.3\"><description><p>Fixed loading files</p>\
+            </description></release><release version=\"1.0.2\"/></releases></component></components>";
+        let fixture = Fixture::new();
+        fixture.file("/var/cache/zypp/raw/repo-oss/repodata/1c22-appdata.xml.gz", "");
+        fixture.file("/var/cache/zypp/raw/repo-oss/repodata/5c1b-appdata-icons.tar.gz", "");
+        fixture.file("/var/cache/zypp/raw/repo-oss/repodata/76b6-primary.xml.zst", "");
+        let appdata = fixture
+            .host(FakeRunner::new())
+            .real_path("/var/cache/zypp/raw/repo-oss/repodata/1c22-appdata.xml.gz");
+        let host = fixture.host(FakeRunner::new().respond(&format!("gzip -dc {}", appdata.display()), catalog));
+        let mut tagger = Package::new(SourceId::new("rpm"), "tagger", "tagger", Scope::System);
+        tagger.version = Some("1.0.2-1.3".into());
+        let notes = Zypper
+            .notes(&host, &tagger, &Update::of(&tagger, "1.0.3-1.1"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(notes.text, "1.0.3 (2026-08-17)\nFixed loading files");
     }
 }

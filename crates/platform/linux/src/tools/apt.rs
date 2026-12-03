@@ -5,7 +5,7 @@ use std::path::Path;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
     InstallSimulator, LockHolder, Output, Package, PackageHold, PackageInstall, PackageLock, PackageRemoval,
-    PackageUpgrade, RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan,
+    PackageUpgrade, ReleaseNotes, RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan,
     UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
@@ -119,6 +119,76 @@ impl Updater for Apt {
     fn holds(&self) -> Option<&dyn Holds> {
         Some(self)
     }
+
+    /// The changelog of the version the check found, as `apt-get changelog` fetches it (from the distribution's
+    /// changelog server, or the package's own), against the lists the check compared against; only the entries newer
+    /// than the installed version (D61).
+    fn notes(&self, host: &Host, package: &Package, _: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        let cmd = with_own_lists(host)
+            .args(["changelog", package.name.as_str()])
+            .timeout(CHECK_TIMEOUT);
+        let changelog = host.run_ok(&cmd)?;
+        let text = newer_entries(&changelog, package.version.as_deref());
+        Ok((!text.is_empty()).then(|| ReleaseNotes {
+            from: "`apt-get changelog`".to_string(),
+            text,
+        }))
+    }
+}
+
+/// Most changelog entries shown when the installed version is not among them.
+const ENTRIES: usize = 20;
+
+/// The entries of a Debian changelog (newest first, each starting `name (version) suite; urgency=…`) newer than
+/// `installed`: up to the entry for it, or the first [`ENTRIES`] when it is not there.
+fn newer_entries(changelog: &str, installed: Option<&str>) -> String {
+    let installed = installed.map(changelog_version);
+    let mut kept: Vec<&str> = Vec::new();
+    let mut entries = 0;
+    for line in changelog.lines() {
+        let heading = !line.starts_with(char::is_whitespace) && line.contains(';');
+        let version = line
+            .split_once(" (")
+            .and_then(|(_, rest)| rest.split_once(')'))
+            .map(|(v, _)| v);
+        if let (true, Some(version)) = (heading, version) {
+            if Some(changelog_version(version)) == installed || entries == ENTRIES {
+                break;
+            }
+            entries += 1;
+        }
+        // What comes before the first entry is apt's own (`Get:1 https://changelogs.ubuntu.com …`).
+        if entries > 0 {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_string()
+}
+
+/// A package version as its source's changelog names it: without the epoch (`1:`), which changelogs often leave
+/// out, and without a binary-only rebuild's `+bN`, which has no entry of its own.
+fn changelog_version(version: &str) -> &str {
+    let version = match version.split_once(':') {
+        Some((epoch, rest)) if epoch.chars().all(|c| c.is_ascii_digit()) => rest,
+        _ => version,
+    };
+    match version.rsplit_once("+b") {
+        Some((source, rebuild)) if !rebuild.is_empty() && rebuild.chars().all(|c| c.is_ascii_digit()) => source,
+        _ => version,
+    }
+}
+
+/// `apt-get` with the configuration of Housekeeper's own copy of the lists when the check fetched one, so it answers
+/// for the versions the check found; otherwise against the system's lists.
+fn with_own_lists(host: &Host) -> Cmd {
+    let dir = check_dir(host, "apt");
+    let config = dir.join("apt.conf");
+    let cmd = Cmd::new("apt-get");
+    if host.exists(dir.join("fetched")) && host.exists(&config) {
+        cmd.args(["-c".to_string(), path_arg(host, &config)])
+    } else {
+        cmd
+    }
 }
 
 /// apt's holds are dpkg's selection state `hold`, which `apt-mark hold` sets and every apt front end honours (D60).
@@ -216,15 +286,13 @@ fn pinned(packages: &[UpgradeTo]) -> Vec<String> {
 /// against (the system's when it has never fetched one); otherwise against the system's lists, as the root helper
 /// asks.
 fn simulate_upgrade(host: &Host, packages: &[UpgradeTo], own_copy: bool) -> Result<UpdateSimulation, SourceError> {
-    let dir = check_dir(host, "apt");
-    let config = dir.join("apt.conf");
-    let mut cmd = Cmd::new("apt-get");
-    if own_copy && host.exists(dir.join("fetched")) && host.exists(&config) {
-        cmd = cmd.args(["-c".to_string(), path_arg(host, &config)]);
+    let cmd = if own_copy {
+        with_own_lists(host)
+    } else {
+        Cmd::new("apt-get")
     }
-    let cmd = cmd
-        .args(["--simulate", "install", "--only-upgrade"])
-        .args(pinned(packages));
+    .args(["--simulate", "install", "--only-upgrade"])
+    .args(pinned(packages));
     let output = host.run(&cmd)?;
     let by = "`apt-get --simulate install --only-upgrade`".to_string();
     if output.code == Some(100) {
@@ -902,5 +970,39 @@ mod tests {
                 vec!["apt-mark".into(), "unhold".into(), "vim".into()]
             )]
         );
+    }
+
+    /// The start of what `apt-get changelog bsdutils` printed on Ubuntu 26.04: apt's download line, then the source
+    /// package's entries, which name versions without the binary package's epoch.
+    const CHANGELOG: &str = "Get:1 https://changelogs.ubuntu.com util-linux 2.41.3-3ubuntu2.4 Changelog [80 kB]\n\
+        util-linux (2.41.3-3ubuntu2.4) resolute-security; urgency=medium\n\
+        \n\
+        \x20 * SECURITY UPDATE: Improper validation of mount helper exit status\n\
+        \x20   - CVE-2026-76642\n\
+        \n\
+        \x20-- Charles Cochran <charles.cochran@canonical.com>  Mon, 23 Nov 2026 14:53:26 -0500\n\
+        \n\
+        util-linux (2.41.3-3ubuntu2.2) resolute-security; urgency=medium\n\
+        \n\
+        \x20 * SECURITY UPDATE: Heap use-after-free via crafted block device image\n";
+
+    #[test]
+    fn notes_are_the_changelog_entries_newer_than_the_installed_version() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new().respond("apt-get changelog bsdutils", CHANGELOG));
+        let package = at_version("bsdutils:amd64", "1:2.41.3-3ubuntu2.2");
+        let update = Update::of(&package, "1:2.41.3-3ubuntu2.4");
+        let notes = Apt.notes(&host, &package, &update).unwrap().unwrap();
+        assert!(
+            notes.text.starts_with("util-linux (2.41.3-3ubuntu2.4)"),
+            "{}",
+            notes.text
+        );
+        assert!(notes.text.ends_with("-0500"), "{}", notes.text);
+
+        // Installed at a version the changelog does not name: its latest entries.
+        let package = at_version("bsdutils:amd64", "2.40-1");
+        let notes = Apt.notes(&host, &package, &update).unwrap().unwrap();
+        assert!(notes.text.ends_with("block device image"), "{}", notes.text);
     }
 }

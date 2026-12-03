@@ -48,6 +48,21 @@ pub trait Updater: Send + Sync {
     fn holds(&self) -> Option<&dyn Holds> {
         None
     }
+
+    /// What is new in `update` of `package` (one of the source's), from where the source keeps it (D61), as text;
+    /// `Ok(None)` when it keeps none. May reach the network the way the tool does (`apt-get changelog`).
+    fn notes(&self, _host: &Host, _package: &Package, _update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        Ok(None)
+    }
+}
+
+/// What is new in an update, from where its source keeps it (D61).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseNotes {
+    /// Where they come from, for people: "`apt-get changelog`", "flathub's catalog data".
+    pub from: String,
+    /// Plain text: no markup and no control characters; paragraphs apart by a blank line.
+    pub text: String,
 }
 
 /// What one source's check found.
