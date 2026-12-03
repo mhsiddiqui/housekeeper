@@ -264,6 +264,7 @@ mod tests {
             fit: Fit::Fits,
             install: None,
             warnings: Vec::new(),
+            replacing: None,
         }))
     }
 

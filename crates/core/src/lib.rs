@@ -58,13 +58,17 @@ pub use model::{
 pub use notes::NotesLookup;
 pub use platform::{Platform, path_dirs};
 pub use queue::{Cancel, Event, Job, LockHolder, Outcome, PackageLock, Queue};
-pub use remove::{Action, Actor, RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo};
+pub use remove::{
+    Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo,
+};
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 pub use update::{
     CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,
 };
-pub use update_plan::{SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange};
+pub use update_plan::{
+    InstallAfter, SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange,
+};
 pub use update_source::UpdateSource;
 pub use web::{Fetched, HttpsClient, WebClient, WebResponse};
 pub use who::{Evidence, Found, Owner, Who};

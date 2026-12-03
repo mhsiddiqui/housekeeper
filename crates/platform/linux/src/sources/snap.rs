@@ -973,6 +973,7 @@ mod tests {
                 path: &path,
                 format: "snap",
                 package: None,
+                replacing: None,
             };
             FileInstaller::plan(&SnapSource, &host, &file).unwrap()
         };

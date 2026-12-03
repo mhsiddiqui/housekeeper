@@ -15,10 +15,11 @@ use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
-use housekeeper_core::history::ChangeOutcome;
+use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
-    Availability, Cancel, Details, Event, Host, Housekeeper, Inspection, Leftover, Leftovers, Lookup, MEASURE_BUDGET,
-    NotesLookup, Package, Recorded, RemovalPlan, Selection, SourceStatus, UpdateChoice, UpdateSource,
+    Availability, Cancel, Details, Event, Host, Housekeeper, Inspection, InstallAfter, Leftover, Leftovers, Lookup,
+    MEASURE_BUDGET, NotesLookup, Package, Recorded, RemovalPlan, Selection, SourceInfo, SourceStatus, UpdateChoice,
+    UpdateSource,
 };
 use serde::Serialize;
 
@@ -543,6 +544,7 @@ fn update(
         return Ok(not_done);
     }
     let mut entries = Vec::new();
+    let mut outcomes = Vec::new();
     for planned in &review.plans {
         let label = &planned.info.label;
         let recorded = housekeeper.update(planned, &Cancel::default(), &progress(format!("Updating {label}")));
@@ -553,13 +555,22 @@ fn update(
         if let Some(error) = &recorded.history_error {
             eprintln!("warning: the history could not be written: {error}");
         }
+        let downloaded = recorded.entry.outcome == ChangeOutcome::Done;
+        outcomes.push(recorded.entry.outcome);
         entries.push(recorded.entry);
+        if !downloaded {
+            continue;
+        }
+        for after in &planned.plan.installs {
+            let (outcome, entry) = install_download(housekeeper, &planned.info, after, options, out)?;
+            outcomes.push(outcome);
+            entries.extend(entry);
+        }
     }
     if options.json {
         serde_json::to_writer_pretty(&mut *out, &entries)?;
         writeln!(out)?;
     }
-    let outcomes: Vec<ChangeOutcome> = entries.iter().map(|entry| entry.outcome).collect();
     Ok(if outcomes.contains(&ChangeOutcome::Failed) {
         ExitCode::from(4)
     } else if outcomes.contains(&ChangeOutcome::NotDone) {
@@ -567,6 +578,71 @@ fn update(
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Installs a new build an update downloaded in place of the copy it updates (D61): inspects it, shows its install
+/// plan, asks unless `--yes`, checks it again and installs it. How it ended, with its history entry when it was carried
+/// out; a download that is not installed is kept where it is.
+fn install_download(
+    housekeeper: &Housekeeper,
+    source: &SourceInfo,
+    after: &InstallAfter,
+    options: &UpdateOptions,
+    out: &mut impl Write,
+) -> Result<(ChangeOutcome, Option<HistoryEntry>)> {
+    let file = after.file.display();
+    let not_installed = |why: &str| {
+        eprintln!("housekeeper: {file} was not installed: {why}. The download is kept there.");
+        Ok((ChangeOutcome::NotDone, None))
+    };
+    let old = match housekeeper.show(&format!("{}:{}", source.id, after.replacing)) {
+        Lookup::Found(details) => details.package,
+        _ => return not_installed(&format!("{} is no longer installed", after.replacing)),
+    };
+    let inspection = match housekeeper.inspect_replacing(&after.file, &old) {
+        Ok(Some(inspection)) => inspection,
+        Ok(None) => return not_installed("it is no installer format Housekeeper knows"),
+        Err(error) => return not_installed(&error.to_string()),
+    };
+    for warning in &inspection.warnings {
+        eprintln!("warning: {warning}");
+    }
+    if !options.json {
+        writeln!(out)?;
+        inspect::render(&inspection, housekeeper.system(), out)?;
+    }
+    if let Some(why) = inspection.refusal() {
+        return not_installed(&why);
+    }
+    let title = inspection.display_name();
+    let replaced = old
+        .location
+        .as_deref()
+        .map_or(old.id.clone(), |path| path.display().to_string());
+    if !options.yes
+        && !confirm(
+            &format!("install {title}"),
+            &format!("Install {title} in place of {replaced}?"),
+        )?
+    {
+        return not_installed("you did not confirm it");
+    }
+    if let Err(change) = housekeeper.still_as_inspected(&inspection) {
+        return not_installed(&format!("it changed since it was inspected ({change})"));
+    }
+    let installed = housekeeper.install(
+        &inspection,
+        &Cancel::default(),
+        &progress(format!("Installing {title}")),
+    );
+    if !options.json {
+        writeln!(out, "\n{title}:")?;
+        show::render_outcome(&installed.entry, out)?;
+    }
+    if let Some(error) = &installed.history_error {
+        eprintln!("warning: the history could not be written: {error}");
+    }
+    Ok((installed.entry.outcome, Some(installed.entry)))
 }
 
 fn sources(housekeeper: &Housekeeper, json: bool, out: &mut impl Write) -> Result<()> {

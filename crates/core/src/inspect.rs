@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::host::FileType;
 use crate::install::{self, InstallFile, InstallPlan};
 use crate::inventory::{Housekeeper, Selection, SourceStatus};
-use crate::model::{Availability, SourceId, SourceInfo};
+use crate::model::{Availability, Package, SourceId, SourceInfo};
 use crate::source::{Source, SourceError};
 
 /// A kind of file that installs software, as the platform names it.
@@ -81,6 +81,9 @@ pub struct Inspection {
     /// How it would be installed, when it fits and its source can say (D46).
     pub install: Option<InstallPlan>,
     pub warnings: Vec<String>,
+    /// The installed package it is a newer build of, which installing it replaces (D61).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacing: Option<Package>,
 }
 
 impl Inspection {
@@ -150,6 +153,20 @@ impl Housekeeper {
     /// `Ok(None)` when the platform knows no installer format the file has. Nothing is installed or run from the file;
     /// it is read whole once, for its checksum.
     pub fn inspect(&self, path: &Path) -> Result<Option<Inspection>, InspectError> {
+        self.inspect_with(path, None)
+    }
+
+    /// [`Housekeeper::inspect`] for a newer build of `replacing`, an installed package of the source the file
+    /// belongs to: its install plan replaces that package (D61).
+    pub fn inspect_replacing(&self, path: &Path, replacing: &Package) -> Result<Option<Inspection>, InspectError> {
+        self.inspect_with(path, Some(replacing))
+    }
+
+    pub(crate) fn inspect_with(
+        &self,
+        path: &Path,
+        replacing: Option<&Package>,
+    ) -> Result<Option<Inspection>, InspectError> {
         match self.host.file_type(path) {
             None => return Err(InspectError::Missing(path.to_path_buf())),
             Some(FileType::File { .. }) => {}
@@ -182,6 +199,7 @@ impl Housekeeper {
                     path,
                     format: &recognised.format.id,
                     package: recognised.package.as_ref(),
+                    replacing: replacing.filter(|package| Some(&package.source) == recognised.source.as_ref()),
                 };
                 self.plan_install(source.as_ref(), &file, &mut warnings)
                     .unwrap_or_else(|error| {
@@ -201,6 +219,7 @@ impl Housekeeper {
             fit,
             install,
             warnings,
+            replacing: replacing.cloned(),
         }))
     }
 

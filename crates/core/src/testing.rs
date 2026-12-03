@@ -198,4 +198,17 @@ impl WebClient for FakeWeb {
             None => panic!("FakeWeb: unexpected lookup `{url}`"),
         }
     }
+
+    /// Writes the scripted body of `url` when its status is `200`, as the real client streams one.
+    fn download(&self, url: &str, to: &mut dyn std::io::Write) -> Result<u16, String> {
+        self.calls.lock().unwrap().push(format!("download {url}"));
+        let response = match self.responses.get(url) {
+            Some(answer) => answer.clone()?,
+            None => panic!("FakeWeb: unexpected download `{url}`"),
+        };
+        if response.status == 200 {
+            to.write_all(response.body.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        Ok(response.status)
+    }
 }

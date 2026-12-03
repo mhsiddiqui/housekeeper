@@ -100,6 +100,9 @@ pub(crate) struct Asset {
     pub name: String,
     #[serde(rename = "browser_download_url")]
     pub url: String,
+    /// The checksum GitHub gives for the file (`sha256:<hex>`), on files uploaded since mid-2025.
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 /// The release of the GitHub repository `repo` (`owner/name`) tagged `tag`, or its latest release (pre-releases left

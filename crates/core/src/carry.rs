@@ -15,7 +15,7 @@ use crate::inspect::Inspection;
 use crate::inventory::Housekeeper;
 use crate::leftovers::Leftover;
 use crate::queue::{Cancel, Event, Job, Outcome, Queue};
-use crate::remove::{Action, Actor, RemovalPlan, Step};
+use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Step};
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
 use crate::trash::{TrashError, trash};
@@ -60,7 +60,7 @@ impl Housekeeper {
     /// checksum), still fits, and planning its install again (simulation included) gives the same plan. `Err` says
     /// what changed.
     pub fn still_as_inspected(&self, reviewed: &Inspection) -> Result<(), String> {
-        let now = match self.inspect(&reviewed.path) {
+        let now = match self.inspect_with(&reviewed.path, reviewed.replacing.as_ref()) {
             Ok(Some(now)) => now,
             Ok(None) => return Err("it is no longer a file Housekeeper knows".into()),
             Err(e) => return Err(e.to_string()),
@@ -377,6 +377,43 @@ impl Housekeeper {
                 package: package.clone(),
                 hold: *hold,
             }),
+            (Actor::User, Action::Download { url, to, digest }) => self.download(url, to, digest.as_ref()),
+            (Actor::Helper, Action::Download { .. }) => StepOutcome::Failed {
+                reason: "the root helper does not download files".into(),
+            },
+        }
+    }
+
+    /// Downloads `url` into a new file at `to` and checks it against `digest`; a download that does not match is
+    /// removed again.
+    fn download(&self, url: &str, to: &Path, digest: Option<&FileDigest>) -> StepOutcome {
+        if self.host.symlink_metadata(to).is_some() {
+            return StepOutcome::Failed {
+                reason: format!("{} is there already", to.display()),
+            };
+        }
+        if let Err(e) = self.host.download(url, to) {
+            return StepOutcome::Failed { reason: e.to_string() };
+        }
+        let Some(digest) = digest else {
+            return StepOutcome::Done;
+        };
+        let (name, got) = match digest.algorithm {
+            DigestAlgorithm::Sha256 => ("SHA-256", self.host.sha256(to)),
+            DigestAlgorithm::Sha1 => ("SHA-1", self.host.sha1(to)),
+        };
+        match got {
+            Ok(got) if got.eq_ignore_ascii_case(&digest.hex) => StepOutcome::Done,
+            Ok(got) => {
+                let _ = self.host.remove_file(to);
+                StepOutcome::Failed {
+                    reason: format!(
+                        "the download's {name} checksum is {got}, not {} as {} gives, so it was removed",
+                        digest.hex, digest.from
+                    ),
+                }
+            }
+            Err(e) => StepOutcome::Failed { reason: e.to_string() },
         }
     }
 
@@ -892,5 +929,62 @@ mod tests {
             "the helper may remove only what the plan showed"
         );
         assert_eq!(history(&fixture.host(FakeRunner::new())).unwrap(), [updated.entry]);
+    }
+
+    #[test]
+    fn a_download_is_kept_only_when_it_matches_the_checksum_its_publisher_gives() {
+        let fixture = Fixture::new();
+        let web = crate::testing::FakeWeb::new()
+            .respond("https://example.org/App.AppImage", "hello\n")
+            .respond_with(
+                "https://example.org/gone",
+                crate::web::WebResponse {
+                    status: 404,
+                    ..crate::web::WebResponse::default()
+                },
+            );
+        let hk = crate::stub::housekeeper_downloading(&fixture, web);
+        let digest = |algorithm, hex: &str| {
+            Some(FileDigest {
+                algorithm,
+                hex: hex.into(),
+                from: "its .zsync file".into(),
+            })
+        };
+        let run = |to: &str, url: &str, digest| hk.run_step(&Step::download(url, home(to), digest), None, None);
+        let read = |to: &str| fixture.host(FakeRunner::new()).read_optional(home(to)).unwrap();
+
+        let sha1 = digest(DigestAlgorithm::Sha1, "F572D396FAE9206628714FB2CE00F72E94F2258F");
+        assert_eq!(
+            run("Downloads/a", "https://example.org/App.AppImage", sha1),
+            StepOutcome::Done
+        );
+        assert_eq!(read("Downloads/a").as_deref(), Some("hello\n"));
+
+        let sha256 = "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03";
+        let right = digest(DigestAlgorithm::Sha256, sha256);
+        assert_eq!(
+            run("Downloads/b", "https://example.org/App.AppImage", right),
+            StepOutcome::Done
+        );
+
+        let wrong = digest(DigestAlgorithm::Sha256, &sha256.replace('5', "6"));
+        let StepOutcome::Failed { reason } = run("Downloads/c", "https://example.org/App.AppImage", wrong) else {
+            panic!("a download that does not match its checksum is not done");
+        };
+        assert!(reason.contains(&format!("checksum is {sha256}")), "{reason}");
+        assert_eq!(read("Downloads/c"), None, "it is removed again");
+
+        assert!(matches!(
+            run("Downloads/d", "https://example.org/gone", None),
+            StepOutcome::Failed { .. }
+        ));
+        assert_eq!(read("Downloads/d"), None, "an answer other than 200 leaves no file");
+
+        let StepOutcome::Failed { reason } = run("Downloads/a", "https://example.org/App.AppImage", None) else {
+            panic!("a download never replaces a file");
+        };
+        assert!(reason.ends_with("is there already"), "{reason}");
+        assert_eq!(read("Downloads/a").as_deref(), Some("hello\n"));
     }
 }

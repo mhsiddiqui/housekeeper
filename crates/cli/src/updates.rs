@@ -176,6 +176,13 @@ fn heading(update: &Update) -> String {
 /// The steps, then what the package manager says, then whether a restart is needed, what to know and what blocks it.
 fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
     let mut lines: Vec<String> = plan.steps.iter().map(step_text).collect();
+    lines.extend(plan.installs.iter().map(|after| {
+        format!(
+            "then: install {} in place of {}, after showing its plan",
+            after.file.display(),
+            after.replacing
+        )
+    }));
     // A refusal is listed with the blockers.
     if let Some(simulation) = plan.simulation.as_ref().filter(|s| s.refused.is_empty()) {
         lines.push(format!("checked with {}:", simulation.by));

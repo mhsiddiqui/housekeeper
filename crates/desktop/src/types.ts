@@ -129,7 +129,15 @@ export type Action =
   | { kind: "copy-file"; from: string; to: string; sha256: string }
   | { kind: "upgrade-packages"; tool: string; packages: UpgradeTo[]; argv: string[] }
   | { kind: "upgrade-system"; tool: string; argv: string[] }
-  | { kind: "hold-package"; tool: string; package: string; hold: boolean; argv: string[] };
+  | { kind: "hold-package"; tool: string; package: string; hold: boolean; argv: string[] }
+  | { kind: "download"; url: string; to: string; digest?: FileDigest };
+
+/** A checksum a file's publisher gives, to check a download against (D61). */
+export interface FileDigest {
+  algorithm: "sha256" | "sha1";
+  hex: string;
+  from: string;
+}
 
 /** One package of an update and the version it was reviewed at (D58). */
 export interface UpgradeTo {

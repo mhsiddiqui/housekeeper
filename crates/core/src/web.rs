@@ -8,7 +8,9 @@
 //! with `If-None-Match`, and a site's rate limit respected by not asking until it resets (GitHub allows 60 lookups an
 //! hour without an account; a revalidated answer does not count).
 
-use std::path::PathBuf;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -32,8 +34,14 @@ pub const USER_AGENT: &str = concat!(
 /// How long one lookup may take, connecting and reading included.
 pub const WEB_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long one download may take: an app's new build can be hundreds of megabytes on a slow line.
+pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// The largest answer read: PyPI's description of a project with many releases runs to megabytes.
 const BODY_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// The largest file downloaded.
+const DOWNLOAD_LIMIT: u64 = 8 * 1024 * 1024 * 1024;
 
 /// An answer, whatever its status.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -67,6 +75,10 @@ impl WebResponse {
 pub trait WebClient: Send + Sync {
     /// GET `url` with `headers` (names in lower case): the answer with any status, or why there was none.
     fn get(&self, url: &str, headers: &[(&str, String)]) -> Result<WebResponse, String>;
+
+    /// GET `url` and write its body to `to` when the answer is `200 OK`: the answer's status, or why there was none.
+    /// For files (a new build of an app), so it may take up to [`DOWNLOAD_TIMEOUT`].
+    fn download(&self, url: &str, to: &mut dyn Write) -> Result<u16, String>;
 }
 
 /// No web access: every lookup fails. What a `Host` has until it is given a client.
@@ -74,6 +86,10 @@ pub struct Offline;
 
 impl WebClient for Offline {
     fn get(&self, _: &str, _: &[(&str, String)]) -> Result<WebResponse, String> {
+        Err("Housekeeper has no web access here".to_string())
+    }
+
+    fn download(&self, _: &str, _: &mut dyn Write) -> Result<u16, String> {
         Err("Housekeeper has no web access here".to_string())
     }
 }
@@ -143,6 +159,24 @@ impl WebClient for HttpsClient {
             .map_err(|e| e.to_string())?;
         let body = String::from_utf8_lossy(&body).into_owned();
         Ok(WebResponse { status, headers, body })
+    }
+
+    fn download(&self, url: &str, to: &mut dyn Write) -> Result<u16, String> {
+        let agent = self.agent.get_or_init(agent).as_ref().map_err(String::clone)?;
+        let mut response = agent
+            .get(url)
+            .config()
+            .timeout_global(Some(DOWNLOAD_TIMEOUT))
+            .build()
+            .call()
+            .map_err(|e| e.to_string())?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Ok(status);
+        }
+        let mut body = response.body_mut().with_config().limit(DOWNLOAD_LIMIT).reader();
+        io::copy(&mut body, to).map_err(|e| e.to_string())?;
+        Ok(status)
     }
 }
 
@@ -243,6 +277,37 @@ impl Host {
             (404 | 410, _) => Ok(Fetched::Missing),
             (status, _) => Err(failed(format!("the site answered HTTP {status}"))),
         }
+    }
+
+    /// Downloads `url` (HTTPS only) into a new file at `to`, making its folder; nothing may be there yet. A download
+    /// that fails, or answers anything but `200 OK`, leaves no file behind. Not cached: what is downloaded is kept
+    /// where it is put.
+    pub fn download(&self, url: &str, to: &Path) -> Result<(), SourceError> {
+        let failed = |reason: String| SourceError::Web {
+            url: url.to_string(),
+            reason,
+        };
+        if !url.starts_with("https://") {
+            return Err(failed("only https:// addresses are downloaded".to_string()));
+        }
+        let real = self.real_path(to);
+        if let Some(dir) = real.parent() {
+            fs::create_dir_all(dir).map_err(|e| SourceError::io(to, e))?;
+        }
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&real)
+            .map_err(|e| SourceError::io(to, e))?;
+        let answer = self.web().download(url, &mut file).and_then(|status| match status {
+            200 => file.flush().map_err(|e| e.to_string()),
+            status => Err(format!("the site answered HTTP {status}")),
+        });
+        if let Err(reason) = answer {
+            let _ = fs::remove_file(&real);
+            return Err(failed(reason));
+        }
+        Ok(())
     }
 }
 
