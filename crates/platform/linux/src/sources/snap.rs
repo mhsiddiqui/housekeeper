@@ -5,10 +5,11 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use housekeeper_core::history::unix_now;
 use housekeeper_core::{
-    Availability, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan, InstallReason, Package,
-    PackageInstall, PackageKind, PackageRemoval, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError,
-    SourceId, SourceInfo, SourceKind, Step,
+    Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan,
+    InstallReason, Package, PackageInstall, PackageKind, PackageRemoval, RemovalPlan, Remover, ScanContext, Scope,
+    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Update, Updater,
 };
 use serde::Deserialize;
 
@@ -141,6 +142,45 @@ impl Source for SnapSource {
     fn package_install(&self) -> Option<&dyn PackageInstall> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// snapd asks the store which installed snaps have a newer revision in the channel each one tracks
+/// (`/v2/find?select=refresh`), the question `snap refresh --list` asks; it needs no root (D57).
+impl Updater for SnapSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let found: Vec<Candidate> = get_within(&host.real_path(SOCKET), "/v2/find?select=refresh", CHECK_TIMEOUT)?;
+        let updates = found
+            .into_iter()
+            .filter_map(|candidate| {
+                let package = installed.iter().find(|package| package.id == candidate.name)?;
+                // A new revision may keep the version string (bases, snaps versioned by git commit).
+                let version = if package.version.as_deref() == Some(candidate.version.as_str()) {
+                    format!("{} (revision {})", candidate.version, candidate.revision)
+                } else {
+                    candidate.version
+                };
+                Some(Update::of(package, version).origin(candidate.channel.unwrap_or_default()))
+            })
+            .collect();
+        Ok(Checked {
+            updates,
+            data_from: Some(unix_now()),
+            warnings: Vec::new(),
+        })
+    }
+}
+
+/// A snap the store has a newer revision of, from `/v2/find?select=refresh`.
+#[derive(Deserialize)]
+struct Candidate {
+    name: String,
+    version: String,
+    revision: String,
+    channel: Option<String>,
 }
 
 /// snapd changes snaps for root without asking, and for anyone else only after polkit says yes; but `snap` lets polkit
@@ -390,11 +430,16 @@ fn origin(publisher: Option<&Publisher>, channel: Option<&str>) -> String {
 
 /// GET `path` from snapd and return the `result` of its JSON envelope.
 fn get<T: for<'de> Deserialize<'de>>(socket: &Path, path: &str) -> Result<T, SourceError> {
+    get_within(socket, path, TIMEOUT)
+}
+
+/// [`get`], waiting at most `timeout` for each read and write: questions snapd passes to the store take longer.
+fn get_within<T: for<'de> Deserialize<'de>>(socket: &Path, path: &str, timeout: Duration) -> Result<T, SourceError> {
     let what = format!("snapd {path}");
     let io = |e| SourceError::io(socket, e);
     let mut stream = UnixStream::connect(socket).map_err(io)?;
-    stream.set_read_timeout(Some(TIMEOUT)).map_err(io)?;
-    stream.set_write_timeout(Some(TIMEOUT)).map_err(io)?;
+    stream.set_read_timeout(Some(timeout)).map_err(io)?;
+    stream.set_write_timeout(Some(timeout)).map_err(io)?;
     // HTTP/1.0: snapd answers with Content-Length or closes the connection, never chunked.
     let request = format!("GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n");
     stream.write_all(request.as_bytes()).map_err(io)?;
@@ -634,6 +679,69 @@ mod tests {
             .unwrap_err();
         server.join().unwrap();
         assert!(err.to_string().contains("access denied"), "{err}");
+    }
+
+    #[test]
+    fn the_store_names_each_newer_revision_with_its_channel() {
+        // firefox and snap-store as `/v2/find?select=refresh` gave them on Ubuntu 26.04 (the fields read); core24 is
+        // written for the test: a new revision that keeps its version.
+        let refresh = r#"{"type":"sync","status-code":200,"status":"OK","result":[
+{"name":"firefox","version":"161.0-1","revision":"9269","channel":"latest/stable/ubuntu-24.04","type":"app"},
+{"name":"core24","version":"20260824","revision":"2307","channel":"latest/stable","type":"base"},
+{"name":"snap-store","version":"0+git.bbc2ed78","revision":"1522","channel":"2/stable","type":"app"}
+]}"#;
+        let installed = scan();
+        let fixture = Fixture::new();
+        let server = serve(&fixture, http(refresh));
+        let checked = Updater::check(&SnapSource, &fixture.host(FakeRunner::new()), &installed).unwrap();
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .starts_with("GET /v2/find?select=refresh HTTP/1.0\r\n")
+        );
+
+        let found: Vec<(&str, Option<&str>, &str, Option<&str>)> = checked
+            .updates
+            .iter()
+            .map(|u| {
+                (
+                    u.id.as_str(),
+                    u.installed.as_deref(),
+                    u.version.as_str(),
+                    u.origin.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "firefox",
+                    Some("159.0.1-1"),
+                    "161.0-1",
+                    Some("latest/stable/ubuntu-24.04")
+                ),
+                (
+                    "core24",
+                    Some("20260824"),
+                    "20260824 (revision 2307)",
+                    Some("latest/stable")
+                ),
+            ],
+            "a snap that is not installed is left out"
+        );
+        assert!(checked.data_from.is_some());
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_reached_fails_the_check_with_snapds_reason() {
+        let fixture = Fixture::new();
+        let body = r#"{"type":"error","status-code":500,"status":"Internal Server Error","result":{"message":"cannot list updates: Post \"https://api.snapcraft.io/v2/snaps/refresh\": context deadline exceeded"}}"#;
+        let server = serve(&fixture, http(body).replace("200 OK", "500 Internal Server Error"));
+        let err = Updater::check(&SnapSource, &fixture.host(FakeRunner::new()), &[]).unwrap_err();
+        server.join().unwrap();
+        assert!(err.to_string().contains("cannot list updates"), "{err}");
     }
 
     #[test]

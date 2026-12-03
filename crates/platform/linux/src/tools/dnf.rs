@@ -75,7 +75,7 @@ impl Updater for Dnf {
                 Ok(listing) => {
                     checked.warnings.push(format!(
                         "could not fetch the repository metadata ({}); compared against dnf's cache",
-                        reason(&refresh)
+                        refresh.reason()
                     ));
                     listing
                 }
@@ -85,7 +85,7 @@ impl Updater for Dnf {
         let security = security_fixes(host).unwrap_or_else(|error| {
             checked
                 .warnings
-                .push(format!("could not read dnf's security advisories: {}", reason(&error)));
+                .push(format!("could not read dnf's security advisories: {}", error.reason()));
             HashSet::new()
         });
         checked.updates = listing
@@ -132,14 +132,6 @@ fn security_fixes(host: &Host) -> Result<HashSet<String>, SourceError> {
         .args(["updateinfo", "list", "--security", "--quiet"])
         .timeout(CHECK_TIMEOUT);
     Ok(host.run_ok(&cmd)?.split_whitespace().map(str::to_string).collect())
-}
-
-/// What dnf said when it failed, without its long command line.
-fn reason(error: &SourceError) -> String {
-    match error {
-        SourceError::CommandFailed { stderr, .. } if !stderr.is_empty() => stderr.clone(),
-        other => other.to_string(),
-    }
 }
 
 /// `dnf install` with the file's path, which installs what it requires from the repositories too.

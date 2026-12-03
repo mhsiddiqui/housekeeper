@@ -2,12 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::history::unix_now;
 use housekeeper_core::{
-    Actor, Availability, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan,
+    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, Updater,
 };
 use serde_json::Value;
 
+use crate::files::looks_like_version;
+use crate::formats::path_arg;
 use crate::provider::{Context, LinuxSource, register};
 
 pub const ID: SourceId = SourceId::new("npm");
@@ -68,6 +71,98 @@ impl Source for NpmSource {
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// `npm outdated --global` for each Node installation that holds packages, by that installation's own npm, which asks
+/// the registry as the user (D57). An installation whose npm cannot answer is a warning; the others still count.
+impl Updater for NpmSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        fn prefix_of(package: &Package) -> Option<&Path> {
+            package.location.as_deref().and_then(install_prefix)
+        }
+        let mut prefixes: Vec<&Path> = installed.iter().filter_map(prefix_of).collect();
+        prefixes.sort();
+        prefixes.dedup();
+        let mut checked = Checked::default();
+        let mut failed = Vec::new();
+        for prefix in &prefixes {
+            let newer = match outdated(host, prefix) {
+                Ok(newer) => newer,
+                Err(error) => {
+                    failed.push((prefix, error));
+                    continue;
+                }
+            };
+            for (name, version) in newer {
+                let package = installed
+                    .iter()
+                    .find(|package| package.name == name && prefix_of(package) == Some(prefix));
+                if let Some(package) = package {
+                    checked.updates.push(Update::of(package, version));
+                }
+            }
+        }
+        if !failed.is_empty() && failed.len() == prefixes.len() {
+            return Err(failed.remove(0).1);
+        }
+        for (prefix, error) in failed {
+            checked.warnings.push(format!(
+                "could not check the packages in {}: {}",
+                prefix.display(),
+                error.reason()
+            ));
+        }
+        checked.data_from = Some(unix_now());
+        Ok(checked)
+    }
+}
+
+/// `(name, latest version)` of each package in the Node installation at `prefix` that has a newer one. npm exits 1 when
+/// it finds some, and answers `{"error": {"summary": …}}` when it fails. Packages from a link or a folder have no
+/// registry version (`"latest": "linked"`) and are left out.
+fn outdated(host: &Host, prefix: &Path) -> Result<Vec<(String, String)>, SourceError> {
+    let own_npm = prefix.join("bin/npm");
+    let npm = if host.exists(&own_npm) {
+        path_arg(host, &own_npm)
+    } else {
+        "npm".to_string()
+    };
+    let cmd = Cmd::new(npm)
+        .args(["outdated", "--global", "--json", "--prefix"])
+        .arg(path_arg(host, prefix))
+        .timeout(CHECK_TIMEOUT);
+    let output = host.run(&cmd)?;
+    let failed = |detail: String| SourceError::CommandFailed {
+        command: cmd.to_string(),
+        code: output.code,
+        stderr: detail,
+    };
+    let text = output.stdout.trim();
+    let answer: Value = if text.is_empty() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        serde_json::from_str(text).map_err(|_| failed(output.stderr.trim().to_string()))?
+    };
+    if let Some(summary) = answer["error"]["summary"].as_str() {
+        return Err(failed(summary.to_string()));
+    }
+    if !matches!(output.code, Some(0 | 1)) {
+        return Err(failed(output.stderr.trim().to_string()));
+    }
+    let Some(packages) = answer.as_object() else {
+        return Err(SourceError::parse("npm outdated", "not a JSON object"));
+    };
+    Ok(packages
+        .iter()
+        .filter_map(|(name, entry)| {
+            let latest = entry["latest"].as_str().filter(|latest| looks_like_version(latest))?;
+            (entry["current"].as_str() != Some(latest)).then(|| (name.clone(), latest.to_string()))
+        })
+        .collect())
 }
 
 /// `npm uninstall --global` run by the npm of the Node installation the package is in, so it acts on that
@@ -292,6 +387,64 @@ mod tests {
 
     fn manifest(name: &str, version: &str, bin: &str) -> String {
         format!(r#"{{"name": "{name}", "version": "{version}", "description": "About {name}", "bin": {bin}}}"#)
+    }
+
+    #[test]
+    fn each_node_installation_is_asked_by_its_own_npm_and_one_that_fails_is_a_warning() {
+        let fixture = Fixture::new();
+        let (v22, v24) = (format!("{NVM}/v22.18.0"), format!("{NVM}/v24.4.1"));
+        fixture
+            .file(
+                &format!("{v22}/lib/node_modules/cowsay/package.json"),
+                manifest("cowsay", "1.5.0", r#"{"cowsay": "./cli.js"}"#),
+            )
+            .file(
+                &format!("{v22}/lib/node_modules/is-even/package.json"),
+                manifest("is-even", "1.0.0", "{}"),
+            )
+            .executable(&format!("{v22}/bin/npm"), "#!/usr/bin/env node\n")
+            .file(
+                &format!("{v24}/lib/node_modules/cowsay/package.json"),
+                manifest("cowsay", "1.6.0", r#"{"cowsay": "./cli.js"}"#),
+            );
+        let real = |path: &str| fixture.host(FakeRunner::new()).real_path(path).display().to_string();
+        // cowsay as npm 10 printed it for a prefix with cowsay 1.5.0 (it exits 1 when something is outdated); is-even
+        // written for the test, as a package from a folder, which has no registry version.
+        let outdated = r#"{
+  "cowsay": {"current": "1.5.0", "wanted": "1.6.0", "latest": "1.6.0", "dependent": "global",
+             "location": "/tmp/np/lib/node_modules/cowsay"},
+  "is-even": {"current": "1.0.0", "wanted": "linked", "latest": "linked", "dependent": "global"}
+}"#;
+        let runner = FakeRunner::new()
+            .respond_with(
+                &format!("{} outdated --global --json --prefix {}", real(&format!("{v22}/bin/npm")), real(&v22)),
+                housekeeper_core::Output {
+                    code: Some(1),
+                    stdout: outdated.into(),
+                    stderr: String::new(),
+                },
+            )
+            .respond_with(
+                &format!("npm outdated --global --json --prefix {}", real(&v24)),
+                housekeeper_core::Output {
+                    code: Some(1),
+                    stdout: r#"{"error": {"code": "EAI_AGAIN", "summary": "request to https://registry.npmjs.org/cowsay failed"}}"#.into(),
+                    stderr: String::new(),
+                },
+            );
+        let host = fixture.host(runner);
+        let installed = NpmSource.inventory(&host, &ScanContext::default()).unwrap();
+        let checked = Updater::check(&NpmSource, &host, &installed).unwrap();
+
+        let found: Vec<(&str, Option<&str>, &str)> = checked
+            .updates
+            .iter()
+            .map(|update| (update.id.as_str(), update.installed.as_deref(), update.version.as_str()))
+            .collect();
+        assert_eq!(found, [("nvm-v22.18.0/cowsay", Some("1.5.0"), "1.6.0")]);
+        assert_eq!(checked.warnings.len(), 1);
+        assert!(checked.warnings[0].contains("v24.4.1"), "{:?}", checked.warnings);
+        assert!(checked.warnings[0].contains("request to https://registry.npmjs.org/cowsay failed"));
     }
 
     fn nvm_fixture() -> Fixture {

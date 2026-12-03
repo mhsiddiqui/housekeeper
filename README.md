@@ -268,9 +268,10 @@ done:     as you: move /home/me/.cache/housekeeper to the Trash
   item's own install folder (nvm's `export NVM_DIR="$HOME/.nvm"`). They are not edited yet; remove them by hand.
 
 ### What can be updated?
-`housekeeper updates` asks the distribution's package manager, as you, which installed packages have a newer version:
-the version you have, the one available, where it comes from, and whether it fixes a security problem. It reaches the
-same repositories `apt update` or `dnf check-update` would; nothing is installed and nothing about you is sent.
+`housekeeper updates` asks each package manager, as you, which installed packages have a newer version: the version
+you have, the one available, where it comes from, and whether it fixes a security problem. It reaches the same
+repositories and stores `apt update`, `flatpak update` or `npm outdated` would; nothing is installed and nothing about
+you is sent.
 
 ```text
 $ housekeeper updates
@@ -292,11 +293,20 @@ Debian packages: 166 updates, against repository data from just now.
 - **zypper** and **rpm-ostree** can only read what root last fetched, so the result is as old as that. On Fedora
   Silverblue and its siblings it is the new image rpm-ostree last found (`rpm-ostree upgrade --check`, or its automatic
   update policy).
+- **Flatpak** asks the remotes of each installation (yours, the system's, and any other) with `flatpak remote-ls
+  --updates`; when a remote cannot be reached, it compares against the copy flatpak cached.
+- **Snap** asks snapd, which asks the Snap Store, as `snap refresh --list` does.
+- **Homebrew** runs each installation's own `brew outdated`, without `brew update`, so it compares against the formula
+  and cask data Homebrew fetched last, and says how old that is.
+- **npm** runs `npm outdated --global` with the npm of each Node installation that holds global packages (nvm, fnm,
+  the system's, your npm prefix).
 - **Offline**, apt and pacman compare against the copy they fetched last time, or else against the system's own data,
-  and say which and how old it is. A source that cannot answer at all is named with the reason; the others still show.
+  and say which and how old it is. A source that cannot answer at all is named with the reason; the others still show,
+  and so do the other Node installations, Flatpak installations or Homebrew prefixes of a source when one of them
+  cannot answer.
 
-Each check is kept for `housekeeper updates --last`. Flatpak, Snap, Homebrew and npm come next; installing updates
-after that (see the [plan](docs/planning/plan.md)).
+Each check is kept for `housekeeper updates --last`. Installing updates comes next (see the
+[plan](docs/planning/plan.md)).
 
 ### What Housekeeper keeps
 Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in

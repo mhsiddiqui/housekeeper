@@ -11,6 +11,9 @@ the project uses [Semantic Versioning](https://semver.org/).
   dnf, pacman, zypper or rpm-ostree as you and installs nothing; apt and pacman fetch their own copy of the package
   lists into `~/.cache/housekeeper` for it, so the system's lists stay as root left them, and every source says how
   old the data it compared against is. `--last` shows the last check again; `--json` prints it whole.
+- `housekeeper updates` also asks Flatpak (each installation's remotes, or flatpak's cached copy when they cannot be
+  reached), Snap (through snapd, as `snap refresh --list` does), Homebrew (`brew outdated` of each installation,
+  without `brew update`) and npm (the npm of each Node installation that holds global packages).
 
 ## 0.4.3 (2026-12-02)
 

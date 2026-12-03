@@ -185,4 +185,13 @@ impl SourceError {
             detail: detail.into(),
         }
     }
+
+    /// What went wrong, without the command line of a command that failed when it said why: for a message that already
+    /// names what was being done.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::CommandFailed { stderr, .. } if !stderr.is_empty() => stderr.clone(),
+            other => other.to_string(),
+        }
+    }
 }
