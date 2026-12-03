@@ -1,9 +1,9 @@
 # 0084: Show what is new in an update
 
 - **Date:** 2026-12-03
-- **Branch / PR:** `feat/release-notes`, #N
+- **Branch / PR:** `feat/release-notes`, #74
 - **Plan chunks:** 7.6 (see [plan](../planning/plan.md))
-- **Commits:** short hashes, oldest first (fill in before merging)
+- **Commits:** `cedf7ed`, and the commit list
 
 ## What changed
 `housekeeper notes <name>` shows what is new in an update, as plain text, from where its package manager keeps it
