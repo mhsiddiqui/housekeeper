@@ -1,9 +1,9 @@
 # 0085: Look updates up on the web: uv, pipx, cargo and script-installed tools
 
 - **Date:** 2026-12-03
-- **Branch / PR:** `feat/web-lookups`, #N
+- **Branch / PR:** `feat/web-lookups`, #75
 - **Plan chunks:** 7.7 (see [plan](../planning/plan.md))
-- **Commits:** short hashes, oldest first (fill in before merging)
+- **Commits:** `55ec185`, and the commit list
 
 ## What changed
 Housekeeper now looks some updates up on the web itself (D61). uv tools and pipx apps are checked on PyPI, `cargo
