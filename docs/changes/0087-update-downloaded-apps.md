@@ -1,9 +1,9 @@
 # 0087: Update AppImages by downloading the new build and installing it in place of the old one
 
 - **Date:** 2026-12-03
-- **Branch / PR:** `feat/update-downloaded-apps`, #N
+- **Branch / PR:** `feat/update-downloaded-apps`, #77
 - **Plan chunks:** 7.9 (see [plan](../planning/plan.md))
-- **Commits:** `hash`, and the commit list
+- **Commits:** `26923a8`, and the commit list
 
 ## What changed
 `housekeeper update` now updates AppImages (D61). The update downloads the new build into the download folder and
