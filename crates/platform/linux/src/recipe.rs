@@ -1,10 +1,11 @@
 //! Recipes: one reviewed TOML file per script-installed tool in this crate's `recipes/` folder, saying how to find the
-//! tool and how to remove it (decisions D8, D26).
+//! tool, how to remove it and how it updates itself (decisions D8, D26, D61).
 //!
 //! The files are compiled into the binary; `build.rs` lists the folder, so adding a tool is one file and no Rust. A
-//! recipe can only use a fixed vocabulary: find the install by a marker file under candidate folders, and remove it
-//! by running its own uninstaller (a program inside the install) or by moving paths inside the install to the Trash.
-//! It never runs a shell, and nothing it names can leave the install folder.
+//! recipe can only use a fixed vocabulary: find the install by a marker file under candidate folders, remove it by
+//! running its own uninstaller (a program inside the install) or by moving paths inside the install to the Trash, and
+//! update it with its own updater after comparing the version it reports with the one its project publishes. It never
+//! runs a shell, and nothing it names can leave the install folder.
 //!
 //! ```toml
 //! # recipes/rustup.toml; the file name is the tool's key (`installer/rustup`).
@@ -18,13 +19,24 @@
 //! [remove]
 //! uninstaller = { program = "bin/rustup", from = "marker-root", args = ["self", "uninstall", "-y"] }
 //! # or: trash = ["."]  (paths inside the install root; "." is the root itself)
+//!
+//! [update]
+//! # The installed version: the first word of the program's output that starts with a digit (after a `v`).
+//! version = { program = "bin/rustup", from = "marker-root", args = ["--version"] }
+//! # Where the newest version is published: a TOML file's top-level key (https only), or a GitHub repository's
+//! # latest release, its tag without `tag_prefix` (default `v`): published = { github = "oven-sh/bun", tag_prefix = "bun-v" }
+//! published = { toml = "https://static.rust-lang.org/rustup/release-stable.toml", key = "version" }
+//! updater = { program = "bin/rustup", from = "marker-root", args = ["update"] }
 //! ```
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-use housekeeper_core::{Actor, Host, RemovalPlan, Step, Tier};
+use housekeeper_core::{Actor, Cmd, Host, RemovalPlan, SourceError, Step, Tier};
 use serde::Deserialize;
+
+use crate::formats::path_arg;
+use crate::published;
 
 include!(concat!(env!("OUT_DIR"), "/recipes.rs"));
 
@@ -38,6 +50,7 @@ pub(crate) struct Recipe {
     marker: PathBuf,
     marker_root: Option<Root>,
     removal: Option<Removal>,
+    update: Option<Updating>,
 }
 
 /// A folder a tool may live in.
@@ -63,16 +76,40 @@ impl Root {
     }
 }
 
+/// A program inside the install, with its arguments.
+#[derive(Debug, PartialEq, Eq)]
+struct Program {
+    /// Relative to the install root, or to the marker root.
+    program: PathBuf,
+    from_marker_root: bool,
+    args: Vec<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Removal {
-    /// The tool's own uninstaller: `program` inside the install, with `args`.
-    Uninstaller {
-        program: PathBuf,
-        from_marker_root: bool,
-        args: Vec<String>,
-    },
+    /// The tool's own uninstaller.
+    Uninstaller(Program),
     /// Paths inside the install root to move to the Trash.
     Trash(Vec<PathBuf>),
+}
+
+/// How the tool updates itself.
+#[derive(Debug, PartialEq, Eq)]
+struct Updating {
+    /// Prints the installed version.
+    version: Program,
+    published: Published,
+    /// The tool's own updater.
+    updater: Program,
+}
+
+/// Where the newest version is published.
+#[derive(Debug, PartialEq, Eq)]
+enum Published {
+    /// The latest release of a GitHub repository (`owner/name`); its tag without the prefix is the version.
+    GitHub { repo: String, tag_prefix: String },
+    /// A string under a top-level key of a TOML file.
+    Toml { url: String, key: String },
 }
 
 /// The recipes compiled in, parsed once.
@@ -106,17 +143,8 @@ impl Recipe {
         let home = host.home();
         match &self.removal {
             None => RemovalPlan::unknown(),
-            Some(Removal::Uninstaller {
-                program,
-                from_marker_root,
-                args,
-            }) => {
-                let base = match (&self.marker_root, from_marker_root) {
-                    (Some(marker_root), true) => marker_root.path(host),
-                    _ => root.to_path_buf(),
-                };
-                let program = base.join(program);
-                let argv = std::iter::once(program.to_string_lossy().into_owned()).chain(args.iter().cloned());
+            Some(Removal::Uninstaller(uninstaller)) => {
+                let argv = self.argv(host, root, uninstaller);
                 // A tool's own uninstaller runs as the user who installed it; the root helper only runs the system's
                 // package tool and file actions (D25).
                 RemovalPlan::new(Tier::OwnUninstaller, vec![Step::run(Actor::User, argv)])
@@ -146,6 +174,59 @@ impl Recipe {
             }
         }
     }
+
+    /// Whether the recipe says how the tool updates itself.
+    pub fn updates(&self) -> bool {
+        self.update.is_some()
+    }
+
+    /// The version of the install in `root`, as its own program reports it; `None` without an `[update]` section or
+    /// when the output names none.
+    pub fn installed_version(&self, host: &Host, root: &Path) -> Result<Option<String>, SourceError> {
+        let Some(update) = &self.update else {
+            return Ok(None);
+        };
+        let mut argv = self.argv(host, root, &update.version).into_iter();
+        let program = argv.next().unwrap_or_default();
+        let cmd = Cmd::new(path_arg(host, Path::new(&program))).args(argv);
+        Ok(version_in(&host.run_ok(&cmd)?))
+    }
+
+    /// The newest version its project publishes; `None` without an `[update]` section or when nothing is published.
+    pub fn published_version(&self, host: &Host) -> Result<Option<String>, SourceError> {
+        match self.update.as_ref().map(|update| &update.published) {
+            None => Ok(None),
+            Some(Published::GitHub { repo, tag_prefix }) => published::github(host, repo, tag_prefix),
+            Some(Published::Toml { url, key }) => published::toml_value(host, url, key),
+        }
+    }
+
+    /// The step that updates the install in `root` with the tool's own updater, as the user who installed it (D25).
+    pub fn update_step(&self, host: &Host, root: &Path) -> Option<Step> {
+        let update = self.update.as_ref()?;
+        Some(Step::run(Actor::User, self.argv(host, root, &update.updater)))
+    }
+
+    /// The command line of `program` in the install at `root`.
+    fn argv(&self, host: &Host, root: &Path, program: &Program) -> Vec<String> {
+        let base = match (&self.marker_root, program.from_marker_root) {
+            (Some(marker_root), true) => marker_root.path(host),
+            _ => root.to_path_buf(),
+        };
+        let path = base.join(&program.program);
+        std::iter::once(path.to_string_lossy().into_owned())
+            .chain(program.args.iter().cloned())
+            .collect()
+    }
+}
+
+/// The first word that starts with a digit, after an optional `v`: `1.28.2` in `rustup 1.28.2 (e4f3ad6f8 2025-04-28)`.
+fn version_in(output: &str) -> Option<String> {
+    output
+        .split_whitespace()
+        .map(|word| word.strip_prefix('v').unwrap_or(word))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+        .map(|word| word.trim_end_matches([',', ';', ':']).to_string())
 }
 
 /// The user for paths in their home folder; the root helper for system paths (D25).
@@ -163,6 +244,7 @@ struct RecipeFile {
     title: String,
     detect: DetectSection,
     remove: Option<RemoveSection>,
+    update: Option<UpdateSection>,
 }
 
 #[derive(Deserialize)]
@@ -185,13 +267,30 @@ struct RootSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RemoveSection {
-    uninstaller: Option<UninstallerSpec>,
+    uninstaller: Option<ProgramSpec>,
     trash: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct UninstallerSpec {
+struct UpdateSection {
+    version: ProgramSpec,
+    published: PublishedSpec,
+    updater: ProgramSpec,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishedSpec {
+    github: Option<String>,
+    tag_prefix: Option<String>,
+    toml: Option<String>,
+    key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProgramSpec {
     program: String,
     #[serde(default)]
     from: From,
@@ -214,21 +313,22 @@ fn parse(key: &'static str, text: &str) -> Result<Recipe, String> {
     }
     let roots = file.detect.roots.into_iter().map(root).collect::<Result<Vec<_>, _>>()?;
     let marker_root = file.detect.marker_root.map(root).transpose()?;
+    let program = |what: &str, spec: ProgramSpec| -> Result<Program, String> {
+        if spec.from == From::MarkerRoot && marker_root.is_none() {
+            return Err(format!("{what}.from is marker-root, but detect has no marker_root"));
+        }
+        Ok(Program {
+            program: inside(&format!("{what}.program"), &spec.program)?,
+            from_marker_root: spec.from == From::MarkerRoot,
+            args: spec.args,
+        })
+    };
     let removal = match file.remove {
         None => None,
         Some(RemoveSection {
             uninstaller: Some(uninstaller),
             trash: None,
-        }) => {
-            if uninstaller.from == From::MarkerRoot && marker_root.is_none() {
-                return Err("remove.uninstaller.from is marker-root, but detect has no marker_root".into());
-            }
-            Some(Removal::Uninstaller {
-                program: inside("remove.uninstaller.program", &uninstaller.program)?,
-                from_marker_root: uninstaller.from == From::MarkerRoot,
-                args: uninstaller.args,
-            })
-        }
+        }) => Some(Removal::Uninstaller(program("remove.uninstaller", uninstaller)?)),
         Some(RemoveSection {
             uninstaller: None,
             trash: Some(paths),
@@ -240,6 +340,14 @@ fn parse(key: &'static str, text: &str) -> Result<Recipe, String> {
         )),
         Some(_) => return Err("[remove] needs exactly one of uninstaller or a non-empty trash list".into()),
     };
+    let update = match file.update {
+        None => None,
+        Some(section) => Some(Updating {
+            version: program("update.version", section.version)?,
+            published: published(section.published)?,
+            updater: program("update.updater", section.updater)?,
+        }),
+    };
     Ok(Recipe {
         key,
         title: file.title,
@@ -247,7 +355,41 @@ fn parse(key: &'static str, text: &str) -> Result<Recipe, String> {
         marker: inside("detect.marker", &file.detect.marker)?,
         marker_root,
         removal,
+        update,
     })
+}
+
+/// A GitHub repository as `owner/name`, or an `https://` TOML file and the key of the version in it.
+fn published(spec: PublishedSpec) -> Result<Published, String> {
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    match spec {
+        PublishedSpec {
+            github: Some(repo),
+            tag_prefix,
+            toml: None,
+            key: None,
+        } if repo
+            .split_once('/')
+            .is_some_and(|(owner, name)| plain(owner) && plain(name)) =>
+        {
+            Ok(Published::GitHub {
+                repo,
+                tag_prefix: tag_prefix.unwrap_or_else(|| "v".to_string()),
+            })
+        }
+        PublishedSpec {
+            github: None,
+            tag_prefix: None,
+            toml: Some(url),
+            key: Some(key),
+        } if url.starts_with("https://") && !key.is_empty() => Ok(Published::Toml { url, key }),
+        _ => Err("update.published is { github = \"owner/name\", tag_prefix } or { toml = \"https://…\", key }".into()),
+    }
 }
 
 fn root(spec: RootSpec) -> Result<Root, String> {

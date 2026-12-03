@@ -8,3 +8,10 @@ marker = "bin/deno"
 [remove]
 # Deno's documentation: remove ~/.deno (or $DENO_INSTALL).
 trash = ["."]
+
+[update]
+# `deno --version` prints `deno 2.9.8 (stable, release, x86_64-unknown-linux-gnu)` first; releases are tagged `v2.9.8`.
+# `deno upgrade` replaces the binary.
+version = { program = "bin/deno", args = ["--version"] }
+published = { github = "denoland/deno" }
+updater = { program = "bin/deno", args = ["upgrade"] }

@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::files::mtime;
 use crate::formats::path_arg;
 use crate::provider::{Context, LinuxSource, register};
+use crate::published::compare_versions;
 
 pub const ID: SourceId = SourceId::new("homebrew");
 
@@ -376,16 +377,6 @@ fn current_version(host: &Host, prefix: &Path, name: &str, cellar: &Path) -> Res
         .filter(|entry| entry.file_type == Some(FileType::Dir))
         .map(|entry| entry.name)
         .max_by(|a, b| compare_versions(a, b)))
-}
-
-/// Orders `1.10.0` after `1.9.2`: numeric runs compare as numbers, everything else as text.
-fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
-    let parts = |s: &str| -> Vec<(u64, String)> {
-        s.split(['.', '_', '-'])
-            .map(|part| (part.parse().unwrap_or(0), part.to_string()))
-            .collect()
-    };
-    parts(a).cmp(&parts(b))
 }
 
 fn casks(

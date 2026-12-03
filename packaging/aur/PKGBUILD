@@ -13,6 +13,9 @@ license=('GPL-3.0-or-later')
 depends=('gcc-libs' 'glibc' 'gtk3' 'polkit' 'webkit2gtk-4.1')
 makedepends=('cargo' 'nodejs' 'npm')
 optdepends=('squashfs-tools: menu entries and icons for AppImages it installs')
+# makepkg's LTO builds ring's C (the TLS of Housekeeper's web lookups) as GCC LTO objects, which Rust's link of the
+# release binaries cannot use.
+options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/mhsiddiqui/housekeeper/archive/refs/tags/v$pkgver.tar.gz")
 # Filled in on release with updpkgsums, once the tag's tarball exists.
 sha256sums=('bed22e3a3aa9d51d413f22c473e90ab70756183e4b302b3d9fe9dc7968bb2ae4')

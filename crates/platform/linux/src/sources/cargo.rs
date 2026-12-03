@@ -1,15 +1,17 @@
-//! Rust programs installed with `cargo install`, read from cargo's install tracking files.
+//! Rust programs installed with `cargo install`, read from cargo's install tracking files; updates of crates from
+//! crates.io are looked up in its index (D61) and installed with `cargo install`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use housekeeper_core::{
-    Actor, Availability, FileList, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, Checked, FileList, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
+    ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 use serde::Deserialize;
 
 use crate::provider::{Context, LinuxSource, register};
+use crate::published::{Lookups, crates_io};
 
 pub const ID: SourceId = SourceId::new("cargo");
 
@@ -83,6 +85,10 @@ impl Source for CargoSource {
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
 }
 
 /// Every cargo package shares `<cargo home>/bin`, so its files are exactly its own binaries there.
@@ -104,14 +110,8 @@ impl Remover for CargoSource {
                 home.display()
             )));
         }
-        let own_cargo = home.join("bin/cargo");
-        let cargo = if host.exists(&own_cargo) {
-            own_cargo.display().to_string()
-        } else {
-            "cargo".to_string()
-        };
         let argv = [
-            cargo,
+            cargo(host),
             "uninstall".to_string(),
             "--root".to_string(),
             home.display().to_string(),
@@ -121,6 +121,81 @@ impl Remover for CargoSource {
             Tier::PackageManager,
             vec![Step::run(Actor::User, argv)],
         ))
+    }
+}
+
+/// Crates from crates.io looked up in its index (D61); crates from a Git repository, a folder or another registry are
+/// left out with a warning.
+impl Updater for CargoSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let mut lookups = Lookups::default();
+        for package in installed {
+            let Some(version) = &package.version else {
+                continue;
+            };
+            match package.origin.as_deref() {
+                Some("crates.io") => lookups.found(package, version, crates_io(host, &package.name)),
+                from => lookups.warn(format!(
+                    "{} comes from {}, not crates.io, so it is not checked",
+                    package.name,
+                    from.unwrap_or("an unknown place")
+                )),
+            }
+        }
+        lookups.finish()
+    }
+
+    /// `cargo install --root <cargo home> <crate>` for each chosen crate, as the user, with the features and profile
+    /// cargo recorded it was built with, so the new build matches the old. Cargo builds from source, which takes a
+    /// while; a crate installed outside the home folder needs root, which the helper does not lend to cargo (D25).
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let home = cargo_home(host);
+        let builds = match host.read_optional(home.join(".crates2.json"))? {
+            Some(json) => parse_crates2_builds(&json)?,
+            None => BTreeMap::new(),
+        };
+        let mut steps = Vec::new();
+        let mut blockers = Vec::new();
+        for update in updates {
+            let system = installed
+                .iter()
+                .any(|package| package.id == update.id && package.scope == Scope::System);
+            if system {
+                blockers.push(format!(
+                    "{} is installed under {}, outside your home folder; updating it needs root, which Housekeeper's \
+                     helper only uses for the system's package tool (D25)",
+                    update.name,
+                    home.display()
+                ));
+                continue;
+            }
+            let mut argv = vec![
+                cargo(host),
+                "install".to_string(),
+                "--root".to_string(),
+                home.display().to_string(),
+                update.name.clone(),
+            ];
+            if let Some(build) = builds.get(&update.name) {
+                argv.extend(build.flags());
+            }
+            steps.push(Step::run(Actor::User, argv));
+        }
+        let mut plan = UpdatePlan::new(updates, steps);
+        plan.blockers = blockers;
+        plan.cautions
+            .push("cargo builds each crate from source, which can take minutes".to_string());
+        Ok(plan)
+    }
+}
+
+/// The cargo in the cargo home when it has one (rustup puts it there), else the one on the `PATH`.
+fn cargo(host: &Host) -> String {
+    let own_cargo = cargo_home(host).join("bin/cargo");
+    if host.exists(&own_cargo) {
+        own_cargo.display().to_string()
+    } else {
+        "cargo".to_string()
     }
 }
 
@@ -139,6 +214,34 @@ struct Crates2 {
 struct Install {
     #[serde(default)]
     bins: Vec<String>,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    all_features: bool,
+    #[serde(default)]
+    no_default_features: bool,
+    #[serde(default)]
+    profile: Option<String>,
+}
+
+impl Install {
+    /// The `cargo install` flags that build it again the way it was built.
+    fn flags(&self) -> Vec<String> {
+        let mut flags = Vec::new();
+        if !self.features.is_empty() {
+            flags.extend(["--features".to_string(), self.features.join(",")]);
+        }
+        if self.all_features {
+            flags.push("--all-features".to_string());
+        }
+        if self.no_default_features {
+            flags.push("--no-default-features".to_string());
+        }
+        if let Some(profile) = self.profile.as_deref().filter(|profile| *profile != "release") {
+            flags.extend(["--profile".to_string(), profile.to_string()]);
+        }
+        flags
+    }
 }
 
 #[derive(Deserialize)]
@@ -155,6 +258,16 @@ fn parse_crates2(json: &str) -> Result<BTreeMap<String, Vec<String>>, SourceErro
         .into_iter()
         .map(|(key, install)| (key, install.bins))
         .collect())
+}
+
+/// Crate name → how it was built, from `.crates2.json`.
+fn parse_crates2_builds(json: &str) -> Result<BTreeMap<String, Install>, SourceError> {
+    let crates: Crates2 = serde_json::from_str(json).map_err(|e| SourceError::parse(".crates2.json", e.to_string()))?;
+    crates
+        .installs
+        .into_iter()
+        .map(|(key, install)| Ok((split_key(&key)?.0.to_string(), install)))
+        .collect()
 }
 
 /// Package key → binaries, from the older `.crates.toml`.
@@ -191,7 +304,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    use housekeeper_core::testing::{FakeRunner, Fixture};
+    use housekeeper_core::testing::{FakeRunner, FakeWeb, Fixture};
 
     const CRATES2: &str = r#"{"installs":{
 "cargo-packager 0.11.8 (registry+https://github.com/rust-lang/crates.io-index)":{"version_req":null,"bins":["cargo-packager"],"features":[],"all_features":false,"no_default_features":false,"profile":"release","target":"x86_64-unknown-linux-gnu","rustc":"rustc 1.91.1 (ed61e7d7e 2025-11-07)"},
@@ -326,7 +439,7 @@ mod tests {
             .executable("/home/user/.cargo/bin/cargo", "");
         let host = fixture.host(FakeRunner::new());
         let packages = CargoSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = CargoSource.plan(&host, find(&packages, "rmux")).unwrap();
+        let plan = Remover::plan(&CargoSource, &host, find(&packages, "rmux")).unwrap();
         assert_eq!(plan.tier, Tier::PackageManager);
         assert!(plan.blockers.is_empty());
         assert_eq!(
@@ -351,10 +464,62 @@ mod tests {
         fixture.file("/opt/cargo/.crates.toml", CRATES_V1);
         let host = fixture.host_with_vars(FakeRunner::new(), &[("CARGO_HOME", "/opt/cargo")]);
         let packages = CargoSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = CargoSource.plan(&host, find(&packages, "rmux")).unwrap();
+        let plan = Remover::plan(&CargoSource, &host, find(&packages, "rmux")).unwrap();
         assert_eq!(plan.tier, Tier::PackageManager);
         assert!(plan.steps.is_empty());
         assert_eq!(plan.blockers.len(), 1);
         assert!(plan.blockers[0].contains("under /opt/cargo"));
+    }
+
+    #[test]
+    fn crates_from_crates_io_are_checked_in_its_index_and_rebuilt_as_they_were_built() {
+        let fixture = Fixture::new();
+        let built = CRATES2.replace(
+            "\"bins\":[\"rmux\",\"rmux-daemon\"],\"features\":[]",
+            "\"bins\":[\"rmux\",\"rmux-daemon\"],\"features\":[\"tls\",\"zstd\"]",
+        );
+        fixture.file("/home/user/.cargo/.crates2.json", &built);
+        let web = FakeWeb::new()
+            .respond(
+                "https://index.crates.io/ca/rg/cargo-packager",
+                "{\"vers\":\"0.11.8\"}\n",
+            )
+            .respond(
+                "https://index.crates.io/rm/ux/rmux",
+                "{\"vers\":\"0.8.0\"}\n{\"vers\":\"0.9.0\"}\n{\"vers\":\"0.10.0-rc.1\"}\n",
+            );
+        let host = fixture.host_with_web(FakeRunner::new(), web);
+        let installed = CargoSource.inventory(&host, &ScanContext::default()).unwrap();
+        let checked = CargoSource.check(&host, &installed).unwrap();
+        let found: Vec<_> = checked
+            .updates
+            .iter()
+            .map(|u| (u.id.as_str(), u.version.as_str()))
+            .collect();
+        assert_eq!(found, [("rmux", "0.9.0")]);
+        assert_eq!(
+            checked.warnings,
+            [
+                "mytool comes from local path, not crates.io, so it is not checked",
+                "zellij comes from https://github.com/zellij-org/zellij, not crates.io, so it is not checked",
+            ]
+        );
+        let plan = Updater::plan(&CargoSource, &host, &installed, &checked.updates).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::run(
+                Actor::User,
+                [
+                    "cargo",
+                    "install",
+                    "--root",
+                    "/home/user/.cargo",
+                    "rmux",
+                    "--features",
+                    "tls,zstd"
+                ]
+            )]
+        );
+        assert!(plan.blockers.is_empty());
     }
 }

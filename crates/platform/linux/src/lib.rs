@@ -15,6 +15,7 @@ mod kernel;
 mod lock;
 mod owner;
 pub mod provider;
+mod published;
 mod python;
 mod recipe;
 mod rpmdb;

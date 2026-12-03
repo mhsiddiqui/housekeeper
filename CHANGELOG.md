@@ -35,6 +35,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   apt's changelog (only the entries newer than the installed version), dnf's advisories, the release notes in a
   Flatpak remote's catalog, and on Arch and openSUSE the release notes in the distribution's AppStream catalog for
   packages that ship an app.
+- `housekeeper updates` and `update` cover uv tools and pipx apps (looked up on PyPI), `cargo install` crates (looked
+  up in crates.io's index) and the script-installed rustup, Bun, Deno and Homebrew (against the version their project
+  publishes). Housekeeper makes these lookups itself, over HTTPS only, with the certificates your system trusts, and
+  keeps the answers in `~/.cache/housekeeper/web`. They update with their own commands, as you, and only when named.
 
 ## 0.4.3 (2026-12-02)
 
