@@ -1,9 +1,9 @@
 # 0083: Hold packages with each tool's own holds
 
 - **Date:** 2026-12-03
-- **Branch / PR:** `feat/holds`, #N
+- **Branch / PR:** `feat/holds`, #73
 - **Plan chunks:** 7.5 (see [plan](../planning/plan.md))
-- **Commits:** filled in after the pull request is opened
+- **Commits:** `b2dda17`, and the commit list
 
 ## What changed
 Housekeeper now shows which packages their tools hold, and holds or releases one with that tool's own command
