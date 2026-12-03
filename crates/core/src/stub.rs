@@ -57,6 +57,8 @@ pub struct Stub {
     pub update_simulation: Option<UpdateSimulation>,
     /// Its updater keeps holds: `(id, how)` of the packages held.
     pub held: Option<Vec<(&'static str, &'static str)>>,
+    /// Its updater takes an update source the user sets.
+    pub takes_update_source: bool,
 }
 
 impl Source for Stub {
@@ -204,6 +206,10 @@ impl Updater for Stub {
 
     fn holds(&self) -> Option<&dyn Holds> {
         self.held.is_some().then_some(self as &dyn Holds)
+    }
+
+    fn takes_update_source(&self) -> bool {
+        self.takes_update_source
     }
 }
 

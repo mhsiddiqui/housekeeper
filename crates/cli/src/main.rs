@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use housekeeper_core::history::ChangeOutcome;
 use housekeeper_core::{
     Availability, Cancel, Details, Event, Host, Housekeeper, Inspection, Leftover, Leftovers, Lookup, MEASURE_BUDGET,
-    NotesLookup, Package, Recorded, RemovalPlan, Selection, SourceStatus, UpdateChoice,
+    NotesLookup, Package, Recorded, RemovalPlan, Selection, SourceStatus, UpdateChoice, UpdateSource,
 };
 use serde::Serialize;
 
@@ -197,6 +197,25 @@ enum Command {
     Hold(HoldArgs),
     /// Release an item's hold, so updates include it again. Exit codes as for `hold`.
     Unhold(HoldArgs),
+    /// Where `housekeeper updates` looks for newer releases of an app from a downloaded file (an AppImage) whose own
+    /// file says nowhere: the GitHub repository whose latest release carries it, and the name of its file there. Kept
+    /// in Housekeeper's state; it takes the place of the app's own update information. Without `--github` or
+    /// `--clear`, shows what is set. Exits 0 when done, 1 when the name matches several items or the item finds its
+    /// updates itself, 2 when nothing matches.
+    UpdateSource {
+        /// The app: `source:id` from `list --json` or `show`, or a name or title.
+        #[arg(value_name = "ID_OR_NAME")]
+        query: String,
+        /// The GitHub repository that publishes it, `owner/name`.
+        #[arg(long, value_name = "OWNER/NAME", conflicts_with = "clear")]
+        github: Option<String>,
+        /// The name of its file in a release, with `*` and `?`; by default its file's name with the version as `*`.
+        #[arg(long, requires = "github")]
+        pattern: Option<String>,
+        /// Forget the source set for it.
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 /// What `hold` and `unhold` take.
@@ -277,6 +296,19 @@ fn main() -> Result<ExitCode> {
         Command::Notes { query, json } => notes(&housekeeper, &query, json, &mut out),
         Command::Hold(args) => hold(&housekeeper, &args, true, &mut out),
         Command::Unhold(args) => hold(&housekeeper, &args, false, &mut out),
+        Command::UpdateSource {
+            query,
+            github,
+            pattern,
+            clear,
+        } => update_source(
+            &housekeeper,
+            &query,
+            github.as_deref(),
+            pattern.as_deref(),
+            clear,
+            &mut out,
+        ),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
@@ -329,6 +361,77 @@ fn hold(housekeeper: &Housekeeper, args: &HoldArgs, hold: bool, out: &mut impl W
         let recorded = housekeeper.hold(&review, &Cancel::default(), &progress(format!("{doing_title} {title}")));
         finish(&recorded, args.json, out)
     })
+}
+
+/// Sets, clears or shows where an app's updates are looked up. Exit codes as `update-source` documents.
+fn update_source(
+    housekeeper: &Housekeeper,
+    query: &str,
+    github: Option<&str>,
+    pattern: Option<&str>,
+    clear: bool,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    lookup(housekeeper, query, "update-source", false, out, |details, out| {
+        let package = &details.package;
+        let title = package.display_name().to_string();
+        let refused = |why: String| {
+            eprintln!("housekeeper: {why}");
+            Ok(ExitCode::from(1))
+        };
+        if let Some(why) = housekeeper.refuses_update_source(package) {
+            return refused(why);
+        }
+        if clear {
+            if let Err(why) = housekeeper.set_update_source(package, None) {
+                return refused(why);
+            }
+            writeln!(out, "No update source is set for {title} now.")?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        let Some(github) = github else {
+            match housekeeper.update_source(package)? {
+                Some(source) => writeln!(out, "{}", described(&title, &source))?,
+                None => writeln!(out, "No update source is set for {title}.")?,
+            }
+            return Ok(ExitCode::SUCCESS);
+        };
+        let pattern = match pattern {
+            Some(pattern) => pattern.to_string(),
+            None => match default_pattern(package) {
+                Some(pattern) => pattern,
+                None => {
+                    return refused(format!(
+                        "{title}'s file name has no version to replace with `*`; name its file with --pattern"
+                    ));
+                }
+            },
+        };
+        let source = match UpdateSource::new(github, &pattern) {
+            Ok(source) => source,
+            Err(why) => return refused(why),
+        };
+        if let Err(why) = housekeeper.set_update_source(package, Some(source.clone())) {
+            return refused(why);
+        }
+        writeln!(out, "{}", described(&title, &source))?;
+        Ok(ExitCode::SUCCESS)
+    })
+}
+
+/// `Updates of X are looked up in the latest release of github.com/o/n, in the file named like P.`
+fn described(title: &str, source: &UpdateSource) -> String {
+    format!(
+        "Updates of {title} are looked up in the latest release of github.com/{}, in the file named like {}.",
+        source.github, source.pattern
+    )
+}
+
+/// The app's file name with its version as `*` (`Obsidian-1.6.7.AppImage` → `Obsidian-*.AppImage`).
+fn default_pattern(package: &Package) -> Option<String> {
+    let version = package.version.as_deref()?;
+    let file_name = package.location.as_deref()?.file_name()?.to_string_lossy().into_owned();
+    file_name.contains(version).then(|| file_name.replacen(version, "*", 1))
 }
 
 fn is_broken_pipe(error: &anyhow::Error) -> bool {

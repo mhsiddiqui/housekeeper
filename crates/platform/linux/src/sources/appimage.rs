@@ -1,20 +1,26 @@
 //! AppImages: single-file apps found in the places people usually keep them, and installed by keeping them in
-//! `~/Applications` with a menu entry and their icon (decision D48).
+//! `~/Applications` with a menu entry and their icon (decision D48). Their updates are looked up where their own update
+//! information (`.upd_info`) or the user says their releases are (D61).
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::text::wildcard_match;
+use housekeeper_core::update_source::update_sources;
 use housekeeper_core::{
-    Actor, Availability, FileInstaller, FilePackage, FileType, Host, InstallFile, InstallPlan, InstallReason, Package,
-    PackageKind, RemovalPlan, Remover, ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, Checked, FileInstaller, FilePackage, FileType, Host, InstallFile, InstallPlan, InstallReason,
+    Package, PackageKind, RemovalPlan, Remover, ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind,
+    Step, Tier, Update, UpdatePlan, UpdateSource, Updater,
 };
 
 use crate::desktop::{appimage_entry, icon_of};
 use crate::files::{is_appimage, is_appimage_head, looks_like_version, resolve_symlinks, scope_of};
 use crate::formats::{elf_machine, path_arg};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
-use crate::squashfs;
+use crate::published::{Lookups, compare_versions, github_release};
+use crate::{elf, squashfs, zsync};
 
 pub const ID: SourceId = SourceId::new("appimage");
 
@@ -128,6 +134,277 @@ impl Source for AppImageSource {
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// Each AppImage is looked up where the user said its releases are (`housekeeper update-source`), else where its
+/// own update information (`.upd_info`) says. A build found through a `.zsync` file is new when its SHA-1 differs from
+/// the installed file's; one the user's GitHub repository names, when its release's version is newer than the one in
+/// the file's name (or, without one, when its file name differs). AppImages that say nowhere are named in one warning.
+impl Updater for AppImageSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let chosen = update_sources(host)?;
+        let mut lookups = Lookups::default();
+        let mut nowhere = Vec::new();
+        for package in installed {
+            let Some(path) = &package.location else {
+                continue;
+            };
+            let lookup = match chosen.get(&format!("{ID}:{}", package.id)) {
+                Some(source) => Lookup::GitHub(source.clone()),
+                None => match update_information(host, path) {
+                    Ok(Some(info)) => match lookup_of(&info) {
+                        Ok(lookup) => lookup,
+                        Err(why) => {
+                            lookups.warn(format!("{}: {why}", package.name));
+                            continue;
+                        }
+                    },
+                    Ok(None) => {
+                        nowhere.push(package.name.as_str());
+                        continue;
+                    }
+                    Err(error) => {
+                        lookups.failed(package, error);
+                        continue;
+                    }
+                },
+            };
+            let found = newer(host, package, path, &lookup).map(|found| found.map(|(update, _)| update));
+            lookups.answered(package, found);
+        }
+        if !nowhere.is_empty() {
+            let (say, they) = if nowhere.len() == 1 {
+                ("says", "it is")
+            } else {
+                ("say", "they are")
+            };
+            lookups.warn(format!(
+                "{} {say} nowhere where newer releases are, so {they} not checked; `housekeeper update-source` can \
+                 name the GitHub repository that publishes one",
+                nowhere.join(", ")
+            ));
+        }
+        lookups.finish()
+    }
+
+    /// Housekeeper does not yet download and install a newer build itself (plan 7.9), so each plan is blocked and
+    /// says where the new file is.
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let chosen = update_sources(host)?;
+        let mut blockers = Vec::new();
+        for update in updates {
+            let Some((package, path)) = installed
+                .iter()
+                .find(|package| package.id == update.id)
+                .and_then(|package| Some((package, package.location.as_ref()?)))
+            else {
+                continue;
+            };
+            let lookup = match chosen.get(&format!("{ID}:{}", package.id)) {
+                Some(source) => Some(Lookup::GitHub(source.clone())),
+                None => update_information(host, path)?.and_then(|info| lookup_of(&info).ok()),
+            };
+            let url = match lookup.map(|lookup| newer(host, package, path, &lookup)) {
+                Some(Ok(Some((_, url)))) => url,
+                Some(Err(error)) => {
+                    blockers.push(format!("{}: {}", update.name, error.reason()));
+                    continue;
+                }
+                _ => {
+                    blockers.push(format!("{} has no newer build any more", update.name));
+                    continue;
+                }
+            };
+            blockers.push(format!(
+                "Housekeeper does not install new builds of downloaded apps yet: download {url}, install it with \
+                 `housekeeper install`, then remove {}",
+                path.display()
+            ));
+        }
+        let mut plan = UpdatePlan::new(updates, Vec::new());
+        plan.blockers = blockers;
+        Ok(plan)
+    }
+
+    fn takes_update_source(&self) -> bool {
+        true
+    }
+}
+
+/// Where an AppImage's newer build is looked up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Lookup {
+    /// A `.zsync` file (update information `zsync|<url>`).
+    Zsync(String),
+    /// The `.zsync` file of a GitHub release (`gh-releases-zsync|<owner>|<repo>|<tag or latest>|<file name pattern>`).
+    GitHubZsync {
+        repo: String,
+        tag: Option<String>,
+        pattern: String,
+    },
+    /// The latest GitHub release's file the user named.
+    GitHub(UpdateSource),
+}
+
+/// The AppImage's update information: its `.upd_info` section up to the first NUL, when not empty.
+fn update_information(host: &Host, path: &Path) -> Result<Option<String>, SourceError> {
+    let Some(section) = elf::section(host, path, ".upd_info")? else {
+        return Ok(None);
+    };
+    let end = section.iter().position(|byte| *byte == 0).unwrap_or(section.len());
+    let info = String::from_utf8_lossy(&section[..end]).trim().to_string();
+    Ok(Some(info).filter(|info| !info.is_empty()))
+}
+
+/// What update information says, by the AppImage specification; or why Housekeeper does not look it up.
+fn lookup_of(info: &str) -> Result<Lookup, String> {
+    let parts: Vec<&str> = info.split('|').collect();
+    match parts.as_slice() {
+        ["zsync", url] if url.starts_with("https://") => Ok(Lookup::Zsync(url.to_string())),
+        ["zsync", url] => Err(format!(
+            "its update information names {url}, which is not an https:// address, so it is not checked"
+        )),
+        ["gh-releases-zsync", owner, repo, tag, pattern] => Ok(Lookup::GitHubZsync {
+            repo: format!("{owner}/{repo}"),
+            tag: Some(tag.to_string()).filter(|tag| tag != "latest"),
+            pattern: pattern.to_string(),
+        }),
+        _ => Err(format!(
+            "its update information ({}) is of a kind Housekeeper does not read, so it is not checked",
+            parts.first().unwrap_or(&"")
+        )),
+    }
+}
+
+/// The update `lookup` finds for the AppImage at `path`, with the address of the new build's file; `None` when the
+/// installed file is the newest.
+fn newer(
+    host: &Host,
+    package: &Package,
+    path: &Path,
+    lookup: &Lookup,
+) -> Result<Option<(Update, String)>, SourceError> {
+    let missing = |what: String| SourceError::parse(package.name.as_str(), what);
+    match lookup {
+        Lookup::Zsync(url) => by_zsync(host, package, path, url, None),
+        Lookup::GitHubZsync { repo, tag, pattern } => {
+            let Some(release) = github_release(host, repo, tag.as_deref())? else {
+                return Ok(None);
+            };
+            let asset = release
+                .assets
+                .iter()
+                .find(|asset| wildcard_match(pattern, &asset.name))
+                .ok_or_else(|| {
+                    missing(format!(
+                        "no file of {repo}'s release {} is named like {pattern}",
+                        release.tag
+                    ))
+                })?;
+            by_zsync(host, package, path, &asset.url, Some(release_version(&release.tag)))
+        }
+        Lookup::GitHub(source) => {
+            let Some(release) = github_release(host, &source.github, None)? else {
+                return Ok(None);
+            };
+            let mut matching: Vec<_> = release
+                .assets
+                .iter()
+                .filter(|asset| wildcard_match(&source.pattern, &asset.name))
+                .collect();
+            // `Obsidian-*.AppImage` also matches `Obsidian-1.7.4-arm64.AppImage`: keep the files for this processor.
+            if matching.len() > 1 {
+                if let Some(machine) = elf_machine(&host.read_head(path, 64)?) {
+                    matching.retain(|asset| !for_other_machine(&asset.name, &machine));
+                }
+            }
+            let asset = match matching.as_slice() {
+                [asset] => *asset,
+                [] => {
+                    return Err(missing(format!(
+                        "no file of {}'s release {} is named like {}",
+                        source.github, release.tag, source.pattern
+                    )));
+                }
+                _ => {
+                    return Err(missing(format!(
+                        "several files of {}'s release {} are named like {}; name one with a narrower pattern",
+                        source.github, release.tag, source.pattern
+                    )));
+                }
+            };
+            let version = release_version(&release.tag);
+            let file_name = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+            let is_newer = match package.version.as_deref() {
+                Some(installed) => compare_versions(&version, installed) == Ordering::Greater,
+                None => asset.name != file_name,
+            };
+            Ok(is_newer.then(|| {
+                let mut update = Update::of(package, version);
+                update.origin = Some(format!("github.com/{}", source.github));
+                (update, asset.url.clone())
+            }))
+        }
+    }
+}
+
+/// The update a `.zsync` file at `url` describes, when its build is not the installed file; `version` is the release's,
+/// else the one its file name gives, else its file name.
+fn by_zsync(
+    host: &Host,
+    package: &Package,
+    path: &Path,
+    url: &str,
+    version: Option<String>,
+) -> Result<Option<(Update, String)>, SourceError> {
+    let Some(header) = zsync::fetch(host, url)? else {
+        return Err(SourceError::parse(url, "there is no such .zsync file"));
+    };
+    if header.sha1.eq_ignore_ascii_case(&zsync::sha1_of(host, path)?) {
+        return Ok(None);
+    }
+    let version = version
+        .or_else(|| header.filename.as_deref().and_then(|name| name_and_version(name).1))
+        .or_else(|| header.filename.clone())
+        .unwrap_or_else(|| "a newer build".to_string());
+    let mut update = Update::of(package, version);
+    update.origin = url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .map(str::to_string);
+    Ok(Some((update, zsync::file_url(url, &header))))
+}
+
+/// A release's version: its tag without a leading `v`.
+fn release_version(tag: &str) -> String {
+    tag.strip_prefix(['v', 'V'])
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(tag)
+        .to_string()
+}
+
+/// Whether a release file's name names a processor other than `machine` (as [`elf_machine`] names them).
+fn for_other_machine(name: &str, machine: &str) -> bool {
+    const MACHINES: [(&str, &[&str]); 5] = [
+        ("x86_64", &["amd64", "x64"]),
+        ("aarch64", &["aarch64", "arm64"]),
+        ("arm", &["armhf", "armv7l", "armv7"]),
+        ("x86", &["i386", "i686"]),
+        ("riscv64", &["riscv64"]),
+    ];
+    let lower = name
+        .to_ascii_lowercase()
+        .replace("x86_64", "amd64")
+        .replace("x86-64", "amd64");
+    let words: Vec<&str> = lower.split(['-', '_', '.']).collect();
+    MACHINES
+        .iter()
+        .filter(|(other, _)| *other != machine)
+        .any(|(_, names)| names.iter().any(|name| words.contains(name)))
 }
 
 /// An AppImage is removed by its convention: the file itself, then the launchers made for it (those that start it,
@@ -334,7 +611,7 @@ fn inside(host: &Host, path: &Path) -> Result<Inside, Unreadable> {
             "it is a type 1 AppImage, whose ISO 9660 image Housekeeper does not read".into(),
         ));
     }
-    let offset = squashfs::elf_end(&head).ok_or_else(|| Unreadable::Other("its ELF header ends early".into()))?;
+    let offset = elf::end(&head).ok_or_else(|| Unreadable::Other("its ELF header ends early".into()))?;
     if host.read_at(path, offset, DWARFS.len()).map_err(other)? == DWARFS {
         return Err(Unreadable::Format(
             "its files are in a DwarFS image, which Housekeeper does not read".into(),
@@ -902,6 +1179,132 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 )
             );
             assert_eq!(plan.steps.len(), 6);
+        }
+    }
+
+    mod updates {
+        use super::*;
+        use crate::elf::tests::elf_with;
+        use crate::zsync::tests::HEADER;
+        use housekeeper_core::testing::FakeWeb;
+
+        const RELEASE: &str = "https://api.github.com/repos/AppImageCommunity/AppImageUpdate/releases/tags/continuous";
+        const ZSYNC: &str = "https://github.com/AppImageCommunity/AppImageUpdate/releases/download/continuous/\
+            AppImageUpdate-x86_64.AppImage.zsync";
+
+        /// An AppImage whose `.upd_info` holds `info` (none when empty).
+        fn appimage(info: &str) -> Vec<u8> {
+            let mut padded = info.as_bytes().to_vec();
+            padded.resize(1024, 0);
+            let sections: Vec<(&str, &[u8])> = if info.is_empty() {
+                vec![(".text", b"code")]
+            } else {
+                vec![(".text", b"code"), (".upd_info", &padded)]
+            };
+            let mut file = elf_with(&sections);
+            file[8..11].copy_from_slice(b"AI\x02");
+            // An x86_64 program (`e_machine`).
+            file[18] = 0x3e;
+            file
+        }
+
+        fn release() -> String {
+            format!(
+                "{{\"tag_name\": \"continuous\", \"assets\": [\
+                 {{\"name\": \"AppImageUpdate-x86_64.AppImage\", \"browser_download_url\": \"{}\"}},\
+                 {{\"name\": \"AppImageUpdate-x86_64.AppImage.zsync\", \"browser_download_url\": \"{ZSYNC}\"}}]}}",
+                ZSYNC.trim_end_matches(".zsync")
+            )
+        }
+
+        #[test]
+        fn update_information_finds_a_build_whose_sha1_differs_and_a_chosen_repository_a_newer_tag() {
+            let fixture = Fixture::new();
+            let info =
+                "gh-releases-zsync|AppImageCommunity|AppImageUpdate|continuous|AppImageUpdate-*x86_64.AppImage.zsync";
+            fixture
+                .file(
+                    &format!("{HOME}/Applications/AppImageUpdate-x86_64.AppImage"),
+                    appimage(info),
+                )
+                .file(&format!("{HOME}/Applications/Obsidian-1.6.7.AppImage"), appimage(""))
+                .file(&format!("{HOME}/Downloads/Tool-2.0.AppImage"), appimage(""))
+                .file(
+                    &format!("{HOME}/.local/state/housekeeper/update-sources.json"),
+                    format!(
+                        "{{\"schema\": 1, \"sources\": {{\"appimage:{HOME}/Applications/Obsidian-1.6.7.AppImage\": \
+                         {{\"github\": \"obsidianmd/obsidian-releases\", \"pattern\": \"Obsidian-*.AppImage\"}}}}}}"
+                    ),
+                );
+            let web = FakeWeb::new()
+                .respond(RELEASE, &release())
+                .respond(ZSYNC, HEADER)
+                .respond(
+                    "https://api.github.com/repos/obsidianmd/obsidian-releases/releases/latest",
+                    "{\"tag_name\": \"v1.7.4\", \"assets\": [\
+                     {\"name\": \"Obsidian-1.7.4.AppImage\", \"browser_download_url\": \"https://example.org/Obsidian-1.7.4.AppImage\"},\
+                     {\"name\": \"Obsidian-1.7.4-arm64.AppImage\", \"browser_download_url\": \"https://example.org/arm\"}]}",
+                );
+            let host = fixture.host_with_web(FakeRunner::new(), web);
+            let installed = AppImageSource.inventory(&host, &ScanContext::default()).unwrap();
+            let checked = AppImageSource.check(&host, &installed).unwrap();
+            let found: Vec<_> = checked
+                .updates
+                .iter()
+                .map(|u| (u.name.as_str(), u.installed.as_deref(), u.version.as_str()))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    ("AppImageUpdate", None, "continuous"),
+                    ("Obsidian", Some("1.6.7"), "1.7.4")
+                ]
+            );
+            assert_eq!(checked.warnings.len(), 1, "{:?}", checked.warnings);
+            assert!(
+                checked.warnings[0].starts_with("Tool says nowhere where newer releases are, so it is not checked"),
+                "{:?}",
+                checked.warnings
+            );
+
+            let plan = Updater::plan(&AppImageSource, &host, &installed, &checked.updates).unwrap();
+            assert!(plan.steps.is_empty());
+            assert_eq!(plan.blockers.len(), 2);
+            assert!(
+                plan.blockers[0].contains(
+                    "download https://github.com/AppImageCommunity/AppImageUpdate/releases/download/continuous/\
+                     AppImageUpdate-x86_64.AppImage,"
+                ),
+                "{:?}",
+                plan.blockers
+            );
+            assert!(plan.blockers[1].contains("download https://example.org/Obsidian-1.7.4.AppImage,"));
+        }
+
+        #[test]
+        fn the_installed_build_is_no_update_and_plain_http_is_not_looked_up() {
+            let fixture = Fixture::new();
+            let path = format!("{HOME}/Applications/AppImageUpdate-x86_64.AppImage");
+            let info =
+                "gh-releases-zsync|AppImageCommunity|AppImageUpdate|continuous|AppImageUpdate-*x86_64.AppImage.zsync";
+            fixture.file(&path, appimage(info)).file(
+                &format!("{HOME}/Applications/Old.AppImage"),
+                appimage("zsync|http://example.org/Old.zsync"),
+            );
+            let sha1 = zsync::sha1_of(&fixture.host(FakeRunner::new()), Path::new(&path)).unwrap();
+            let same = HEADER.replace("4e1243bd22c66e76c2ba9eddc1f91394e57f9f83", &sha1);
+            let web = FakeWeb::new().respond(RELEASE, &release()).respond(ZSYNC, &same);
+            let host = fixture.host_with_web(FakeRunner::new(), web);
+            let installed = AppImageSource.inventory(&host, &ScanContext::default()).unwrap();
+            let checked = AppImageSource.check(&host, &installed).unwrap();
+            assert!(checked.updates.is_empty(), "{:?}", checked.updates);
+            assert_eq!(
+                checked.warnings,
+                [
+                    "Old: its update information names http://example.org/Old.zsync, which is not an https:// address, \
+                  so it is not checked"
+                ]
+            );
         }
     }
 }

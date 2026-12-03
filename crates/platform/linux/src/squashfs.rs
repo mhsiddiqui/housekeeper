@@ -10,34 +10,6 @@ use crate::formats::path_arg;
 /// How many symbolic links are followed inside an image before giving up.
 const MAX_LINKS: usize = 8;
 
-/// Where the image starts in a type 2 AppImage: right after its ELF part, whose section header table comes last
-/// (`e_shoff + e_shentsize × e_shnum`). `None` when `head` (the file's first 64 bytes or more) is no ELF header.
-pub(crate) fn elf_end(head: &[u8]) -> Option<u64> {
-    if !head.starts_with(b"\x7fELF") {
-        return None;
-    }
-    let little = match head.get(5)? {
-        1 => true,
-        2 => false,
-        _ => return None,
-    };
-    let int = |at: usize, len: usize| -> Option<u64> {
-        let bytes = head.get(at..at + len)?;
-        let fold = |value: u64, byte: &u8| (value << 8) | u64::from(*byte);
-        Some(if little {
-            bytes.iter().rev().fold(0, fold)
-        } else {
-            bytes.iter().fold(0, fold)
-        })
-    };
-    let (offset, entry_size, entries) = match head.get(4)? {
-        1 => (int(0x20, 4)?, int(0x2e, 2)?, int(0x30, 2)?),
-        2 => (int(0x28, 8)?, int(0x3a, 2)?, int(0x3c, 2)?),
-        _ => return None,
-    };
-    offset.checked_add(entry_size.checked_mul(entries)?)
-}
-
 /// One entry of an image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Member {
@@ -128,31 +100,6 @@ fn normalize(base: &str, target: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The first 64 bytes of an x86_64 AppImage whose section headers (64 × 30 bytes) start at 942712.
-    fn header() -> Vec<u8> {
-        let mut head = vec![0u8; 64];
-        head[..4].copy_from_slice(b"\x7fELF");
-        head[4] = 2;
-        head[5] = 1;
-        head[0x28..0x30].copy_from_slice(&942_712u64.to_le_bytes());
-        head[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
-        head[0x3c..0x3e].copy_from_slice(&30u16.to_le_bytes());
-        head
-    }
-
-    #[test]
-    fn the_image_starts_where_the_elf_section_headers_end() {
-        assert_eq!(elf_end(&header()), Some(942_712 + 64 * 30));
-        let mut big_endian_32 = vec![0u8; 64];
-        big_endian_32[..6].copy_from_slice(b"\x7fELF\x01\x02");
-        big_endian_32[0x20..0x24].copy_from_slice(&1000u32.to_be_bytes());
-        big_endian_32[0x2e..0x30].copy_from_slice(&40u16.to_be_bytes());
-        big_endian_32[0x30..0x32].copy_from_slice(&3u16.to_be_bytes());
-        assert_eq!(elf_end(&big_endian_32), Some(1120));
-        assert_eq!(elf_end(&header()[..40]), None, "cut short");
-        assert_eq!(elf_end(b"#!/bin/sh\n"), None);
-    }
 
     const LISTING: &str = "\
 drwxrwxr-x root/root                98 2026-11-12 15:41 squashfs-root

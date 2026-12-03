@@ -79,17 +79,41 @@ pub(crate) fn crates_io(host: &Host, name: &str) -> Result<Option<String>, Sourc
 /// The version of the latest release of the GitHub repository `repo` (`owner/name`): its tag without `tag_prefix`;
 /// `None` when the repository has no release.
 pub(crate) fn github(host: &Host, repo: &str, tag_prefix: &str) -> Result<Option<String>, SourceError> {
-    #[derive(Deserialize)]
-    struct Release {
-        tag_name: String,
-    }
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    Ok(github_release(host, repo, None)?.map(|release| {
+        let tag = release.tag.as_str();
+        tag.strip_prefix(tag_prefix).unwrap_or(tag).to_string()
+    }))
+}
+
+/// A GitHub release: its tag and its files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Release {
+    #[serde(rename = "tag_name")]
+    pub tag: String,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+}
+
+/// A file of a GitHub release.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Asset {
+    pub name: String,
+    #[serde(rename = "browser_download_url")]
+    pub url: String,
+}
+
+/// The release of the GitHub repository `repo` (`owner/name`) tagged `tag`, or its latest release (pre-releases left
+/// out, as GitHub does) without one; `None` when there is no such release.
+pub(crate) fn github_release(host: &Host, repo: &str, tag: Option<&str>) -> Result<Option<Release>, SourceError> {
+    let url = match tag {
+        Some(tag) => format!("https://api.github.com/repos/{repo}/releases/tags/{tag}"),
+        None => format!("https://api.github.com/repos/{repo}/releases/latest"),
+    };
     let Fetched::Found(body) = host.fetch(&url)? else {
         return Ok(None);
     };
-    let release: Release = serde_json::from_str(&body).map_err(|e| SourceError::parse(&url, e.to_string()))?;
-    let tag = release.tag_name.as_str();
-    Ok(Some(tag.strip_prefix(tag_prefix).unwrap_or(tag).to_string()))
+    let release = serde_json::from_str(&body).map_err(|e| SourceError::parse(&url, e.to_string()))?;
+    Ok(Some(release))
 }
 
 /// The string under the top-level `key` of the TOML file at `url`; `None` when there is no such file.
@@ -124,6 +148,16 @@ impl Lookups {
                 self.checked.updates.push(update);
             }
             Ok(_) => {}
+            Err(error) => self.failed.push((package.name.clone(), error)),
+        }
+    }
+
+    /// What a lookup that decides for itself found: `Some(update)` when there is one.
+    pub fn answered(&mut self, package: &Package, found: Result<Option<Update>, SourceError>) {
+        self.asked += 1;
+        match found {
+            Ok(Some(update)) => self.checked.updates.push(update),
+            Ok(None) => {}
             Err(error) => self.failed.push((package.name.clone(), error)),
         }
     }

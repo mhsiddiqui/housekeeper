@@ -8,6 +8,7 @@ mod appstream;
 mod desktop;
 pub mod distro;
 mod elevate;
+mod elf;
 mod files;
 mod formats;
 mod icons;
@@ -24,6 +25,7 @@ mod squashfs;
 mod tools;
 mod xdg;
 mod xml;
+mod zsync;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

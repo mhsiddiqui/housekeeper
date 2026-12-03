@@ -105,6 +105,7 @@ housekeeper history                            # what Housekeeper changed on thi
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
+housekeeper update-source Obsidian --github obsidianmd/obsidian-releases  # where an AppImage's releases are published
 housekeeper update --dry-run --all             # how every update would be installed, and what it takes; changes nothing
 housekeeper update --all                       # install them that way, after asking (root steps ask for a password)
 housekeeper hold firefox                       # keep it at its version with its package manager's own hold
@@ -311,6 +312,12 @@ Debian packages: 166 updates, against repository data from just now.
   check says so.
 - **Script-installed tools** whose installer Housekeeper knows say their own version, which is compared with the newest
   their project publishes: rustup, Bun, Deno and Homebrew itself.
+- **AppImages** are looked up where their own update information says (a `.zsync` file, or one in a GitHub release):
+  a build whose checksum differs from your file is newer, as AppImageUpdate decides. For an AppImage that says
+  nowhere, `housekeeper update-source <name> --github owner/name` names the GitHub repository whose latest release
+  carries it (`--pattern` names its file there, by default the current file's name with the version as `*`); a newer
+  release version is then an update. `--clear` forgets it. Housekeeper does not download the new build yet: the plan
+  says where it is.
 - **Housekeeper's own lookups** use HTTPS only, trust the certificates your system trusts, follow `HTTPS_PROXY`, send
   no account or cookie, and keep each answer in `~/.cache/housekeeper/web` so an unchanged one is not sent again.
   GitHub answers 60 lookups an hour without an account; when that is used up, Housekeeper waits until it resets.
