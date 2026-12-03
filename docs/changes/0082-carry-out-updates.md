@@ -1,9 +1,9 @@
 # 0082: Install updates
 
 - **Date:** 2026-12-03
-- **Branch / PR:** `feat/carry-out-updates`, #N
+- **Branch / PR:** `feat/carry-out-updates`, #72
 - **Plan chunks:** 7.4 (see [plan](../planning/plan.md))
-- **Commits:** `895a234` (ignore `.envrc`), and the commit list
+- **Commits:** `895a234` (ignore `.envrc`), `0c469c4`, and the commit list
 
 ## What changed
 `housekeeper update <name>…` (or `--all`) now installs updates. It plans them as `--dry-run` does (0081), asks,
