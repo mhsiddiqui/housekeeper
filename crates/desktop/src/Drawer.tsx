@@ -25,11 +25,16 @@ interface Props {
   onRemove: (key: string) => void;
   /** Opens the review of a new icon for `launcher` of the package shown, or of its own put back. */
   onIcon: (launcher: Launcher, restore: boolean) => void;
+  /** The package's tool keeps holds Housekeeper can change (D60). */
+  canHold: boolean;
+  /** Opens the review of holding the package shown at its version (`hold`) or releasing it. */
+  onHold: (key: string, hold: boolean) => void;
   /** A dialog over the drawer is open. */
   blocked: boolean;
 }
 
-export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, onIcon, blocked }: Props) {
+export function Drawer(props: Props) {
+  const { pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, onIcon, canHold, onHold, blocked } = props;
   const closeRef = useRef<HTMLButtonElement>(null);
   const key = pkg ? packageKey(pkg) : null;
   useEffect(() => {
@@ -99,6 +104,11 @@ export function Drawer({ pkg, open, group, packageOf, sourceOf, onOpen, onClose,
             </div>
             <div className="drawer-foot">
               <IconButtons pkg={pkg} onIcon={onIcon} />
+              {canHold && (
+                <button type="button" className="btn" onClick={() => onHold(packageKey(pkg), !pkg.held)}>
+                  {pkg.held ? "Release hold…" : "Hold at this version…"}
+                </button>
+              )}
               <button type="button" className="btn danger" onClick={() => onRemove(packageKey(pkg))}>
                 Remove…
               </button>

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { chooseFile, errorMessage, inspectFile, install, onDragDrop } from "./api";
+import { chooseFile, errorMessage, inspectDownload, inspectFile, install, onDragDrop } from "./api";
 import { fitText } from "./changes";
-import { Busy, CodeSpans, ListCallout, RootHelperWarning, SourceBadge, Tile } from "./parts";
+import { Busy, CodeSpans, ListCallout, Modal, RootHelperWarning, SourceBadge, Tile } from "./parts";
 import { PackageList, Simulated, StepList } from "./Plan";
 import type { FileReview, Task } from "./types";
 
@@ -144,6 +144,85 @@ export function Install({ onQueued }: { onQueued: (task: Task) => void }) {
   );
 }
 
+/** Which file of which finished update to install: its install review, shown before anything is installed (D61). */
+export interface DownloadTarget {
+  task: number;
+  index: number;
+  file: string;
+}
+
+/** The install review of a new build an update downloaded, which replaces the copy it updates. */
+export function DownloadModal(props: { target: DownloadTarget; onCancel: () => void; onQueued: (task: Task) => void }) {
+  const { target, onCancel, onQueued } = props;
+  const [phase, setPhase] = useState<Phase>({ kind: "reading", path: target.file });
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    let current = true;
+    inspectDownload(target.task, target.index).then(
+      (review) => {
+        if (current) setPhase({ kind: "review", review });
+      },
+      (failure: unknown) => {
+        if (current) setError(errorMessage(failure));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [target]);
+
+  const submit = async (review: FileReview) => {
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      onQueued(await install(review.review));
+    } catch (failure) {
+      setSubmitError(errorMessage(failure));
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal labelledBy="download-title" onClose={onCancel} busy={submitting} wide>
+      <div className="modal-body">
+        <h2 id="download-title" className="sr-only">
+          Install the new build
+        </h2>
+        {phase.kind === "reading" && !error && (
+          <Busy title="Reading the new build…" detail={<span className="mono">{target.file}</span>} />
+        )}
+        {error && (
+          <>
+            <div className="callout err" role="alert">
+              <b>Housekeeper could not read {target.file}.</b> {error}
+            </div>
+            <div className="actions">
+              <button type="button" className="btn" onClick={onCancel}>
+                Close
+              </button>
+            </div>
+          </>
+        )}
+        {phase.kind === "review" && (
+          <ReviewCard
+            review={phase.review}
+            headingRef={headingRef}
+            submitting={submitting}
+            error={submitError}
+            onInstall={() => void submit(phase.review)}
+            onBack={onCancel}
+            backLabel="Not now"
+          />
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 interface CardProps {
   review: FileReview;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -151,9 +230,11 @@ interface CardProps {
   error: string | null;
   onInstall: () => void;
   onBack: () => void;
+  /** What the button that leaves the review says. */
+  backLabel?: string;
 }
 
-function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack }: CardProps) {
+function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, backLabel }: CardProps) {
   const { inspection } = review;
   const pkg = inspection.package;
   const plan = inspection.install;
@@ -249,7 +330,7 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack }
       )}
       <div className="actions">
         <button type="button" className="btn" onClick={onBack} disabled={submitting}>
-          Choose another file
+          {backLabel ?? "Choose another file"}
         </button>
         <button
           type="button"

@@ -65,6 +65,7 @@ pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 pub use update::{
     CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,
+    UpdaterInfo,
 };
 pub use update_plan::{
     InstallAfter, SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange,

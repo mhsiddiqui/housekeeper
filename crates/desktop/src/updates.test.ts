@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { reportText, stillOffered, updateAllKeys, updatesBySource, versionText } from "./updates";
+import type { CheckReport, Update, UpdateCheck } from "./types";
+
+const NOW = 1_700_000_000;
+
+function report(id: string, status: CheckReport["status"]): CheckReport {
+  return { id, label: id, kind: "system", status, elapsed_ms: 10 };
+}
+
+function update(source: string, id: string): Update {
+  return { source, id, name: id, installed: "1.0", version: "2.0" };
+}
+
+const CHECK: UpdateCheck = {
+  schema: 1,
+  checked_at: NOW,
+  sources: [
+    report("dpkg", { state: "ok", updates: 2, data_from: NOW - 2 * 3600 }),
+    report("flatpak", { state: "ok", updates: 0 }),
+    report("npm", { state: "ok", updates: 1 }),
+    report("snap", { state: "failed", error: "snapd is not running" }),
+  ],
+  updates: [update("dpkg", "curl"), update("dpkg", "vim"), update("npm", "typescript")],
+};
+
+describe("update checks", () => {
+  it("groups updates by source in the check's order, leaving out sources with none", () => {
+    expect(updatesBySource(CHECK).map(({ report, updates }) => [report.id, updates.map((u) => u.id)])).toEqual([
+      ["dpkg", ["curl", "vim"]],
+      ["npm", ["typescript"]],
+    ]);
+  });
+
+  it("takes into Update all only the sources whose tool keeps holds", () => {
+    const updaters = [
+      { source: "dpkg", in_update_all: true, holds: true, takes_update_source: false },
+      { source: "npm", in_update_all: false, holds: false, takes_update_source: false },
+    ];
+    expect(updateAllKeys(CHECK, updaters)).toEqual(["dpkg:curl", "dpkg:vim"]);
+  });
+
+  it("drops chosen updates a new check no longer offers", () => {
+    expect([...stillOffered(new Set(["dpkg:vim", "dpkg:gone"]), CHECK)]).toEqual(["dpkg:vim"]);
+  });
+
+  it("says how old each source's data is, or why it could not check", () => {
+    expect(reportText(CHECK.sources[0], NOW)).toBe("2 updates, against data from 2 hours ago");
+    expect(reportText(CHECK.sources[2], NOW)).toBe("1 update");
+    expect(reportText(CHECK.sources[3], NOW)).toBe("Could not check: snapd is not running");
+  });
+
+  it("shows a version change, or only the new version when the installed one is unknown", () => {
+    expect(versionText("1.0", "2.0")).toBe("1.0 → 2.0");
+    expect(versionText(null, "2.0")).toBe("→ 2.0");
+  });
+});

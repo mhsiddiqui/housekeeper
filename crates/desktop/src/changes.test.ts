@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeCount,
   describeStep,
+  downloadsToInstall,
   leftoverSize,
   mergeTask,
   newestEntriesFirst,
@@ -10,7 +11,17 @@ import {
 import type { HistoryEntry, Leftover, Task, TaskState } from "./types";
 
 function task(id: number, state: TaskState, queued_at = 1_700_000_000 + id): Task {
-  return { id, change: "remove", item: `dpkg:app${id}`, title: `App ${id}`, queued_at, state, entry: null, history_error: null };
+  return {
+    id,
+    change: "remove",
+    item: `dpkg:app${id}`,
+    title: `App ${id}`,
+    queued_at,
+    state,
+    entry: null,
+    history_error: null,
+    installs: [],
+  };
 }
 
 describe("steps in words", () => {
@@ -154,5 +165,31 @@ describe("leftover sizes", () => {
     expect(leftoverSize(folder(2_100_000, true))).toBe("2.1 MB");
     expect(leftoverSize(folder(2_100_000, false))).toBe("at least 2.1 MB");
     expect(leftoverSize(folder(null, false))).toBe("size unknown");
+  });
+});
+
+describe("downloads an update leaves for their install review", () => {
+  const done: TaskState = { state: "finished", outcome: "done" };
+  const update: Task = {
+    ...task(1, done),
+    change: "update",
+    item: "appimage",
+    installs: [
+      { file: "/home/u/Downloads/A.AppImage", replacing: "/home/u/Applications/A-1.AppImage" },
+      { file: "/home/u/Downloads/B.AppImage", replacing: "/home/u/Applications/B-1.AppImage" },
+    ],
+  };
+  const install = (state: TaskState): Task => ({ ...task(2, state), change: "install", item: "/home/u/Downloads/A.AppImage" });
+
+  it("offers each download once the update is done, until its install is queued or done", () => {
+    const files = (tasks: Task[]) => downloadsToInstall(update, tasks).map(({ after, index }) => [index, after.file]);
+    expect(downloadsToInstall({ ...update, state: { state: "running" } }, [])).toEqual([]);
+    expect(files([update])).toEqual([
+      [0, "/home/u/Downloads/A.AppImage"],
+      [1, "/home/u/Downloads/B.AppImage"],
+    ]);
+    expect(files([update, install({ state: "queued" })])).toEqual([[1, "/home/u/Downloads/B.AppImage"]]);
+    expect(files([update, install(done)])).toEqual([[1, "/home/u/Downloads/B.AppImage"]]);
+    expect(files([update, install({ state: "refused", reason: "it changed" })])).toHaveLength(2);
   });
 });

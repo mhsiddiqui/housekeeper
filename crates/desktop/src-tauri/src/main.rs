@@ -12,8 +12,9 @@ use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Actor, Availability, FilesFrom, Host, Housekeeper, IconChoice, IconReview, Inspection, Leftovers, Lookup,
-    MEASURE_BUDGET, Package, RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step, SystemInfo,
+    Actor, Availability, FilesFrom, HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, Leftovers,
+    Lookup, MEASURE_BUDGET, NotesLookup, Package, RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step,
+    SystemInfo, UpdateCheck, UpdateChoice, UpdateReview, UpdaterInfo,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
@@ -32,6 +33,8 @@ struct Backend {
     housekeeper: Result<Housekeeper, String>,
     /// Held while a scan runs, so two scans never run at once.
     scanning: Mutex<()>,
+    /// Held while updates are checked (alone or to plan them), so two checks never run at once.
+    checking: Mutex<()>,
     reviews: Mutex<Reviews>,
     changes: Changes,
 }
@@ -288,21 +291,26 @@ async fn inspect_file(backend: State<'_, Handle>, path: String) -> Result<FileRe
             .inspect(&path)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("{} is no installer format Housekeeper knows", path.display()))?;
-        let (title, refusal) = (inspection.display_name(), inspection.refusal());
-        let root_helper = inspection
-            .install
-            .as_ref()
-            .and_then(|plan| helper_problem(housekeeper, &plan.steps));
-        let review = backend.reviews().keep(Reviewed::Install(Box::new(inspection.clone())));
-        Ok(FileReview {
-            review,
-            inspection,
-            title,
-            refusal,
-            root_helper,
-        })
+        Ok(keep_inspection(&backend, housekeeper, inspection))
     })
     .await
+}
+
+/// Keeps `inspection`'s install plan for `install` and gives its review.
+fn keep_inspection(backend: &Backend, housekeeper: &Housekeeper, inspection: Inspection) -> FileReview {
+    let (title, refusal) = (inspection.display_name(), inspection.refusal());
+    let root_helper = inspection
+        .install
+        .as_ref()
+        .and_then(|plan| helper_problem(housekeeper, &plan.steps));
+    let review = backend.reviews().keep(Reviewed::Install(Box::new(inspection.clone())));
+    FileReview {
+        review,
+        inspection,
+        title,
+        refusal,
+        root_helper,
+    }
 }
 
 /// Queues the install reviewed as `review`.
@@ -364,6 +372,190 @@ fn change_icon(backend: State<'_, Handle>, review: u64) -> Result<Task, String> 
     backend.changes.queue(Reviewed::Icon(icon), Vec::new())
 }
 
+/// The last stored update check, shown at once on start; `None` before the first.
+#[tauri::command]
+async fn last_update_check(backend: State<'_, Handle>) -> Result<Option<UpdateCheck>, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || Ok(backend.housekeeper()?.last_update_check())).await
+}
+
+/// Asks every source which of its packages have updates (D57); core stores the result as the last check.
+#[tauri::command]
+async fn check_updates(backend: State<'_, Handle>) -> Result<UpdateCheck, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let _one_at_a_time = backend.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(housekeeper.check_updates())
+    })
+    .await
+}
+
+/// Updates checked afresh and planned, one plan per source, for the user to review; carried out by `update` with its
+/// number (D58, D59).
+#[derive(Serialize)]
+struct UpdatesReview {
+    review: u64,
+    #[serde(flatten)]
+    updates: UpdateReview,
+    /// Why it cannot be carried out; `update` refuses it.
+    refusal: Option<String>,
+    /// Why a step that needs root would fail here (the root helper cannot be reached).
+    root_helper: Option<String>,
+}
+
+/// Why reviewed updates cannot be carried out, as the CLI says it.
+fn update_refusal(review: &UpdateReview) -> Option<String> {
+    let blocked: Vec<&str> = review
+        .plans
+        .iter()
+        .filter(|planned| !planned.plan.blockers.is_empty())
+        .map(|planned| planned.info.label.as_ref())
+        .collect();
+    if let Some(gone) = review.unmatched.first() {
+        Some(format!("{gone} has no update now"))
+    } else if review.plans.is_empty() {
+        Some("there is nothing to update".into())
+    } else if !blocked.is_empty() {
+        Some(format!("the plan for {} is blocked", blocked.join(" and ")))
+    } else {
+        None
+    }
+}
+
+/// Checks for updates and plans `items` (`source:id` keys), or every update "Update all" takes when `None`, and keeps
+/// the plans for `update`.
+#[tauri::command]
+async fn plan_updates(backend: State<'_, Handle>, items: Option<Vec<String>>) -> Result<UpdatesReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let review = {
+            let _one_at_a_time = backend.checking.lock().unwrap_or_else(PoisonError::into_inner);
+            match &items {
+                Some(items) => housekeeper.plan_updates(&UpdateChoice::Only(items)),
+                None => housekeeper.plan_updates(&UpdateChoice::All),
+            }
+        };
+        let steps: Vec<Step> = review
+            .plans
+            .iter()
+            .flat_map(|planned| planned.plan.steps.clone())
+            .collect();
+        let root_helper = helper_problem(housekeeper, &steps);
+        let refusal = update_refusal(&review);
+        let number = backend.reviews().keep(Reviewed::Update(Box::new(review.clone())));
+        Ok(UpdatesReview {
+            review: number,
+            updates: review,
+            refusal,
+            root_helper,
+        })
+    })
+    .await
+}
+
+/// Queues the updates reviewed as `review`: one change per source, in the order planned.
+#[tauri::command]
+fn update(backend: State<'_, Handle>, review: u64) -> Result<Vec<Task>, String> {
+    let Some(Reviewed::Update(review)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; plan the updates again".into());
+    };
+    if let Some(why) = update_refusal(&review) {
+        return Err(format!("nothing was updated: {why}"));
+    }
+    let UpdateReview { check, plans, .. } = *review;
+    plans
+        .into_iter()
+        .map(|planned| {
+            let one = UpdateReview {
+                check: check.clone(),
+                plans: vec![planned],
+                unmatched: Vec::new(),
+                warnings: Vec::new(),
+            };
+            backend.changes.queue(Reviewed::Update(Box::new(one)), Vec::new())
+        })
+        .collect()
+}
+
+/// What is new in the update of the item `key` (`source:id`), from the last check, as plain text (D61).
+#[tauri::command]
+async fn release_notes(backend: State<'_, Handle>, key: String) -> Result<NotesLookup, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || Ok(backend.housekeeper()?.release_notes(&key))).await
+}
+
+/// Holding or releasing one item, for the user to review; carried out by `hold` with its number (D60).
+#[derive(Serialize)]
+struct HoldChangeReview {
+    review: u64,
+    #[serde(flatten)]
+    hold: HoldReview,
+    /// Why it cannot be carried out; `hold` refuses it.
+    refusal: Option<String>,
+    /// Why a step that needs root would fail here (the root helper cannot be reached).
+    root_helper: Option<String>,
+}
+
+/// Plans holding the item `key` (`source:id`) at its version (`hold`) or releasing it, and keeps the plan for `hold`.
+#[tauri::command]
+async fn plan_hold(backend: State<'_, Handle>, key: String, hold: bool) -> Result<HoldChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let package = match housekeeper.show(&key) {
+            Lookup::Found(details) => details.package,
+            Lookup::Several(_) => return Err(format!("several installed items answer to {key}")),
+            Lookup::NotFound => return Err("it is no longer installed".into()),
+        };
+        let review = housekeeper.plan_hold(&package, hold);
+        let refusal = review.refusal();
+        let root_helper = helper_problem(housekeeper, &review.plan.steps);
+        let number = backend.reviews().keep(Reviewed::Hold(Box::new(review.clone())));
+        Ok(HoldChangeReview {
+            review: number,
+            hold: review,
+            refusal,
+            root_helper,
+        })
+    })
+    .await
+}
+
+/// Queues the hold or release reviewed as `review`.
+#[tauri::command]
+fn hold(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
+    let Some(Reviewed::Hold(review)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; plan it again".into());
+    };
+    if let Some(why) = review.refusal() {
+        return Err(format!("{} cannot be changed: {why}", review.package.display_name()));
+    }
+    backend.changes.queue(Reviewed::Hold(review), Vec::new())
+}
+
+/// Inspects the `index`th file the finished update `task` downloaded, as the newer build of the package it replaces
+/// (D61), and keeps its install plan for `install`.
+#[tauri::command]
+async fn inspect_download(backend: State<'_, Handle>, task: u64, index: usize) -> Result<FileReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let (source, after) = backend.changes.downloaded(task, index)?;
+        let old = match housekeeper.show(&format!("{source}:{}", after.replacing)) {
+            Lookup::Found(details) => details.package,
+            _ => return Err(format!("{} is no longer installed", after.replacing)),
+        };
+        let inspection = housekeeper
+            .inspect_replacing(&after.file, &old)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("{} is no installer format Housekeeper knows", after.file.display()))?;
+        Ok(keep_inspection(&backend, housekeeper, inspection))
+    })
+    .await
+}
+
 /// One source of this system, and whether it is here.
 #[derive(Serialize)]
 struct SourceAvailability {
@@ -377,6 +569,8 @@ struct About {
     version: &'static str,
     system: SystemInfo,
     sources: Vec<SourceAvailability>,
+    /// What each source's updater can do: "Update all", holds, update sources.
+    updaters: Vec<UpdaterInfo>,
     /// Why steps that need root cannot run here; `None` when they can.
     root_helper: Option<String>,
     files: KeptFiles,
@@ -397,6 +591,7 @@ async fn about(backend: State<'_, Handle>) -> Result<About, String> {
                 .into_iter()
                 .map(|(info, availability)| SourceAvailability { info, availability })
                 .collect(),
+            updaters: housekeeper.updaters(),
             root_helper: housekeeper.root_helper_problem(),
             files: housekeeper.kept_files(),
         })
@@ -463,6 +658,7 @@ fn main() -> Result<(), tauri::Error> {
     let backend: Handle = Arc::new(Backend {
         housekeeper,
         scanning: Mutex::new(()),
+        checking: Mutex::new(()),
         reviews: Mutex::new(Reviews::default()),
         changes,
     });
@@ -495,7 +691,15 @@ fn main() -> Result<(), tauri::Error> {
             cancel_task,
             history,
             about,
-            icons
+            icons,
+            last_update_check,
+            check_updates,
+            plan_updates,
+            update,
+            release_notes,
+            plan_hold,
+            hold,
+            inspect_download
         ])
         .run(tauri::generate_context!())
 }

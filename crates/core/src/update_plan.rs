@@ -183,7 +183,11 @@ impl Housekeeper {
     /// blocks updating a package itself. A held package (D60) is left out of "all", like its tool does, and blocks the
     /// plan when named, until it is released.
     pub fn plan_updates(&self, choice: &UpdateChoice<'_>) -> UpdateReview {
-        let check = self.check_updates();
+        self.plan_from(self.check_updates(), choice)
+    }
+
+    /// [`plan_updates`](Self::plan_updates) from `check`.
+    fn plan_from(&self, check: UpdateCheck, choice: &UpdateChoice<'_>) -> UpdateReview {
         let all = self.platform.sources();
         let mut unmatched = Vec::new();
         let chosen: Vec<&Update> = match choice {
@@ -302,7 +306,8 @@ impl Housekeeper {
     }
 
     /// Whether `reviewed` still describes the system (D37, D59): checking and planning the same updates again gives
-    /// the same plans, the package manager's answers included. `Err` says what changed.
+    /// the same plans, the package manager's answers included. Only the sources of its plans are checked again, and
+    /// that check is not stored. `Err` says what changed.
     pub fn updates_still_as_reviewed(&self, reviewed: &UpdateReview) -> Result<(), String> {
         let keys: Vec<String> = reviewed
             .plans
@@ -310,7 +315,8 @@ impl Housekeeper {
             .flat_map(|planned| &planned.plan.updates)
             .map(|update| format!("{}:{}", update.source, update.id))
             .collect();
-        let now = self.plan_updates(&UpdateChoice::Only(&keys));
+        let check = self.check_sources(|info| reviewed.plans.iter().any(|planned| planned.info.id == info.id));
+        let now = self.plan_from(check, &UpdateChoice::Only(&keys));
         if let Some(gone) = now.unmatched.first() {
             return Err(format!("{gone} has no update any more"));
         }
@@ -433,6 +439,30 @@ mod tests {
         );
         assert_eq!(only.unmatched, ["nothing-here"]);
         assert_eq!(only.plans[0].plan.steps.len(), 1);
+    }
+
+    #[test]
+    fn checking_a_review_again_asks_only_its_sources_and_keeps_the_last_full_check() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![
+                stub("apt", &["curl"], true, None),
+                stub("npm", &["typescript"], false, None),
+            ],
+        );
+        let review = hk.plan_updates(&UpdateChoice::All);
+        let full = hk.last_update_check().unwrap();
+        assert_eq!(full.sources.len(), 2);
+        assert_eq!(hk.updates_still_as_reviewed(&review), Ok(()));
+        assert_eq!(
+            hk.last_update_check(),
+            Some(full),
+            "the second check is not stored over the full one"
+        );
+        assert_eq!(hk.updaters().len(), 2);
+        assert!(hk.updaters()[0].in_update_all && !hk.updaters()[1].in_update_all);
     }
 
     #[test]

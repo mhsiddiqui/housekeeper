@@ -4,9 +4,11 @@ import { Activity } from "./Activity";
 import {
   about as fetchAbout,
   cancelTask,
+  checkUpdates,
   chooseFile,
   errorMessage,
   lastScan,
+  lastUpdateCheck,
   onScanProgress,
   onTask,
   scan as runFreshScan,
@@ -16,8 +18,9 @@ import { activeCount, CHANGE_DOING_TEXT, isActive, mergeTask, taskStateText } fr
 import { SetupDialog, ShortcutsDialog } from "./Dialogs";
 import { Drawer } from "./Drawer";
 import { History } from "./History";
+import { HoldModal, type HoldTarget } from "./HoldModal";
 import { IconModal, type IconTarget } from "./IconModal";
-import { Install } from "./Install";
+import { DownloadModal, Install, type DownloadTarget } from "./Install";
 import { FirstScan, Library, type Stale } from "./Library";
 import {
   DEFAULT_SORT,
@@ -26,6 +29,7 @@ import {
   groupsWithShown,
   isShown,
   libraryRows,
+  packageIcon,
   packageKey,
   withoutSources,
   type Sort,
@@ -37,7 +41,9 @@ import { Settings } from "./Settings";
 import { Help } from "./Help";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
-import type { About, Launcher, Package, Scan, SourceInfo, SourceReport, Task } from "./types";
+import { NotesModal, Updates } from "./Updates";
+import { UpdateModal } from "./UpdateModal";
+import type { About, Launcher, Package, Scan, SourceInfo, SourceReport, Task, Update, UpdateCheck } from "./types";
 
 const store = browserStore();
 
@@ -68,8 +74,23 @@ export default function App() {
   const [drawerKey, setDrawerKey] = useState<string | null>(null);
   const [removeKey, setRemoveKey] = useState<string | null>(null);
   const [iconTarget, setIconTarget] = useState<IconTarget | null>(null);
-  // A review over the drawer: removing the item, or a new icon for it.
-  const reviewing = removeKey !== null || iconTarget !== null;
+  const [holdTarget, setHoldTarget] = useState<HoldTarget | null>(null);
+  // The updates under review: `items` null is "Update all".
+  const [updating, setUpdating] = useState<{ items: string[] | null } | null>(null);
+  const [notesOf, setNotesOf] = useState<Update | null>(null);
+  const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null);
+  // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download.
+  const reviewing =
+    removeKey !== null ||
+    iconTarget !== null ||
+    holdTarget !== null ||
+    updating !== null ||
+    notesOf !== null ||
+    downloadTarget !== null;
+
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -155,6 +176,48 @@ export default function App() {
     })();
   }, [rescan]);
 
+  // The last update check, shown at once; a new one is made only when asked for (it reaches the network, D57).
+  const loadUpdateCheck = useCallback(async () => {
+    try {
+      setUpdateCheck(await lastUpdateCheck());
+    } catch (failure) {
+      setUpdateError(errorMessage(failure));
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadUpdateCheck();
+  }, [loadUpdateCheck]);
+
+  const runUpdateCheck = useCallback(async () => {
+    setCheckingUpdates(true);
+    setUpdateError(null);
+    setAnnouncement("Checking for updates…");
+    try {
+      const check = await checkUpdates();
+      setUpdateCheck(check);
+      setAnnouncement(`Update check finished: ${check.updates.length} available.`);
+    } catch (failure) {
+      setUpdateError(errorMessage(failure));
+      setAnnouncement("The update check failed.");
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
+  const dismissToast = useCallback((id: number) => setToasts((list) => list.filter((toast) => toast.id !== id)), []);
+  const showToast = useCallback((toast: Omit<Toast, "id">) => {
+    nextToast.current += 1;
+    const id = nextToast.current;
+    setToasts((list) => [...list, { ...toast, id }]);
+  }, []);
+
+  const openActivity = useCallback(() => {
+    setRemoveKey(null);
+    setOpenKey(null);
+    setView("activity");
+  }, []);
+
   /**
    * Takes a task's latest state. One heard of as it ended (not from the list fetched at start) means the history grew,
    * and, when steps ran, that the Library is out of date.
@@ -171,8 +234,16 @@ export default function App() {
       if (!live || isActive(task) || (before && !isActive(before))) return;
       setHistoryVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
+      if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
+      // A done update leaves the stored check; its downloads wait in Activity for their install review.
+      void loadUpdateCheck();
+      if (task.installs.length > 0)
+        showToast({
+          text: `${task.title}: downloaded — review the install in Activity`,
+          action: { label: "Open Activity", onClick: openActivity },
+        });
     },
-    [rescan],
+    [rescan, loadUpdateCheck, showToast, openActivity],
   );
 
   // Listen first, then fetch, so no change is missed between the two.
@@ -195,32 +266,23 @@ export default function App() {
     };
   }, [takeTask]);
 
-  const dismissToast = useCallback((id: number) => setToasts((list) => list.filter((toast) => toast.id !== id)), []);
-  const showToast = useCallback((toast: Omit<Toast, "id">) => {
-    nextToast.current += 1;
-    const id = nextToast.current;
-    setToasts((list) => [...list, { ...toast, id }]);
-  }, []);
-
-  /** A change was queued: show it in Activity's list and say where to follow it. */
-  const queued = useCallback(
-    (task: Task) => {
-      takeTask(task, true);
-      showToast({
-        text: `${CHANGE_DOING_TEXT[task.change]} ${task.title} — follow it in Activity`,
-        // The toast stays clickable over the drawer and the removal review; leaving for Activity closes them.
-        action: {
-          label: "Open Activity",
-          onClick: () => {
-            setRemoveKey(null);
-            setOpenKey(null);
-            setView("activity");
-          },
-        },
-      });
+  /** Changes were queued: show them in Activity's list and say where to follow them. */
+  const queuedAll = useCallback(
+    (queued: Task[]) => {
+      for (const task of queued) takeTask(task, true);
+      if (queued.length === 0) return;
+      const [first] = queued;
+      const text =
+        queued.length === 1
+          ? `${CHANGE_DOING_TEXT[first.change]} ${first.title}`
+          : `${CHANGE_DOING_TEXT[first.change]} ${queued.length} sources`;
+      // The toast stays clickable over the drawer and the reviews; leaving for Activity closes them.
+      showToast({ text: `${text} — follow it in Activity`, action: { label: "Open Activity", onClick: openActivity } });
     },
-    [takeTask, showToast],
+    [takeTask, showToast, openActivity],
   );
+
+  const queued = useCallback((task: Task) => queuedAll([task]), [queuedAll]);
 
   const cancel = useCallback(async (id: number) => takeTask(await cancelTask(id), true), [takeTask]);
 
@@ -321,6 +383,30 @@ export default function App() {
     [queued],
   );
 
+  const holdQueued = useCallback(
+    (task: Task) => {
+      setHoldTarget(null);
+      queued(task);
+    },
+    [queued],
+  );
+
+  const updatesQueued = useCallback(
+    (tasks: Task[]) => {
+      setUpdating(null);
+      queuedAll(tasks);
+    },
+    [queuedAll],
+  );
+
+  const downloadQueued = useCallback(
+    (task: Task) => {
+      setDownloadTarget(null);
+      queued(task);
+    },
+    [queued],
+  );
+
   // Back to where the drawer was opened from, once the window is no longer inert.
   useEffect(() => {
     if (openKey !== null) return;
@@ -405,6 +491,7 @@ export default function App() {
           view={view}
           onView={setView}
           activeTasks={activeCount(tasks)}
+          updates={updateCheck ? updateCheck.updates.length : null}
         />
         <div className="main-col">
           <header className="topbar">
@@ -442,10 +529,20 @@ export default function App() {
             </button>
           </header>
           <main className="main">
-            {view === "install" ? (
+            {view === "updates" ? (
+              <Updates
+                check={updateCheck}
+                checking={checkingUpdates}
+                error={updateError}
+                onCheck={() => void runUpdateCheck()}
+                updaters={about?.updaters ?? []}
+                onUpdate={(items) => setUpdating({ items })}
+                onNotes={setNotesOf}
+              />
+            ) : view === "install" ? (
               <Install onQueued={queued} />
             ) : view === "activity" ? (
-              <Activity tasks={tasks} error={tasksError} onCancel={cancel} />
+              <Activity tasks={tasks} error={tasksError} onCancel={cancel} onInstallDownload={setDownloadTarget} />
             ) : view === "history" ? (
               <History version={historyVersion} />
             ) : view === "settings" ? (
@@ -511,6 +608,16 @@ export default function App() {
         onIcon={(launcher, restore) => {
           if (drawerPackage) void openIcon(drawerPackage, launcher, restore);
         }}
+        canHold={
+          drawerPackage !== undefined &&
+          (about?.updaters ?? []).some((updater) => updater.source === drawerPackage.source && updater.holds)
+        }
+        onHold={(key, hold) => {
+          const pkg = byKey.get(key);
+          if (!pkg) return;
+          modalReturnFocus.current = document.activeElement as HTMLElement | null;
+          setHoldTarget({ itemKey: key, title: displayName(pkg), icon: packageIcon(pkg), hold });
+        }}
         blocked={reviewing || dialog !== null}
       />
       {removeKey !== null && (
@@ -524,6 +631,21 @@ export default function App() {
       )}
       {iconTarget !== null && (
         <IconModal target={iconTarget} onCancel={() => setIconTarget(null)} onQueued={iconQueued} />
+      )}
+      {holdTarget !== null && (
+        <HoldModal target={holdTarget} onCancel={() => setHoldTarget(null)} onQueued={holdQueued} />
+      )}
+      {updating !== null && (
+        <UpdateModal
+          items={updating.items}
+          onCancel={() => setUpdating(null)}
+          onQueued={updatesQueued}
+          onChecked={setUpdateCheck}
+        />
+      )}
+      {notesOf !== null && <NotesModal update={notesOf} onClose={() => setNotesOf(null)} />}
+      {downloadTarget !== null && (
+        <DownloadModal target={downloadTarget} onCancel={() => setDownloadTarget(null)} onQueued={downloadQueued} />
       )}
       {dialog === "setup" && (
         <SetupDialog

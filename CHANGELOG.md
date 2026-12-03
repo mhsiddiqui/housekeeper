@@ -46,6 +46,19 @@ the project uses [Semantic Versioning](https://semver.org/).
   its publisher gives (GitHub's for the release file, a `SHA256SUMS`-style file in the release, or the `.zsync`
   file's), and removes it again if it does not match. It then shows the install plan for the new file, as `housekeeper
   install` does, asks, and installs it in place of the old copy, which goes to the Trash with its menu entry and icon.
+- Desktop app: Updates lists what the last check found, grouped by source, as soon as the app starts, and "Check now"
+  checks again. "What's new" shows an update's release notes; "Update…", "Update chosen" and "Update all" show the
+  same review as `housekeeper update` and then run each source's update in Activity. An AppImage's new build waits in
+  Activity for its install review. An item's details offer "Hold at this version…" and "Release hold…" where its
+  package manager keeps holds, and History shows each updated package's versions.
+
+### Changed
+- After an update is done, `housekeeper updates --last` and the desktop app no longer list it.
+- Checking a reviewed update again just before it runs now asks only the package managers it involves.
+
+### Fixed
+- Desktop app, Help: it no longer says Housekeeper makes no network connections; it goes online to check for and
+  install updates.
 
 ## 0.4.3 (2026-12-02)
 
