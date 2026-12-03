@@ -94,4 +94,4 @@ links back.
 | [0078](0078-phase-7-plan.md) | Plan Phase 7 (updates and holds) and decide how it works | Phase 7 (design) | #68 |
 | [0079](0079-update-checks.md) | Check what the native package manager could update | 7.1 | #69 |
 | [0080](0080-update-checks-apps.md) | Check Flatpak, Snap, Homebrew and npm for updates | 7.2 | #70 |
-| [0081](0081-update-plans.md) | Plan updates without making them (`housekeeper update --dry-run`) | 7.3 | #N |
+| [0081](0081-update-plans.md) | Plan updates without making them (`housekeeper update --dry-run`) | 7.3 | #71 |

@@ -1,9 +1,9 @@
 # 0081: Plan updates without making them
 
 - **Date:** 2026-12-02
-- **Branch / PR:** `feat/update-plans`, #N
+- **Branch / PR:** `feat/update-plans`, #71
 - **Plan chunks:** 7.3 (see [plan](../planning/plan.md))
-- **Commits:** filled in after the pull request is opened
+- **Commits:** `38e2d44`, and the commit list
 
 ## What changed
 `housekeeper update --dry-run <name>…` (or `--all`) checks for updates again, then shows, for each source, how the
