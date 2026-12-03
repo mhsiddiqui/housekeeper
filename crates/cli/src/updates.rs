@@ -1,10 +1,10 @@
-//! `housekeeper updates`: what can be updated, from every source that can tell (D57); and `housekeeper update
-//! --dry-run`: how chosen updates would be installed (D58).
+//! `housekeeper updates`: what can be updated, from every source that can tell (D57); and `housekeeper update`: how
+//! chosen updates would be installed (D58), before installing them (D59).
 
 use std::io::{self, Write};
 
 use housekeeper_core::history::unix_now;
-use housekeeper_core::{CheckStatus, UpdateCheck, UpdatePlan, UpdateReview};
+use housekeeper_core::{CheckStatus, UpdateCheck, UpdatePlan, UpdateReview, VersionChange};
 
 use crate::count;
 use crate::inspect::some;
@@ -75,8 +75,13 @@ pub fn render(check: &UpdateCheck, stored: bool, out: &mut impl Write, err: &mut
 }
 
 /// Each source's plan: the updates it is for, its steps, what the package manager says it takes, then what to know and
-/// what blocks it. Problems with the check and the planning go to `err`. Ends by saying nothing was changed.
-pub fn render_plans(review: &UpdateReview, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+/// what blocks it. Problems with the check and the planning go to `err`. A dry run ends by saying nothing was changed.
+pub fn render_plans(
+    review: &UpdateReview,
+    dry_run: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<()> {
     for (n, planned) in review.plans.iter().enumerate() {
         if n > 0 {
             writeln!(out)?;
@@ -117,8 +122,11 @@ pub fn render_plans(review: &UpdateReview, out: &mut impl Write, err: &mut impl 
     if review.plans.is_empty() && review.unmatched.is_empty() {
         writeln!(out, "No updates to plan.")?;
     }
-    writeln!(out)?;
-    writeln!(out, "Nothing was changed: this is a dry run.")
+    if dry_run {
+        writeln!(out)?;
+        writeln!(out, "Nothing was changed: this is a dry run.")?;
+    }
+    Ok(())
 }
 
 /// The steps, then what the package manager says, then whether a restart is needed, what to know and what blocks it.
@@ -130,11 +138,12 @@ fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
         if simulation.upgrades.is_empty() && simulation.installs.is_empty() && simulation.removes.is_empty() {
             lines.push("  nothing would change".into());
         }
+        let named = |changes: &[VersionChange]| changes.iter().map(ToString::to_string).collect::<Vec<_>>();
         if !simulation.upgrades.is_empty() {
-            lines.push(format!("  updates {}", some(&simulation.upgrades, "package")));
+            lines.push(format!("  updates {}", some(&named(&simulation.upgrades), "package")));
         }
         if !simulation.installs.is_empty() {
-            lines.push(format!("  installs {}", some(&simulation.installs, "package")));
+            lines.push(format!("  installs {}", some(&named(&simulation.installs), "package")));
         }
         if !simulation.removes.is_empty() {
             lines.push(format!("  removes {}", some(&simulation.removes, "package")));

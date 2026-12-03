@@ -4,8 +4,8 @@ use std::path::Path;
 
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Output, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation,
-    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo,
+    LockHolder, Output, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover,
+    Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
@@ -49,6 +49,10 @@ impl PackageTool for Apt {
     }
 
     fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
         Some(self)
     }
 }
@@ -95,19 +99,58 @@ impl Updater for Apt {
 
     /// By dpkg id at the version the check found (`apt-get install --only-upgrade <id>=<version>`), so apt installs
     /// exactly what was reviewed and removes nothing it was not asked to, unlike a full upgrade (D58). Simulated as the
-    /// user.
+    /// user, against the copy of the lists the check fetched.
     fn plan(&self, host: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
         let packages = by_id(updates);
-        let argv = command_for(&["apt-get", "install", "--only-upgrade", "--yes"], &pinned(&packages));
-        Ok(
-            UpdatePlan::new(updates, vec![Step::upgrade_packages("apt", packages, argv)])
-                .simulated(simulate_upgrade(host, updates)),
-        )
+        let simulation = simulate_upgrade(host, &packages, true);
+        let argv = upgrade_command(&packages);
+        Ok(UpdatePlan::new(updates, vec![Step::upgrade_packages("apt", packages, argv)]).simulated(simulation))
     }
 
     fn in_update_all(&self) -> bool {
         true
     }
+}
+
+/// The root helper refreshes the system's lists (`apt-get update`), asks apt what the update takes against them, and
+/// updates by dpkg id at the reviewed versions (D59).
+impl PackageUpgrade for Apt {
+    fn refresh(&self) -> Option<Vec<String>> {
+        Some(command_for(&["apt-get", "update"], &[]))
+    }
+
+    fn simulate(&self, host: &Host, packages: Option<&[UpgradeTo]>) -> Option<Result<UpdateSimulation, SourceError>> {
+        packages.map(|packages| simulate_upgrade(host, packages, false))
+    }
+
+    fn upgrade_command(&self, _: &Host, packages: &[UpgradeTo]) -> Option<Vec<String>> {
+        Some(upgrade_command(packages))
+    }
+
+    fn system_command(&self, _: &Host) -> Option<Vec<String>> {
+        None
+    }
+}
+
+/// `apt-get install --only-upgrade` at the pinned versions, without questions: debconf takes its defaults, and dpkg
+/// keeps a configuration file the user changed (`--force-confold`) unless the package's default applies
+/// (`--force-confdef`), as unattended updates do.
+fn upgrade_command(packages: &[UpgradeTo]) -> Vec<String> {
+    command_for(
+        &[
+            "env",
+            "DEBIAN_FRONTEND=noninteractive",
+            "apt-get",
+            "install",
+            "--only-upgrade",
+            "--yes",
+            "-o",
+            "Dpkg::Options::=--force-confdef",
+            "-o",
+            "Dpkg::Options::=--force-confold",
+        ],
+        &pinned(packages),
+    )
 }
 
 /// Each update's dpkg id and new version.
@@ -129,18 +172,19 @@ fn pinned(packages: &[UpgradeTo]) -> Vec<String> {
         .collect()
 }
 
-/// `apt-get --simulate install --only-upgrade`, as the user, against the copy of the lists the check compared against
-/// (the system's when it has never fetched one).
-fn simulate_upgrade(host: &Host, updates: &[Update]) -> Result<UpdateSimulation, SourceError> {
+/// `apt-get --simulate install --only-upgrade`: with `own_copy`, against the copy of the lists the check compared
+/// against (the system's when it has never fetched one); otherwise against the system's lists, as the root helper
+/// asks.
+fn simulate_upgrade(host: &Host, packages: &[UpgradeTo], own_copy: bool) -> Result<UpdateSimulation, SourceError> {
     let dir = check_dir(host, "apt");
     let config = dir.join("apt.conf");
     let mut cmd = Cmd::new("apt-get");
-    if host.exists(dir.join("fetched")) && host.exists(&config) {
+    if own_copy && host.exists(dir.join("fetched")) && host.exists(&config) {
         cmd = cmd.args(["-c".to_string(), path_arg(host, &config)]);
     }
     let cmd = cmd
         .args(["--simulate", "install", "--only-upgrade"])
-        .args(pinned(&by_id(updates)));
+        .args(pinned(packages));
     let output = host.run(&cmd)?;
     let by = "`apt-get --simulate install --only-upgrade`".to_string();
     if output.code == Some(100) {
@@ -170,9 +214,8 @@ fn simulate_upgrade(host: &Host, updates: &[Update]) -> Result<UpdateSimulation,
     })
 }
 
-/// From `Inst <name> [<installed>] (<version> …)` lines: `name installed → version` for packages it updates, and
-/// `name version` for those it adds, in apt's order.
-fn changes(stdout: &str) -> (Vec<String>, Vec<String>) {
+/// From `Inst <name> [<installed>] (<version> …)` lines: the packages it updates, and those it adds, in apt's order.
+fn changes(stdout: &str) -> (Vec<VersionChange>, Vec<VersionChange>) {
     let mut upgrades = Vec::new();
     let mut installs = Vec::new();
     for rest in stdout.lines().filter_map(|line| line.strip_prefix("Inst ")) {
@@ -189,10 +232,12 @@ fn changes(stdout: &str) -> (Vec<String>, Vec<String>) {
         let old = rest[name.len()..]
             .strip_prefix(" [")
             .and_then(|after| after.split_once(']'))
-            .map(|(old, _)| old);
-        match old {
-            Some(old) => upgrades.push(format!("{name} {old} → {version}")),
-            None => installs.push(format!("{name} {version}")),
+            .map(|(old, _)| old.to_string());
+        let change = VersionChange::new(name, old, version);
+        if change.from.is_some() {
+            upgrades.push(change);
+        } else {
+            installs.push(change);
         }
     }
     (upgrades, installs)
@@ -666,10 +711,16 @@ mod tests {
                     },
                 ],
                 [
+                    "env",
+                    "DEBIAN_FRONTEND=noninteractive",
                     "apt-get",
                     "install",
                     "--only-upgrade",
                     "--yes",
+                    "-o",
+                    "Dpkg::Options::=--force-confdef",
+                    "-o",
+                    "Dpkg::Options::=--force-confold",
                     "libc6=2.41-12+deb13u5",
                     "libgcc-s1:i386=14.2.0-20"
                 ]
@@ -678,14 +729,15 @@ mod tests {
             )]
         );
         let simulation = plan.simulation.unwrap();
+        let shown = |changes: &[VersionChange]| changes.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(
-            simulation.upgrades,
+            shown(&simulation.upgrades),
             [
                 "base-files 13.8+deb13u7 → 13.8+deb13u8",
                 "libc6 2.41-12+deb13u4 → 2.41-12+deb13u5"
             ]
         );
-        assert_eq!(simulation.installs, ["linux-image-6.12.57 6.12.57-1"]);
+        assert_eq!(shown(&simulation.installs), ["linux-image-6.12.57 6.12.57-1"]);
         assert_eq!(simulation.removes, ["libfoo:amd64"]);
         assert!(plan.cautions.is_empty());
     }
@@ -708,6 +760,34 @@ mod tests {
             plan.simulation.unwrap().refused,
             ["Version '9:9.9' for 'base-files' was not found"]
         );
+    }
+
+    #[test]
+    fn the_user_plans_against_housekeepers_lists_and_the_root_helper_against_the_systems() {
+        let fixture = Fixture::new();
+        let dir = format!("{HOME}/.cache/housekeeper/apt");
+        fixture.file(&format!("{dir}/fetched"), "1795000000\n");
+        fixture.file(&format!("{dir}/apt.conf"), "Dir::State::Lists \"x\";\n");
+        let to = [UpgradeTo {
+            package: "vim".into(),
+            version: "2:9.1-2".into(),
+        }];
+        let config = fixture.host(FakeRunner::new()).real_path(format!("{dir}/apt.conf"));
+        let users = format!(
+            "apt-get -c {} --simulate install --only-upgrade vim=2:9.1-2",
+            config.display()
+        );
+        let runner = FakeRunner::new()
+            .respond(&users, "Inst vim [2:9.1-1] (2:9.1-2 Debian:13.8/stable [amd64])\n")
+            .respond(
+                "apt-get --simulate install --only-upgrade vim=2:9.1-2",
+                "Inst vim [2:9.1-1] (2:9.1-2 Debian:13.8/stable [amd64])\n",
+            );
+        let host = fixture.host(runner);
+        assert!(simulate_upgrade(&host, &to, true).is_ok());
+        let as_root = PackageUpgrade::simulate(&Apt, &host, Some(&to)).unwrap().unwrap();
+        assert_eq!(as_root.upgrades[0].to_string(), "vim 2:9.1-1 → 2:9.1-2");
+        assert_eq!(PackageUpgrade::refresh(&Apt).unwrap(), ["apt-get", "update"]);
     }
 
     #[test]

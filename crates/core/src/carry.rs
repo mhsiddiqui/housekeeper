@@ -1,7 +1,7 @@
-//! Carrying out a reviewed change (decisions D37, D41, D44, D47, D56): a removal (plan 4.5), an install from a file
-//! (5.5) or a new icon for an app's menu entry. The plan's steps run in order as one job of the operation queue, as
-//! the user or through the root helper; a removal then moves the leftovers the user chose to the Trash; one history
-//! entry records how it went.
+//! Carrying out a reviewed change (decisions D37, D41, D44, D47, D56, D59): a removal (plan 4.5), an install from a
+//! file (5.5), a new icon for an app's menu entry, or one source's updates (7.4). The plan's steps run in order as one
+//! job of the operation queue, as the user or through the root helper; a removal then moves the leftovers the user
+//! chose to the Trash; one history entry records how it went.
 
 use std::io;
 use std::path::Path;
@@ -18,6 +18,7 @@ use crate::remove::{Action, Actor, RemovalPlan, Step};
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
 use crate::trash::{TrashError, trash};
+use crate::update_plan::{SourcePlan, UpdateSimulation, VersionChange};
 
 /// Why a system without a root helper cannot carry out steps that need root.
 const NO_HELPER: &str = "this system has no way to reach Housekeeper's root helper";
@@ -113,6 +114,7 @@ impl Housekeeper {
             backend: backend(&plan.steps).unwrap_or(package.source.as_str()).to_string(),
             steps: &plan.steps,
             sha256: None,
+            reviewed: None,
             leftovers,
         };
         let entry = HistoryEntry {
@@ -121,6 +123,7 @@ impl Housekeeper {
             item: package.key(),
             title: package.display_name().to_string(),
             file: None,
+            versions: Vec::new(),
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -140,6 +143,7 @@ impl Housekeeper {
             backend: backend(steps).unwrap_or(source).to_string(),
             steps,
             sha256: Some(&reviewed.sha256),
+            reviewed: None,
             leftovers: &[],
         };
         let entry = HistoryEntry {
@@ -148,6 +152,7 @@ impl Housekeeper {
             item: format!("{source}:{}", reviewed.package_name()),
             title: reviewed.display_name(),
             file: Some(reviewed.path.clone()),
+            versions: Vec::new(),
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -162,6 +167,7 @@ impl Housekeeper {
             backend: "launchers".to_string(),
             steps: &reviewed.plan.steps,
             sha256: None,
+            reviewed: None,
             leftovers: &[],
         };
         let entry = HistoryEntry {
@@ -173,10 +179,54 @@ impl Housekeeper {
                 IconChoice::Image { path } => Some(path.clone()),
                 IconChoice::Original => None,
             },
+            versions: Vec::new(),
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
         self.carry(entry, job, reviewed.refusal(), cancel, events)
+    }
+
+    /// Carries out one source's reviewed update plan and records the outcome in the history (D59), with each package's
+    /// version before and the one it was reviewed to get. Steps run in order and stop at the first that fails; the
+    /// root helper's steps carry what the plan's simulation showed, so the helper refuses an update that now takes
+    /// more. The change waits in the operation queue while its backend's lock is held; `cancel` stops it before it
+    /// starts. A blocked or empty plan is not carried out.
+    pub fn update(&self, planned: &SourcePlan, cancel: &Cancel, events: &(dyn Fn(Event) + Sync)) -> Recorded {
+        let plan = &planned.plan;
+        let refusal = if !plan.blockers.is_empty() {
+            Some(format!("the plan is blocked: {}", plan.blockers.join("; ")))
+        } else if plan.steps.is_empty() {
+            Some("the plan has no steps".to_string())
+        } else {
+            None
+        };
+        let job = ChangeJob {
+            housekeeper: self,
+            backend: backend(&plan.steps).unwrap_or(planned.info.id.as_str()).to_string(),
+            steps: &plan.steps,
+            sha256: None,
+            reviewed: plan.simulation.as_ref(),
+            leftovers: &[],
+        };
+        let versions = match &plan.simulation {
+            Some(simulation) if !simulation.upgrades.is_empty() => simulation.upgrades.clone(),
+            _ => plan
+                .updates
+                .iter()
+                .map(|update| VersionChange::new(&update.name, update.installed.clone(), &update.version))
+                .collect(),
+        };
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Update,
+            item: planned.info.id.to_string(),
+            title: planned.info.label.to_string(),
+            file: None,
+            versions,
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(entry, job, refusal, cancel, events)
     }
 
     /// Runs `job` through the operation queue, unless `refusal` says why not, and records how it went in `entry`,
@@ -219,8 +269,9 @@ impl Housekeeper {
         Recorded { entry, history_error }
     }
 
-    /// Carries out one step. A package file is installed only with `sha256`, its checksum when it was inspected.
-    fn run_step(&self, step: &Step, sha256: Option<&str>) -> StepOutcome {
+    /// Carries out one step. A package file is installed only with `sha256`, its checksum when it was inspected; an
+    /// update tells the root helper what `reviewed`, the plan's simulation, showed it taking.
+    fn run_step(&self, step: &Step, sha256: Option<&str>, reviewed: Option<&UpdateSimulation>) -> StepOutcome {
         match (&step.by, &step.action) {
             (Actor::User, Action::Run { argv }) => {
                 let Some((program, args)) = argv.split_first() else {
@@ -274,11 +325,20 @@ impl Housekeeper {
                     reason: "the root helper does not move, copy or write files it is told to".into(),
                 }
             }
-            // Updates are planned only (`housekeeper update --dry-run`); the root helper carries them out from plan
-            // chunk 7.4, and no removal, install or icon plan has these steps.
-            (_, Action::UpgradePackages { .. } | Action::UpgradeSystem { .. }) => StepOutcome::Failed {
-                reason: "this version of Housekeeper plans updates but does not carry them out".into(),
-            },
+            (_, Action::UpgradePackages { tool, packages, .. }) => self.ask_helper(HelperOperation::UpgradePackages {
+                tool: tool.clone(),
+                packages: packages.clone(),
+                removes: reviewed
+                    .map(|simulation| simulation.removes.clone())
+                    .unwrap_or_default(),
+            }),
+            (_, Action::UpgradeSystem { tool, .. }) => self.ask_helper(HelperOperation::UpgradeSystem {
+                tool: tool.clone(),
+                brings: reviewed.map(UpdateSimulation::brings),
+                removes: reviewed
+                    .map(|simulation| simulation.removes.clone())
+                    .unwrap_or_default(),
+            }),
         }
     }
 
@@ -361,13 +421,15 @@ impl Housekeeper {
     }
 }
 
-/// One change for the queue: a removal's or an install's steps, then the leftovers a removal takes.
+/// One change for the queue: a removal's, an install's or an update's steps, then the leftovers a removal takes.
 struct ChangeJob<'a> {
     housekeeper: &'a Housekeeper,
     backend: String,
     steps: &'a [Step],
     /// The checksum an install's file had when it was inspected.
     sha256: Option<&'a str>,
+    /// What an update's plan said, as the package manager told, the update takes.
+    reviewed: Option<&'a UpdateSimulation>,
     leftovers: &'a [Leftover],
 }
 
@@ -387,7 +449,7 @@ impl Job for ChangeJob<'_> {
                     reason: "an earlier step failed".into(),
                 }
             } else {
-                self.housekeeper.run_step(step, self.sha256)
+                self.housekeeper.run_step(step, self.sha256, self.reviewed)
             };
             failed |= matches!(outcome, StepOutcome::Failed { .. });
             records.push(StepRecord {
@@ -421,7 +483,10 @@ impl Job for ChangeJob<'_> {
 /// The package tool the plan changes packages with, which is the backend whose lock it waits for.
 fn backend(steps: &[Step]) -> Option<&str> {
     steps.iter().find_map(|step| match &step.action {
-        Action::RemovePackages { tool, .. } | Action::InstallPackageFile { tool, .. } => Some(tool.as_str()),
+        Action::RemovePackages { tool, .. }
+        | Action::InstallPackageFile { tool, .. }
+        | Action::UpgradePackages { tool, .. }
+        | Action::UpgradeSystem { tool, .. } => Some(tool.as_str()),
         _ => None,
     })
 }
@@ -742,5 +807,51 @@ mod tests {
             (changed.entry.change, changed.entry.outcome),
             (Change::Icon, ChangeOutcome::Done)
         );
+    }
+
+    #[test]
+    fn an_update_gives_the_helper_what_the_plan_showed_and_records_each_version() {
+        let fixture = Fixture::new();
+        let tool = package("stub", "tool", None, &[]);
+        let simulation = UpdateSimulation {
+            by: "stub".into(),
+            upgrades: vec![VersionChange::new("tool", Some("1.0".into()), "2.0")],
+            removes: vec!["old-plugin".into()],
+            ..UpdateSimulation::default()
+        };
+        let stub = Stub {
+            id: "stub",
+            updates: Some(crate::update::Checked {
+                updates: vec![crate::update::Update::of(&tool, "2.0")],
+                ..crate::update::Checked::default()
+            }),
+            packages: vec![tool],
+            in_update_all: true,
+            update_simulation: Some(simulation),
+            ..Stub::default()
+        };
+        let (hk, helper) = housekeeper_removing(&fixture, vec![stub], FakeRunner::new(), done());
+        let review = hk.plan_updates(&crate::update_plan::UpdateChoice::All);
+        assert_eq!(hk.updates_still_as_reviewed(&review), Ok(()));
+
+        let updated = hk.update(&review.plans[0], &Cancel::default(), &|_| {});
+        assert_eq!(
+            (updated.entry.change, updated.entry.outcome),
+            (Change::Update, ChangeOutcome::Done)
+        );
+        assert_eq!(updated.entry.versions[0].to_string(), "tool 1.0 → 2.0");
+        assert_eq!(
+            helper.asked.lock().unwrap()[0].operation,
+            HelperOperation::UpgradePackages {
+                tool: "stub".into(),
+                packages: vec![crate::remove::UpgradeTo {
+                    package: "tool".into(),
+                    version: "2.0".into()
+                }],
+                removes: vec!["old-plugin".into()],
+            },
+            "the helper may remove only what the plan showed"
+        );
+        assert_eq!(history(&fixture.host(FakeRunner::new())).unwrap(), [updated.entry]);
     }
 }

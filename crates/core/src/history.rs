@@ -19,6 +19,7 @@ use crate::inventory::{Housekeeper, Scan, SourceStatus};
 use crate::model::SourceId;
 use crate::remove::Step;
 use crate::source::SourceError;
+use crate::update_plan::VersionChange;
 
 /// Items not seen for this long are dropped from the record, so it does not grow without end.
 pub const FORGET_AFTER_SECS: i64 = 365 * 24 * 60 * 60;
@@ -36,13 +37,18 @@ pub struct HistoryEntry {
     /// When it ended, in seconds since the Unix epoch.
     pub at: i64,
     pub change: Change,
-    /// The item's `source:id`; for an install, the source and the package's name (`dpkg:hello`).
+    /// The item's `source:id`; for an install, the source and the package's name (`dpkg:hello`); for an update, the
+    /// source's ID (`dpkg`).
     pub item: String,
-    /// The item's display name when it was changed.
+    /// The item's display name when it was changed; for an update, the source's label.
     pub title: String,
     /// The file it was installed from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<PathBuf>,
+    /// For an update, each package with the version installed before and the one the update was reviewed to install
+    /// (D59).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<VersionChange>,
     /// Each step of the plan and how it went, in order.
     pub steps: Vec<StepRecord>,
     pub outcome: ChangeOutcome,
@@ -56,6 +62,8 @@ pub enum Change {
     Install,
     /// An app's menu icon changed, or put back (D56).
     Icon,
+    /// One source's packages updated (D59).
+    Update,
 }
 
 /// How a whole change ended.
@@ -363,6 +371,7 @@ mod tests {
             item: "dpkg:vim".into(),
             title: "Vim".into(),
             file: None,
+            versions: Vec::new(),
             steps: vec![StepRecord {
                 step: Step::remove_packages("apt", vec!["vim".into()], vec!["apt-get".into(), "remove".into()]),
                 outcome: StepOutcome::Done,

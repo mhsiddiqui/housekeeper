@@ -105,6 +105,7 @@ housekeeper history                            # what Housekeeper changed on thi
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper update --dry-run --all             # how every update would be installed, and what it takes; changes nothing
+housekeeper update --all                       # install them that way, after asking (root steps ask for a password)
 housekeeper inspect ~/Downloads/app.deb        # what a downloaded installer is, and whether it fits this system
 housekeeper install ~/Downloads/app.deb        # install it the way its format intends, after asking
 ```
@@ -308,17 +309,18 @@ Debian packages: 166 updates, against repository data from just now.
 
 Each check is kept for `housekeeper updates --last`.
 
-### How would they be installed?
-`housekeeper update --dry-run` checks again and shows how the updates you name (or, with `--all`, every update of the
-system packages, Flatpak, Snap and Homebrew; npm packages only when named) would be installed, by the rules of each
-package manager, and what the package manager says that takes. Nothing is installed.
+### Installing updates
+`housekeeper update <name>…` installs the updates you name; `--all` takes every update of the system packages,
+Flatpak, Snap and Homebrew (npm packages only when named). It checks for updates, shows how each would be installed by
+the rules of its package manager and what the package manager says that takes, asks, checks again, and then updates one
+source after another. `--dry-run` stops after showing the plans and changes nothing.
 
 ```text
 $ housekeeper update --dry-run rsync firefox
 Debian packages: 1 update
   NAME   INSTALLED             AVAILABLE                   NOTE
   rsync  3.4.1+ds1-7ubuntu0.3  3.5.2+ds1-2ubuntu0.26.04.1  security fix
-  as root, by Housekeeper's helper: apt-get install --only-upgrade --yes rsync=3.5.2+ds1-2ubuntu0.26.04.1
+  as root, by Housekeeper's helper: env DEBIAN_FRONTEND=noninteractive apt-get install --only-upgrade --yes -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold rsync=3.5.2+ds1-2ubuntu0.26.04.1
   checked with `apt-get --simulate install --only-upgrade`:
     updates 1 package: rsync 3.4.1+ds1-7ubuntu0.3 → 3.5.2+ds1-2ubuntu0.26.04.1
 
@@ -330,18 +332,24 @@ Snap: 1 update
 Nothing was changed: this is a dry run.
 ```
 
-- **apt** and **dnf** install each package at the version the check found, by name, so nothing you did not review is
-  removed. apt and dnf5 say as you what else that brings or removes; dnf4 and zypper only tell root, so the plan says
-  that the root helper will ask them first.
+- **apt** and **dnf** install each package at the version the check found, by name. apt and dnf5 say as you what else
+  that brings or removes; dnf4 and zypper only tell root.
 - **Arch** and **openSUSE Tumbleweed** are updated only as a whole: choosing one package plans the whole system's
   update, and says why. pacman says, against its own copy of the databases, everything that would change.
 - **Fedora Silverblue** and other image-based systems get a new image, used after a restart.
-- **Flatpak**, **Homebrew** and **npm** update as you; snaps through the root helper.
+- **Flatpak**, **Homebrew** and **npm** update as you; system packages and snaps through Housekeeper's root helper,
+  which asks for an administrator's password once per source.
 - A plan the package manager refuses, or one that would remove a package the system needs, is blocked.
+- **Before installing**, the root helper refreshes the system's repository data and asks the package manager again.
+  If the update would now remove a package the plan did not show (or, where the plan showed everything a whole-system
+  update brings, anything else), it stops and installs nothing; check again with `housekeeper update`. On Ubuntu, an
+  update of the NVIDIA drivers may remove the old kernel's modules package: the plan shows it, and it goes only if you
+  said yes to that plan.
+- Each source's update appears in `housekeeper history`, with each package's version before and after.
 
-The exit status is 0 when every plan could go ahead, 1 when one is blocked, and 2 when there is nothing to update or a
-name has no update. Installing updates comes next (see the [plan](docs/planning/plan.md)); until then `housekeeper
-update` without `--dry-run` explains that and exits with 3.
+The exit status is 0 when every update was installed (with `--dry-run`, when every plan could go ahead), 1 when a plan
+is blocked, 2 when there is nothing to update or a name has no update, 3 when nothing was changed (you said no, there
+is no terminal to ask on and no `--yes`, or the updates changed since they were planned), and 4 when a step failed.
 
 ### What Housekeeper keeps
 Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in

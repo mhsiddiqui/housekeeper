@@ -37,7 +37,8 @@ pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use group::{AppGroup, Shared};
 pub use helper::{
-    HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageInstall, PackageRemoval, RootHelper, carry_out,
+    HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageInstall, PackageRemoval, PackageUpgrade,
+    RootHelper, carry_out,
 };
 pub use host::{Entry, FileType, Host};
 pub use icon::{ICON_LIMIT, Icon, IconChoice, IconPlan, IconReview};
@@ -55,5 +56,5 @@ pub use remove::{Action, Actor, RemovalPlan, Remover, Simulation, Simulator, Ste
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 pub use update::{CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, UPDATES_SCHEMA, Update, UpdateCheck, Updater};
-pub use update_plan::{SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation};
+pub use update_plan::{SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange};
 pub use who::{Evidence, Found, Owner, Who};

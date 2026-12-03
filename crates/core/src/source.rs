@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::command::RunError;
-use crate::helper::{PackageInstall, PackageRemoval};
+use crate::helper::{PackageInstall, PackageRemoval, PackageUpgrade};
 use crate::host::Host;
 use crate::install::FileInstaller;
 use crate::leftovers::LeftoverKind;
@@ -76,6 +76,11 @@ pub trait Source: Send + Sync {
 
     /// The same for installing the source's package files (`InstallPackageFile` steps naming the tool).
     fn package_install(&self) -> Option<&dyn PackageInstall> {
+        None
+    }
+
+    /// The same for updating the source's packages (`UpgradePackages` steps naming the tool, D59).
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
         None
     }
 

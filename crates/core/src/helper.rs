@@ -16,8 +16,11 @@ use crate::command::Cmd;
 use crate::history::unix_now;
 use crate::host::Host;
 use crate::platform::Platform;
+use crate::remove::UpgradeTo;
 use crate::source::SourceError;
 use crate::trash::trash;
+use crate::update::CHECK_TIMEOUT;
+use crate::update_plan::UpdateSimulation;
 
 /// Version of the request and reply format. A helper refuses requests of another version, so a front end and a helper
 /// from different releases never misread each other.
@@ -26,9 +29,16 @@ pub const HELPER_PROTOCOL: u32 = 1;
 /// Most packages one request may remove.
 pub const MAX_PACKAGES: usize = 100;
 
-/// How long one step of a change (a package tool removing or installing, an uninstaller) may take before it is
-/// stopped.
+/// Most packages one request may update, or a whole-system update may have been reviewed to bring.
+pub const MAX_UPGRADES: usize = 5000;
+
+/// How long one step of a change (a package tool removing, installing or updating, an uninstaller) may take before it
+/// is stopped.
 pub const STEP_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
+/// The longest one request may take: an update first refreshes the repository data and asks the tool what it takes,
+/// each within [`CHECK_TIMEOUT`], then runs its step. A front end waits this long, and time for the password prompt.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(STEP_TIMEOUT.as_secs() + 2 * CHECK_TIMEOUT.as_secs());
 
 /// What a front end asks the helper to do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +67,28 @@ pub enum HelperOperation {
         tool: String,
         file: PathBuf,
         sha256: String,
+    },
+    /// Updates installed packages through a package tool to the versions reviewed (D59): the `tool` and `packages` of
+    /// a plan's [`Action::UpgradePackages`](crate::remove::Action::UpgradePackages) step, and `removes`, the packages
+    /// the reviewed plan showed the update removing. The helper refreshes the system's repository data, asks the tool
+    /// as root what the update takes, and refuses when it would remove anything else.
+    UpgradePackages {
+        tool: String,
+        packages: Vec<UpgradeTo>,
+        #[serde(default)]
+        removes: Vec<String>,
+    },
+    /// Updates the whole system through its package tool (D58, D59): the `tool` of a plan's
+    /// [`Action::UpgradeSystem`](crate::remove::Action::UpgradeSystem) step; `brings`, every package and version the
+    /// reviewed plan showed it installing, when the tool could tell the user; and `removes`, the packages it showed it
+    /// removing. The helper refuses when the update, asked again as root, would install anything else or another
+    /// version, or remove anything else.
+    UpgradeSystem {
+        tool: String,
+        #[serde(default)]
+        brings: Option<Vec<UpgradeTo>>,
+        #[serde(default)]
+        removes: Vec<String>,
     },
 }
 
@@ -154,6 +186,29 @@ pub trait PackageInstall: PackageRemoval {
     }
 }
 
+/// What the root helper needs to update packages with a package tool (D59). The same commands are shown in update
+/// plans.
+pub trait PackageUpgrade: PackageRemoval {
+    /// The command that refreshes the system's repository data before an update (`apt-get update`), or `None` when the
+    /// update does that itself.
+    fn refresh(&self) -> Option<Vec<String>> {
+        None
+    }
+
+    /// What updating `packages` (or, with `None`, the whole system) would take, asked of the tool against the system's
+    /// own repository data; `None` when the tool cannot tell.
+    fn simulate(&self, _host: &Host, _packages: Option<&[UpgradeTo]>) -> Option<Result<UpdateSimulation, SourceError>> {
+        None
+    }
+
+    /// The command that updates `packages` to the versions given, or `None` when the tool updates only the whole
+    /// system here.
+    fn upgrade_command(&self, host: &Host, packages: &[UpgradeTo]) -> Option<Vec<String>>;
+
+    /// The command that updates the whole system, or `None` when the tool updates packages by name here.
+    fn system_command(&self, host: &Host) -> Option<Vec<String>>;
+}
+
 /// Checks `request` against `platform` and carries it out on `host`.
 pub fn carry_out(platform: &dyn Platform, host: &Host, request: &HelperRequest) -> HelperReply {
     if request.protocol != HELPER_PROTOCOL {
@@ -167,6 +222,14 @@ pub fn carry_out(platform: &dyn Platform, host: &Host, request: &HelperRequest) 
         HelperOperation::Trash { path } => trash_system_path(platform, host, path),
         HelperOperation::InstallPackageFile { tool, file, sha256 } => {
             install_package_file(platform, host, tool, file, sha256)
+        }
+        HelperOperation::UpgradePackages {
+            tool,
+            packages,
+            removes,
+        } => upgrade_packages(platform, host, tool, packages, removes),
+        HelperOperation::UpgradeSystem { tool, brings, removes } => {
+            upgrade_system(platform, host, tool, brings.as_deref(), removes)
         }
     }
 }
@@ -287,6 +350,162 @@ fn remove_packages(platform: &dyn Platform, host: &Host, tool: &str, packages: &
         }
     }
     run_tool(host, tool, removal.command(packages))
+}
+
+/// The package tool named `tool` that updates packages: the system's, or a source's own that needs root (D54).
+fn upgrade_tool<'a>(platform: &'a dyn Platform, tool: &str) -> Result<&'a dyn PackageUpgrade, String> {
+    let found = platform
+        .package_upgrade()
+        .into_iter()
+        .chain(platform.sources().iter().filter_map(|source| source.package_upgrade()))
+        .find(|upgrade| upgrade.tool() == tool);
+    match (found, platform.package_upgrade()) {
+        (Some(upgrade), _) => Ok(upgrade),
+        (None, Some(system)) => Err(format!(
+            "this system's packages are updated with {}, not {tool}",
+            system.tool()
+        )),
+        (None, None) => Err("this system has no package tool Housekeeper can update packages with".into()),
+    }
+}
+
+/// Updates `packages`, each installed and named plainly, to plain versions, unless the tool, asked as root, would
+/// remove anything but `removes`.
+fn upgrade_packages(
+    platform: &dyn Platform,
+    host: &Host,
+    tool: &str,
+    packages: &[UpgradeTo],
+    removes: &[String],
+) -> HelperReply {
+    let upgrade = match upgrade_tool(platform, tool) {
+        Ok(upgrade) => upgrade,
+        Err(reason) => return HelperReply::refused(reason),
+    };
+    if packages.is_empty() || packages.len() > MAX_UPGRADES {
+        return HelperReply::refused(format!(
+            "a request updates 1 to {MAX_UPGRADES} packages, not {}",
+            packages.len()
+        ));
+    }
+    if let Some(to) = packages.iter().find(|to| !is_package_name(&to.package)) {
+        return HelperReply::refused(format!("{:?} is not a package name", to.package));
+    }
+    if let Some(to) = packages.iter().find(|to| !is_version(&to.version)) {
+        return HelperReply::refused(format!("{:?} is not a version", to.version));
+    }
+    for to in packages {
+        let name = &to.package;
+        match upgrade.is_installed(host, name) {
+            Ok(true) => {}
+            Ok(false) => return HelperReply::refused(format!("{name} is not installed")),
+            Err(e) => return HelperReply::refused(format!("could not check whether {name} is installed: {e}")),
+        }
+    }
+    let Some(command) = upgrade.upgrade_command(host, packages) else {
+        return HelperReply::refused(format!("{tool} updates only the whole system here"));
+    };
+    reviewed_update(upgrade, host, Some(packages), None, removes, command)
+}
+
+/// Updates the whole system, unless the tool, asked as root, would install anything but `brings` (when the plan knew
+/// what it brings) or remove anything but `removes`.
+fn upgrade_system(
+    platform: &dyn Platform,
+    host: &Host,
+    tool: &str,
+    brings: Option<&[UpgradeTo]>,
+    removes: &[String],
+) -> HelperReply {
+    let upgrade = match upgrade_tool(platform, tool) {
+        Ok(upgrade) => upgrade,
+        Err(reason) => return HelperReply::refused(reason),
+    };
+    if brings.is_some_and(|brings| brings.len() > MAX_UPGRADES) || removes.len() > MAX_UPGRADES {
+        return HelperReply::refused(format!("a request names at most {MAX_UPGRADES} packages"));
+    }
+    let Some(command) = upgrade.system_command(host) else {
+        return HelperReply::refused(format!("{tool} updates packages by name here, not the whole system"));
+    };
+    reviewed_update(upgrade, host, None, brings, removes, command)
+}
+
+/// Refreshes the system's repository data, asks the tool what the update takes now, and runs `command` only when
+/// that is what was reviewed.
+fn reviewed_update(
+    upgrade: &dyn PackageUpgrade,
+    host: &Host,
+    packages: Option<&[UpgradeTo]>,
+    brings: Option<&[UpgradeTo]>,
+    removes: &[String],
+    command: Vec<String>,
+) -> HelperReply {
+    let tool = upgrade.tool();
+    if let Some(refresh) = upgrade.refresh() {
+        let refreshed = run_within(host, tool, refresh, CHECK_TIMEOUT);
+        if !matches!(refreshed, HelperReply::Done { .. }) {
+            return refreshed;
+        }
+    }
+    match upgrade.simulate(host, packages) {
+        Some(Ok(simulation)) => {
+            if let Some(why) = unreviewed(&simulation, brings, removes) {
+                return HelperReply::refused(why);
+            }
+        }
+        Some(Err(e)) => {
+            return HelperReply::refused(format!("could not ask {tool} what the update takes: {}", e.reason()));
+        }
+        None => {}
+    }
+    run_tool(host, tool, command)
+}
+
+/// Why `simulation`, the tool's answer as root, differs from what was reviewed: it refuses, removes a package not in
+/// `removes`, or installs a package or version not in `brings` (when given). `None` when it does not.
+fn unreviewed(simulation: &UpdateSimulation, brings: Option<&[UpgradeTo]>, removes: &[String]) -> Option<String> {
+    if !simulation.refused.is_empty() {
+        return Some(format!(
+            "the package manager refuses the update: {}",
+            simulation.refused.join("; ")
+        ));
+    }
+    let removed: Vec<String> = simulation
+        .removes
+        .iter()
+        .filter(|id| !removes.contains(id))
+        .cloned()
+        .collect();
+    if !removed.is_empty() {
+        return Some(format!(
+            "the update would now also remove {}, which the plan did not show; check for updates again",
+            listed(&removed)
+        ));
+    }
+    let brought: Vec<String> = brings.map_or_else(Vec::new, |brings| {
+        simulation
+            .brings()
+            .into_iter()
+            .filter(|to| !brings.contains(to))
+            .map(|to| format!("{} {}", to.package, to.version))
+            .collect()
+    });
+    if !brought.is_empty() {
+        return Some(format!(
+            "the update would now install {}, which the plan did not show; check for updates again",
+            listed(&brought)
+        ));
+    }
+    None
+}
+
+/// The first few of `items`, and how many more there are.
+fn listed(items: &[String]) -> String {
+    const SHOWN: usize = 10;
+    match items.len().checked_sub(SHOWN) {
+        Some(more) if more > 0 => format!("{} and {more} more", items[..SHOWN].join(", ")),
+        _ => items.join(", "),
+    }
 }
 
 /// Installs the package file at `file` with the system's package tool, from the helper's own copy in the platform's
@@ -418,10 +637,15 @@ fn changed_by_owner_alone(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool 
 
 /// Runs `command`, a package tool's (named `tool`), within [`STEP_TIMEOUT`].
 fn run_tool(host: &Host, tool: &str, command: Vec<String>) -> HelperReply {
+    run_within(host, tool, command, STEP_TIMEOUT)
+}
+
+/// Runs `command`, a package tool's (named `tool`), within `timeout`.
+fn run_within(host: &Host, tool: &str, command: Vec<String>, timeout: Duration) -> HelperReply {
     let Some((program, args)) = command.split_first() else {
         return HelperReply::refused(format!("{tool} gave no command"));
     };
-    let cmd = Cmd::new(program).args(args).timeout(STEP_TIMEOUT);
+    let cmd = Cmd::new(program).args(args).timeout(timeout);
     match host.run(&cmd) {
         Ok(output) if output.success() => HelperReply::Done {
             command,
@@ -457,6 +681,16 @@ pub fn is_package_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.' | '_' | ':' | '~' | '^' | '@'))
+}
+
+/// A version as package tools write them (`1:2.41-12+deb13u5`, `8.21.0-9.fc45`, `0+git.b31ceab`): letters, digits and
+/// `+ - . _ : ~ ^`, starting with a letter or digit, so it can never be read as an option or a pattern.
+pub fn is_version(version: &str) -> bool {
+    version.len() <= 256
+        && version.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.' | '_' | ':' | '~' | '^'))
 }
 
 #[cfg(test)]
@@ -503,6 +737,48 @@ mod tests {
         }
     }
 
+    /// Refreshes with `tool refresh`; `tool simulate` answers with lines `upgrade <name> <old> <new>`, `install <name>
+    /// <version>` and `remove <id>`; updates with `tool upgrade <name>=<version>…` or `tool upgrade-all`.
+    impl PackageUpgrade for Tool {
+        fn refresh(&self) -> Option<Vec<String>> {
+            Some(vec!["tool".into(), "refresh".into()])
+        }
+        fn simulate(&self, host: &Host, _: Option<&[UpgradeTo]>) -> Option<Result<UpdateSimulation, SourceError>> {
+            let said = match host.run_ok(&Cmd::new("tool").arg("simulate")) {
+                Ok(said) => said,
+                Err(e) => return Some(Err(e)),
+            };
+            let mut simulation = UpdateSimulation::default();
+            for line in said.lines() {
+                match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    ["upgrade", name, old, new] => simulation.upgrades.push(crate::update_plan::VersionChange::new(
+                        *name,
+                        Some(old.to_string()),
+                        *new,
+                    )),
+                    ["install", name, version] => simulation
+                        .installs
+                        .push(crate::update_plan::VersionChange::new(*name, None, *version)),
+                    ["remove", id] => simulation.removes.push(id.to_string()),
+                    _ => {}
+                }
+            }
+            Some(Ok(simulation))
+        }
+        fn upgrade_command(&self, _: &Host, packages: &[UpgradeTo]) -> Option<Vec<String>> {
+            let pinned = packages.iter().map(|to| format!("{}={}", to.package, to.version));
+            Some(
+                ["tool".to_string(), "upgrade".into()]
+                    .into_iter()
+                    .chain(pinned)
+                    .collect(),
+            )
+        }
+        fn system_command(&self, _: &Host) -> Option<Vec<String>> {
+            Some(vec!["tool".into(), "upgrade-all".into()])
+        }
+    }
+
     struct System {
         system: SystemInfo,
         tool: Option<Tool>,
@@ -520,6 +796,9 @@ mod tests {
         }
         fn package_install(&self) -> Option<&dyn PackageInstall> {
             self.tool.as_ref().map(|tool| tool as &dyn PackageInstall)
+        }
+        fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+            self.tool.as_ref().map(|tool| tool as &dyn PackageUpgrade)
         }
         fn helper_staging(&self) -> Option<&'static str> {
             Some("/var/cache/housekeeper")
@@ -788,5 +1067,104 @@ mod tests {
             "real root, effective user"
         );
         assert_eq!(effective_uid("Name:\tx\n"), None);
+    }
+
+    fn upgrade(packages: &[(&str, &str)], removes: &[&str]) -> HelperRequest {
+        HelperRequest {
+            protocol: HELPER_PROTOCOL,
+            operation: HelperOperation::UpgradePackages {
+                tool: "tool".into(),
+                packages: packages
+                    .iter()
+                    .map(|(package, version)| UpgradeTo {
+                        package: package.to_string(),
+                        version: version.to_string(),
+                    })
+                    .collect(),
+                removes: removes.iter().map(|id| id.to_string()).collect(),
+            },
+        }
+    }
+
+    fn upgrade_all(brings: Option<&[(&str, &str)]>, removes: &[&str]) -> HelperRequest {
+        HelperRequest {
+            protocol: HELPER_PROTOCOL,
+            operation: HelperOperation::UpgradeSystem {
+                tool: "tool".into(),
+                brings: brings.map(|brings| {
+                    brings
+                        .iter()
+                        .map(|(package, version)| UpgradeTo {
+                            package: package.to_string(),
+                            version: version.to_string(),
+                        })
+                        .collect()
+                }),
+                removes: removes.iter().map(|id| id.to_string()).collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn an_update_runs_after_a_fresh_look_when_it_removes_only_what_the_plan_showed() {
+        // Like apt replacing the running kernel's NVIDIA modules with the new kernel's.
+        let simulated = "upgrade vim 1.0 2.0\ninstall modules-new 2.0\nremove modules-old\n";
+        let runner = FakeRunner::new()
+            .respond("db vim", "")
+            .respond("tool refresh", "")
+            .respond("tool simulate", simulated)
+            .respond("tool upgrade vim=2.0", "Upgrading vim\n");
+        let reply = reply(Some(VIM), runner, &upgrade(&[("vim", "2.0")], &["modules-old"]));
+        assert!(matches!(reply, HelperReply::Done { .. }), "{reply:?}");
+
+        // The same answer for a plan that showed no removal: nothing is updated.
+        let runner = FakeRunner::new()
+            .respond("db vim", "")
+            .respond("tool refresh", "")
+            .respond("tool simulate", simulated);
+        let reason = refusal(reply_of(runner, &upgrade(&[("vim", "2.0")], &[])));
+        assert!(reason.contains("also remove modules-old"), "{reason}");
+    }
+
+    #[test]
+    fn a_whole_system_update_must_bring_only_what_was_reviewed_when_the_plan_knew() {
+        let simulated = "upgrade vim 1.0 2.0\nupgrade curl 8.0 8.2\n";
+        let asked = |request: &HelperRequest, upgrade_too: bool| {
+            let mut runner = FakeRunner::new()
+                .respond("tool refresh", "")
+                .respond("tool simulate", simulated);
+            if upgrade_too {
+                runner = runner.respond("tool upgrade-all", "");
+            }
+            reply_of(runner, request)
+        };
+        let reviewed = [("vim", "2.0"), ("curl", "8.1")];
+        let reason = refusal(asked(&upgrade_all(Some(&reviewed), &[]), false));
+        assert!(reason.contains("now install curl 8.2"), "{reason}");
+
+        let reviewed = [("vim", "2.0"), ("curl", "8.2"), ("openssl", "3.1")];
+        let done = asked(&upgrade_all(Some(&reviewed), &[]), true);
+        assert!(
+            matches!(done, HelperReply::Done { .. }),
+            "a set that shrank is still reviewed: {done:?}"
+        );
+
+        // Tumbleweed's `zypper dup`, which no user could simulate: only removals are refused.
+        let done = asked(&upgrade_all(None, &[]), true);
+        assert!(matches!(done, HelperReply::Done { .. }), "{done:?}");
+    }
+
+    #[test]
+    fn names_and_versions_that_could_be_read_as_options_are_refused_before_anything_runs() {
+        for (package, version) in [("vim", "--force"), ("vim", "2.0 rm"), ("-vim", "2.0"), ("vim", "")] {
+            let reason = refusal(reply_of(FakeRunner::new(), &upgrade(&[(package, version)], &[])));
+            assert!(reason.contains("is not a"), "{package} {version}: {reason}");
+        }
+        let reason = refusal(reply_of(FakeRunner::new(), &upgrade(&[], &[])));
+        assert!(reason.contains("1 to"), "{reason}");
+    }
+
+    fn reply_of(runner: FakeRunner, request: &HelperRequest) -> HelperReply {
+        reply(Some(VIM), runner, request)
     }
 }

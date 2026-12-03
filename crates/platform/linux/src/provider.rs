@@ -16,8 +16,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use housekeeper_core::{
-    FileInstaller, FilePackage, Host, PackageInstall, PackageLock, PackageRemoval, Remover, Source, SourceError,
-    Updater,
+    FileInstaller, FilePackage, Host, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, Remover, Source,
+    SourceError, Updater,
 };
 
 use crate::distro::Distro;
@@ -143,6 +143,11 @@ pub trait PackageTool: Send + Sync {
 
     /// What the system's packages could be updated to, as the user (D57).
     fn updater(&self) -> Option<&dyn Updater> {
+        None
+    }
+
+    /// What the root helper updates packages with (D59).
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
         None
     }
 }

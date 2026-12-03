@@ -150,12 +150,14 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// How updates would be installed, by the rules of each package manager: by name at the versions checked (apt,
-    /// dnf, zypper outside Tumbleweed), as one update of the whole system (Arch, Tumbleweed, image-based systems), as
-    /// you (Flatpak, Homebrew, npm) or by Housekeeper's root helper; what the package manager says it takes, and what
-    /// blocks it. Checks for updates first. This version only plans (`--dry-run`) and changes nothing. Exits 0 when
-    /// every plan could go ahead, 1 when one is blocked, 2 when a named item has no update or there is nothing to
-    /// update, 3 without `--dry-run`.
+    /// Installs updates by the rules of each package manager: by name at the versions checked (apt, dnf, zypper
+    /// outside Tumbleweed), as one update of the whole system (Arch, Tumbleweed, image-based systems), as you (Flatpak,
+    /// Homebrew, npm) or by Housekeeper's root helper. Checks for updates, shows each source's plan with what the
+    /// package manager says it takes, asks, checks again, then updates one source after another; the root helper
+    /// refreshes the system's repository data and refuses an update that would now remove or bring what the plan did
+    /// not show. Exits 0 when every update was installed (with `--dry-run`: could go ahead), 1 when a plan is
+    /// blocked, 2 when a named item has no update or there is nothing to update, 3 when nothing was changed (not
+    /// confirmed, or the updates changed since they were planned), 4 when a step failed.
     Update {
         /// Items to update: `source:id` (from `housekeeper updates --json`), an id, or a name.
         #[arg(value_name = "ID_OR_NAME", required_unless_present = "all", conflicts_with = "all")]
@@ -167,7 +169,10 @@ enum Command {
         /// Plan only: show the steps and what the package manager says they take, and change nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Print JSON instead of text: the check and the plans.
+        /// Update without asking first.
+        #[arg(long, short = 'y')]
+        yes: bool,
+        /// Print JSON instead of text: the check and the plans (with `--dry-run`), or each source's history entry.
         #[arg(long)]
         json: bool,
     },
@@ -220,8 +225,17 @@ fn main() -> Result<ExitCode> {
             items,
             all,
             dry_run,
+            yes,
             json,
-        } => update(&housekeeper, &items, all, dry_run, json, &mut out),
+        } => {
+            let choice = if all {
+                UpdateChoice::All
+            } else {
+                UpdateChoice::Only(&items)
+            };
+            let options = UpdateOptions { dry_run, yes, json };
+            update(&housekeeper, &choice, &options, &mut out)
+        }
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
@@ -268,38 +282,80 @@ fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Wri
     Ok(updates::render(&check, last, out, &mut io::stderr().lock())?)
 }
 
-/// Plans the chosen updates and shows the plans. Exit codes as `update` documents.
+/// What `update` was told.
+struct UpdateOptions {
+    dry_run: bool,
+    yes: bool,
+    json: bool,
+}
+
+/// Plans the chosen updates and shows the plans; unless it is a dry run, asks, checks again (D37, D59), and updates
+/// each source in turn, saying how each step went. Exit codes as `update` documents.
 fn update(
     housekeeper: &Housekeeper,
-    items: &[String],
-    all: bool,
-    dry_run: bool,
-    json: bool,
+    choice: &UpdateChoice<'_>,
+    options: &UpdateOptions,
     out: &mut impl Write,
 ) -> Result<ExitCode> {
-    if !dry_run {
-        eprintln!(
-            "Housekeeper does not install updates yet; `housekeeper update --dry-run` shows how they would be \
-             installed."
-        );
-        return Ok(ExitCode::from(3));
-    }
-    let choice = if all {
-        UpdateChoice::All
-    } else {
-        UpdateChoice::Only(items)
-    };
-    let review = housekeeper.plan_updates(&choice);
-    if json {
+    let review = housekeeper.plan_updates(choice);
+    if options.json && options.dry_run {
         serde_json::to_writer_pretty(&mut *out, &review)?;
         writeln!(out)?;
-    } else {
-        updates::render_plans(&review, out, &mut io::stderr().lock())?;
+    } else if !options.json {
+        updates::render_plans(&review, options.dry_run, out, &mut io::stderr().lock())?;
     }
-    Ok(if review.plans.is_empty() || !review.unmatched.is_empty() {
-        ExitCode::from(2)
-    } else if review.plans.iter().any(|planned| !planned.plan.blockers.is_empty()) {
-        ExitCode::from(1)
+    let blocked: Vec<&str> = review
+        .plans
+        .iter()
+        .filter(|planned| !planned.plan.blockers.is_empty())
+        .map(|planned| planned.info.label.as_ref())
+        .collect();
+    let refusal = if review.plans.is_empty() || !review.unmatched.is_empty() {
+        Some((2, "there is nothing to update for what was asked".to_string()))
+    } else if !blocked.is_empty() {
+        Some((1, format!("the plan for {} is blocked", blocked.join(" and "))))
+    } else {
+        None
+    };
+    if options.dry_run {
+        return Ok(refusal.map_or(ExitCode::SUCCESS, |(code, _)| ExitCode::from(code)));
+    }
+    if let Some((code, why)) = refusal {
+        eprintln!("housekeeper: nothing was updated: {why}. Nothing was changed.");
+        return Ok(ExitCode::from(code));
+    }
+    let not_done = ExitCode::from(3);
+    let total = review.plans.iter().map(|planned| planned.plan.updates.len()).sum();
+    let updates = count(total, "update");
+    if !options.yes && !confirm(&format!("install {updates}"), &format!("Install {updates}?"))? {
+        return Ok(not_done);
+    }
+    if let Err(change) = housekeeper.updates_still_as_reviewed(&review) {
+        eprintln!("housekeeper: the updates changed since they were planned ({change}). Nothing was changed.");
+        return Ok(not_done);
+    }
+    let mut entries = Vec::new();
+    for planned in &review.plans {
+        let label = &planned.info.label;
+        let recorded = housekeeper.update(planned, &Cancel::default(), &progress(format!("Updating {label}")));
+        if !options.json {
+            writeln!(out, "\n{label}:")?;
+            show::render_outcome(&recorded.entry, out)?;
+        }
+        if let Some(error) = &recorded.history_error {
+            eprintln!("warning: the history could not be written: {error}");
+        }
+        entries.push(recorded.entry);
+    }
+    if options.json {
+        serde_json::to_writer_pretty(&mut *out, &entries)?;
+        writeln!(out)?;
+    }
+    let outcomes: Vec<ChangeOutcome> = entries.iter().map(|entry| entry.outcome).collect();
+    Ok(if outcomes.contains(&ChangeOutcome::Failed) {
+        ExitCode::from(4)
+    } else if outcomes.contains(&ChangeOutcome::NotDone) {
+        not_done
     } else {
         ExitCode::SUCCESS
     })

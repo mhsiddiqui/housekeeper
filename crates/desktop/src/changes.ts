@@ -42,6 +42,14 @@ export function describeStep(step: Step): StepText {
       return { who, text: `${action.tool} installs ${action.file}`, command: commandLine(action.argv) };
     case "copy-file":
       return { who, text: `Copy ${action.from} to ${action.to}`, command: null };
+    case "upgrade-packages":
+      return {
+        who,
+        text: `${action.tool} updates ${listText(action.packages.map((to) => to.package))}`,
+        command: commandLine(action.argv),
+      };
+    case "upgrade-system":
+      return { who, text: `${action.tool} updates the whole system`, command: commandLine(action.argv) };
   }
 }
 
@@ -115,6 +123,7 @@ export const CHANGE_TEXT: Record<Change, string> = {
   remove: "Remove",
   install: "Install",
   icon: "Icon",
+  update: "Update",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -122,6 +131,7 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   remove: "Removed",
   install: "Installed",
   icon: "Icon changed",
+  update: "Updated",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -129,6 +139,7 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   remove: "Removing",
   install: "Installing",
   icon: "Changing the icon of",
+  update: "Updating",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

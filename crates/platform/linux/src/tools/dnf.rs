@@ -6,8 +6,8 @@ use std::path::Path;
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
-    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
-    SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
+    LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan, Remover, Simulation,
+    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
 use super::{
@@ -53,6 +53,10 @@ impl PackageTool for Dnf {
     }
 
     fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
         Some(self)
     }
 }
@@ -110,36 +114,15 @@ impl Updater for Dnf {
     /// root, and then the root helper asks it before changing anything (D59).
     fn plan(&self, host: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
         let packages: Vec<_> = updates.iter().map(rpm_upgrade_to).collect();
-        let specs: Vec<String> = packages
-            .iter()
-            .map(|to| match to.package.rsplit_once('.') {
-                Some((name, arch)) => format!("{name}-{}.{arch}", to.version),
-                None => format!("{}-{}", to.package, to.version),
-            })
-            .collect();
-        let argv = command_for(&["dnf", "upgrade", "--assumeyes"], &specs);
-        let plan = UpdatePlan::new(updates, vec![Step::upgrade_packages("dnf", packages, argv)]);
-        let cmd = Cmd::new("dnf")
-            .args(["upgrade", "--assumeno"])
-            .args(specs)
-            .timeout(CHECK_TIMEOUT);
-        let output = match host.run(&cmd) {
-            Ok(output) => output,
-            Err(error) => return Ok(plan.simulated(Err(error.into()))),
-        };
-        let said = format!("{}\n{}", output.stdout, output.stderr);
-        if said.contains("superuser privileges") {
-            return Ok(plan.caution(
+        let argv = command_for(&["dnf", "upgrade", "--assumeyes"], &specs(&packages));
+        let plan = UpdatePlan::new(updates, vec![Step::upgrade_packages("dnf", packages.clone(), argv)]);
+        match simulate_upgrade(host, &packages) {
+            Err(error) if error.reason().contains("superuser privileges") => Ok(plan.caution(
                 "this dnf works out what else the update takes only as root, so the root helper asks it before \
                  changing anything and stops if it would remove a package",
-            ));
+            )),
+            simulation => Ok(plan.simulated(simulation)),
         }
-        let simulation = transaction(&said).ok_or_else(|| SourceError::CommandFailed {
-            command: cmd.to_string(),
-            code: output.code,
-            stderr: output.stderr.trim().to_string(),
-        });
-        Ok(plan.simulated(simulation))
     }
 
     fn in_update_all(&self) -> bool {
@@ -147,15 +130,67 @@ impl Updater for Dnf {
     }
 }
 
-/// What dnf5's transaction table says: its `Upgrading:` entries with the version each `replacing` line names, the
-/// packages under `Installing…:` and `Removing…:`, or the problems after `Failed to resolve the transaction:`. `None`
-/// when the output has neither (dnf failed otherwise).
+/// The root helper refreshes dnf's metadata, asks dnf as root what the update takes, and updates by
+/// `name-version.arch` at the reviewed versions (D59).
+impl PackageUpgrade for Dnf {
+    fn refresh(&self) -> Option<Vec<String>> {
+        Some(command_for(&["dnf", "makecache", "--refresh"], &[]))
+    }
+
+    fn simulate(&self, host: &Host, packages: Option<&[UpgradeTo]>) -> Option<Result<UpdateSimulation, SourceError>> {
+        packages.map(|packages| simulate_upgrade(host, packages))
+    }
+
+    fn upgrade_command(&self, _: &Host, packages: &[UpgradeTo]) -> Option<Vec<String>> {
+        Some(command_for(&["dnf", "upgrade", "--assumeyes"], &specs(packages)))
+    }
+
+    fn system_command(&self, _: &Host) -> Option<Vec<String>> {
+        None
+    }
+}
+
+/// `name-version.arch` for each `name.arch` package, as `dnf upgrade` takes a version.
+fn specs(packages: &[UpgradeTo]) -> Vec<String> {
+    packages
+        .iter()
+        .map(|to| match to.package.rsplit_once('.') {
+            Some((name, arch)) => format!("{name}-{}.{arch}", to.version),
+            None => format!("{}-{}", to.package, to.version),
+        })
+        .collect()
+}
+
+/// `dnf upgrade --assumeno` of `packages`, which resolves the transaction and stops before it. dnf4 answers only root
+/// ("superuser privileges", in the error).
+fn simulate_upgrade(host: &Host, packages: &[UpgradeTo]) -> Result<UpdateSimulation, SourceError> {
+    let cmd = Cmd::new("dnf")
+        .args(["upgrade", "--assumeno"])
+        .args(specs(packages))
+        .timeout(CHECK_TIMEOUT);
+    let output = host.run(&cmd)?;
+    let said = format!("{}\n{}", output.stdout, output.stderr);
+    transaction(&said).ok_or_else(|| SourceError::CommandFailed {
+        command: cmd.to_string(),
+        code: output.code,
+        stderr: output.stderr.trim().to_string(),
+    })
+}
+
+/// What dnf's transaction table says: its `Upgrading:` entries with the version each `replacing` line names (dnf5),
+/// the packages under `Installing…:` and `Removing…:`, or the problems after `Failed to resolve the transaction:`
+/// (dnf5) or `Error:` (dnf4). dnf4 puts a name too long for its column on a line of its own. `None` when the output
+/// has none of these (dnf failed otherwise).
 fn transaction(said: &str) -> Option<UpdateSimulation> {
     let mut simulation = UpdateSimulation {
         by: "`dnf upgrade --assumeno`".to_string(),
         ..UpdateSimulation::default()
     };
-    if let Some((_, problems)) = said.split_once("Failed to resolve the transaction:") {
+    let problems = said
+        .split_once("Failed to resolve the transaction:")
+        .or_else(|| said.split_once("Error: \n"))
+        .map(|(_, problems)| problems);
+    if let Some(problems) = problems {
         for line in problems.lines().map(str::trim).filter(|line| !line.is_empty()) {
             match simulation.refused.last_mut() {
                 Some(last) if line.starts_with('-') => {
@@ -167,28 +202,37 @@ fn transaction(said: &str) -> Option<UpdateSimulation> {
         }
         return Some(simulation);
     }
-    if !said.contains("Transaction Summary:") {
+    if !said.contains("Transaction Summary") {
         return None;
     }
+    let evr = |word: &str| word.strip_prefix("0:").unwrap_or(word).to_string();
     let mut section = "";
+    let mut wrapped: Option<&str> = None;
     for line in said.lines() {
         if !line.starts_with(' ') {
             section = line.trim_end();
+            wrapped = None;
             continue;
         }
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let evr = |word: &str| word.strip_prefix("0:").unwrap_or(word).to_string();
+        let mut words: Vec<&str> = line.split_whitespace().collect();
+        if let [name] = words.as_slice() {
+            wrapped = Some(name);
+            continue;
+        }
+        if let Some(name) = wrapped.take() {
+            words.insert(0, name);
+        }
         match (section, words.as_slice()) {
             ("Upgrading:", ["replacing", _, _, old, ..]) => {
                 if let Some(last) = simulation.upgrades.last_mut() {
-                    *last = last.replacen(" ? →", &format!(" {} →", evr(old)), 1);
+                    last.from = Some(evr(old));
                 }
             }
             ("Upgrading:", [name, _, version, ..]) => {
-                simulation.upgrades.push(format!("{name} ? → {}", evr(version)));
+                simulation.upgrades.push(VersionChange::new(*name, None, evr(version)));
             }
             (section, [name, _, version, ..]) if section.starts_with("Installing") => {
-                simulation.installs.push(format!("{name} {}", evr(version)));
+                simulation.installs.push(VersionChange::new(*name, None, evr(version)));
             }
             (section, [name, arch, version, ..]) if section.starts_with("Removing") => {
                 simulation.removes.push(format!("{name}-{}.{arch}", evr(version)));
@@ -439,14 +483,18 @@ Operation aborted by the user.
             "dnf upgrade --assumeyes curl-8.21.0-9.fc45.x86_64 dnf5-5.4.8.0-2.fc45.x86_64"
         );
         let simulation = plan.simulation.unwrap();
+        let shown = |changes: &[VersionChange]| changes.iter().map(ToString::to_string).collect::<Vec<_>>();
         assert_eq!(
-            simulation.upgrades,
+            shown(&simulation.upgrades),
             [
                 "curl 8.21.0-8.fc45 → 8.21.0-9.fc45",
                 "dnf5 5.4.6.0-3.fc45 → 5.4.8.0-2.fc45"
             ]
         );
-        assert_eq!(simulation.installs, ["libdnf5-plugin-expired-pgp-keys 5.4.8.0-2.fc45"]);
+        assert_eq!(
+            shown(&simulation.installs),
+            ["libdnf5-plugin-expired-pgp-keys 5.4.8.0-2.fc45"]
+        );
         assert!(simulation.removes.is_empty() && simulation.refused.is_empty());
         assert!(plan.cautions.is_empty());
     }
@@ -481,5 +529,44 @@ Operation aborted by the user.
                  libbar.so.2 needed by foo-2-1.x86_64"
             ]
         );
+    }
+
+    #[test]
+    fn dnf4_as_root_says_what_the_update_takes_in_its_own_table() {
+        // `dnf upgrade --assumeno curl-minimal-7.76.1-44.el9_9.1.x86_64 expat-2.5.0-9.el9_9.8.x86_64` as root on
+        // AlmaLinux 9; the wrapped name and the removal are written for the test.
+        let said = "\
+Last metadata expiration check: 0:00:02 ago on Thu Dec  3 07:54:32 2026.
+Dependencies resolved.
+================================================================================
+ Package               Architecture Version                  Repository    Size
+================================================================================
+Upgrading:
+ curl-minimal          x86_64       7.76.1-44.el9_9.1        baseos       127 k
+ expat                 x86_64       2.5.0-9.el9_9.8          baseos       123 k
+ libcurl-minimal-with-a-very-long-name
+                       x86_64       7.76.1-44.el9_9.1        baseos       226 k
+Removing dependent packages:
+ curl-plugin           x86_64       1.0-1.el9                @baseos       10 k
+
+Transaction Summary
+================================================================================
+Upgrade  3 Packages
+
+Total download size: 476 k
+Operation aborted.
+";
+        let simulation = transaction(said).unwrap();
+        let names: Vec<&str> = simulation
+            .upgrades
+            .iter()
+            .map(|change| change.package.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["curl-minimal", "expat", "libcurl-minimal-with-a-very-long-name"]
+        );
+        assert_eq!(simulation.upgrades[2].to, "7.76.1-44.el9_9.1");
+        assert_eq!(simulation.removes, ["curl-plugin-1.0-1.el9.x86_64"]);
     }
 }

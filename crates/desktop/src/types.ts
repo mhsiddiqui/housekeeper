@@ -124,7 +124,22 @@ export type Action =
   | { kind: "move"; from: string; to: string }
   | { kind: "write-file"; path: string; contents: string }
   | { kind: "install-package-file"; tool: string; file: string; argv: string[] }
-  | { kind: "copy-file"; from: string; to: string; sha256: string };
+  | { kind: "copy-file"; from: string; to: string; sha256: string }
+  | { kind: "upgrade-packages"; tool: string; packages: UpgradeTo[]; argv: string[] }
+  | { kind: "upgrade-system"; tool: string; argv: string[] };
+
+/** One package of an update and the version it was reviewed at (D58). */
+export interface UpgradeTo {
+  package: string;
+  version: string;
+}
+
+/** A package's version before and after a change; `from` is missing for a package new to the system. */
+export interface VersionChange {
+  package: string;
+  from?: string;
+  to: string;
+}
 
 export interface Step {
   by: Actor;
@@ -265,7 +280,7 @@ export interface LockHolder {
 
 export type StepOutcome = { state: "done" } | { state: "failed"; reason: string } | { state: "skipped"; reason: string };
 
-export type Change = "remove" | "install" | "icon";
+export type Change = "remove" | "install" | "icon" | "update";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {
@@ -275,6 +290,8 @@ export interface HistoryEntry {
   item: string;
   title: string;
   file?: string;
+  /** For an update made with the CLI, each package's version before and the one it was reviewed to get. */
+  versions?: VersionChange[];
   steps: { step: Step; outcome: StepOutcome }[];
   outcome: ChangeOutcome;
 }

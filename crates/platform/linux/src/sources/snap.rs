@@ -8,8 +8,9 @@ use std::time::Duration;
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan,
-    InstallReason, Package, PackageInstall, PackageKind, PackageRemoval, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Update, UpdatePlan, Updater, UpgradeTo,
+    InstallReason, Package, PackageInstall, PackageKind, PackageRemoval, PackageUpgrade, RemovalPlan, Remover,
+    ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Update, UpdatePlan, Updater,
+    UpgradeTo,
 };
 use serde::Deserialize;
 
@@ -143,6 +144,10 @@ impl Source for SnapSource {
         Some(self)
     }
 
+    fn package_upgrade(&self) -> Option<&dyn PackageUpgrade> {
+        Some(self)
+    }
+
     fn updater(&self) -> Option<&dyn Updater> {
         Some(self)
     }
@@ -174,17 +179,21 @@ impl Updater for SnapSource {
     }
 
     /// `snap refresh` of the chosen snaps by the root helper, since `snap` lets snapd ask for authorisation only on a
-    /// terminal (D54, D58). snapd refreshes each to the newest revision of the channel it tracks.
+    /// terminal (D54, D58). snapd refreshes each to the newest revision of the channel it tracks; the version is the
+    /// store's, without the revision the check adds when the version string stays the same.
     fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
         let packages: Vec<UpgradeTo> = updates
             .iter()
             .map(|update| UpgradeTo {
                 package: update.name.clone(),
-                version: update.version.clone(),
+                version: update
+                    .version
+                    .split_once(" (")
+                    .map_or(update.version.as_str(), |(version, _)| version)
+                    .to_string(),
             })
             .collect();
-        let names: Vec<String> = packages.iter().map(|to| to.package.clone()).collect();
-        let argv = command_for(&["snap", "refresh"], &names);
+        let argv = refresh_command(&packages);
         Ok(UpdatePlan::new(
             updates,
             vec![Step::upgrade_packages("snap", packages, argv)],
@@ -194,6 +203,22 @@ impl Updater for SnapSource {
     fn in_update_all(&self) -> bool {
         true
     }
+}
+
+/// `snap refresh <names>` through the root helper (D54, D59). snapd fetches what it needs and can tell nothing ahead.
+impl PackageUpgrade for SnapSource {
+    fn upgrade_command(&self, _: &Host, packages: &[UpgradeTo]) -> Option<Vec<String>> {
+        Some(refresh_command(packages))
+    }
+
+    fn system_command(&self, _: &Host) -> Option<Vec<String>> {
+        None
+    }
+}
+
+fn refresh_command(packages: &[UpgradeTo]) -> Vec<String> {
+    let names: Vec<String> = packages.iter().map(|to| to.package.clone()).collect();
+    command_for(&["snap", "refresh"], &names)
 }
 
 /// A snap the store has a newer revision of, from `/v2/find?select=refresh`.
