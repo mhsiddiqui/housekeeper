@@ -8,3 +8,9 @@ marker = "bin/bun"
 [remove]
 # Bun's documentation: remove ~/.bun (or $BUN_INSTALL).
 trash = ["."]
+
+[update]
+# `bun --version` prints `1.4.5`; releases are tagged `bun-v1.4.5`. `bun upgrade` replaces the binary.
+version = { program = "bin/bun", args = ["--version"] }
+published = { github = "oven-sh/bun", tag_prefix = "bun-v" }
+updater = { program = "bin/bun", args = ["upgrade"] }

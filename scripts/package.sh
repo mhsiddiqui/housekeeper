@@ -4,8 +4,9 @@
 #
 #   scripts/package.sh [x86_64|aarch64]      (default: this machine's architecture)
 #
-# Needs: rustup target <arch>-unknown-linux-musl, nfpm on PATH (or $NFPM), and the desktop app built for the same
-# architecture by scripts/build-desktop.sh into dist-desktop/ (or $DESKTOP_DIR).
+# Needs: rustup target <arch>-unknown-linux-musl, the musl C compiler (`musl-gcc`, Debian's musl-tools), nfpm on PATH
+# (or $NFPM), and the desktop app built for the same architecture by scripts/build-desktop.sh into dist-desktop/ (or
+# $DESKTOP_DIR).
 # Output: dist/ with the four packages, the AppImage and SHA256SUMS. The version comes from Cargo.toml.
 set -euo pipefail
 
@@ -41,7 +42,11 @@ if command -v appstreamcli >/dev/null; then
   appstreamcli validate --no-net packaging/linux/io.github.mhsiddiqui.housekeeper.metainfo.xml
 fi
 
-# Static musl binaries: one file each that runs on every distribution, whatever its glibc.
+# Static musl binaries: one file each that runs on every distribution, whatever its glibc. The TLS of the web lookups
+# (ring) has C code, built by the musl C compiler (`musl-gcc`, from musl-tools) unless CC_<target> names another.
+cc_var="CC_${target//-/_}"
+export "$cc_var=${!cc_var:-musl-gcc}"
+command -v "${!cc_var}" >/dev/null || { echo "${!cc_var} is missing: install musl-tools (or set $cc_var)" >&2; exit 1; }
 cargo build --release --locked --target "$target" -p housekeeper-cli -p housekeeper-helper
 binary="target/$target/release/housekeeper"
 helper="target/$target/release/housekeeper-helper"

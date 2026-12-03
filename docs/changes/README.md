@@ -98,3 +98,4 @@ links back.
 | [0082](0082-carry-out-updates.md) | Install updates (`housekeeper update`) | 7.4 | #72 |
 | [0083](0083-holds.md) | Hold packages with each tool's own holds (`housekeeper hold`, `unhold`) | 7.5 | #73 |
 | [0084](0084-release-notes.md) | Show what is new in an update (`housekeeper notes`) | 7.6 | #74 |
+| [0085](0085-web-lookups.md) | Look updates up on the web: uv, pipx, cargo and script-installed tools | 7.7 | #N |

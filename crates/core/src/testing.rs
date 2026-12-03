@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::command::{Cmd, CommandRunner, Output, RunError};
 use crate::host::Host;
+use crate::web::{WebClient, WebResponse};
 
 /// Home directory of the fixture user.
 pub const HOME: &str = "/home/user";
@@ -143,5 +144,58 @@ impl Fixture {
         let mut env: HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         env.insert("HOME".into(), HOME.into());
         Host::new(self.dir.path(), HOME, env, Arc::new(runner))
+    }
+
+    /// [`Fixture::host`] that looks things up on the web through `web`.
+    pub fn host_with_web(&self, runner: FakeRunner, web: FakeWeb) -> Host {
+        self.host(runner).with_web(Arc::new(web))
+    }
+}
+
+/// Answers web lookups from a script. A lookup it was not given panics, so a test notices any it did not expect.
+#[derive(Default)]
+pub struct FakeWeb {
+    responses: HashMap<String, Result<WebResponse, String>>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl FakeWeb {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `url` answers `200 OK` with `body`.
+    pub fn respond(self, url: &str, body: &str) -> Self {
+        self.respond_with(url, WebResponse::ok(body))
+    }
+
+    pub fn respond_with(mut self, url: &str, response: WebResponse) -> Self {
+        self.responses.insert(url.to_string(), Ok(response));
+        self
+    }
+
+    /// `url` cannot be reached at all.
+    pub fn fail(mut self, url: &str, message: &str) -> Self {
+        self.responses.insert(url.to_string(), Err(message.to_string()));
+        self
+    }
+
+    /// The lookups made so far: the address, then each header sent as `name=value`, space-separated.
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl WebClient for FakeWeb {
+    fn get(&self, url: &str, headers: &[(&str, String)]) -> Result<WebResponse, String> {
+        let line = std::iter::once(url.to_string())
+            .chain(headers.iter().map(|(name, value)| format!("{name}={value}")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.calls.lock().unwrap().push(line);
+        match self.responses.get(url) {
+            Some(answer) => answer.clone(),
+            None => panic!("FakeWeb: unexpected lookup `{url}`"),
+        }
     }
 }

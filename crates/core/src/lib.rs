@@ -32,6 +32,7 @@ pub mod text;
 pub mod trash;
 pub mod update;
 pub mod update_plan;
+pub mod web;
 pub mod who;
 
 pub use cache::StoredScan;
@@ -63,4 +64,5 @@ pub use update::{
     CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,
 };
 pub use update_plan::{SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange};
+pub use web::{Fetched, HttpsClient, WebClient, WebResponse};
 pub use who::{Evidence, Found, Owner, Who};

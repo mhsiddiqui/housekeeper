@@ -1,14 +1,16 @@
-//! Python apps installed with pipx, read from each venv's `pipx_metadata.json`.
+//! Python apps installed with pipx, read from each venv's `pipx_metadata.json`; their updates are looked up on PyPI
+//! (D61) and installed with `pipx upgrade`.
 
 use std::path::{Path, PathBuf};
 
 use housekeeper_core::{
-    Actor, Availability, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, Checked, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
+    ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 use serde::Deserialize;
 
 use crate::provider::{Context, LinuxSource, register};
+use crate::published::{Lookups, pypi};
 
 pub const ID: SourceId = SourceId::new("pipx");
 
@@ -44,9 +46,7 @@ impl Source for PipxSource {
             if entry.file_type != Some(FileType::Dir) || entry.name.starts_with('.') {
                 continue;
             }
-            let metadata = host
-                .read_optional(entry.path.join("pipx_metadata.json"))?
-                .and_then(|text| serde_json::from_str::<Metadata>(&text).ok());
+            let metadata = metadata(host, &entry.path)?;
             packages.push(to_package(&entry.name, &entry.path, metadata));
         }
         Ok(packages)
@@ -54,6 +54,61 @@ impl Source for PipxSource {
 
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// Each app's package looked up on PyPI (D61). Apps installed from elsewhere (a Git repository, a URL, a folder, or
+/// another index given to pip) are left out with a warning, as are apps `pipx pin` keeps at their version. An app
+/// installed as `name==version` is not pinned: `pipx upgrade` takes it to the newest release.
+impl Updater for PipxSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let mut lookups = Lookups::default();
+        for package in installed {
+            let (Some(version), Some(dir)) = (&package.version, &package.location) else {
+                continue;
+            };
+            if let Some(main) = metadata(host, dir)?.map(|metadata| metadata.main_package) {
+                let spec = main.package_or_url.as_deref().unwrap_or_default();
+                let elsewhere = ["://", "git+", "file:"].iter().any(|mark| spec.contains(mark))
+                    || spec.starts_with(['/', '.', '~'])
+                    || main.pip_args.iter().any(|arg| arg == "--editable" || arg == "-e");
+                let other_index = main
+                    .pip_args
+                    .iter()
+                    .any(|arg| arg == "-i" || arg.starts_with("--index-url") || arg.starts_with("--extra-index-url"));
+                if elsewhere || other_index {
+                    let from = if elsewhere { spec } else { "another index" };
+                    // The venv's name, which tells `black@24` from `black`.
+                    lookups.warn(format!(
+                        "{} comes from {from}, not PyPI, so it is not checked",
+                        package.id
+                    ));
+                    continue;
+                }
+                if main.pinned {
+                    lookups.warn(format!(
+                        "{} is pinned, which `pipx upgrade` keeps, so it is not checked",
+                        package.id
+                    ));
+                    continue;
+                }
+            }
+            lookups.found(package, version, pypi(host, &package.name));
+        }
+        lookups.finish()
+    }
+
+    /// `pipx upgrade <venv>` for each chosen app, as the user.
+    fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let steps = updates
+            .iter()
+            .map(|update| Step::run(Actor::User, ["pipx", "upgrade", update.id.as_str()]))
+            .collect();
+        Ok(UpdatePlan::new(updates, steps))
     }
 }
 
@@ -83,6 +138,13 @@ fn venvs_dir(host: &Host) -> PathBuf {
     home.join("venvs")
 }
 
+/// The venv's metadata; `None` when it is missing or cannot be read as pipx's.
+fn metadata(host: &Host, venv: &Path) -> Result<Option<Metadata>, SourceError> {
+    Ok(host
+        .read_optional(venv.join("pipx_metadata.json"))?
+        .and_then(|text| serde_json::from_str::<Metadata>(&text).ok()))
+}
+
 #[derive(Deserialize)]
 struct Metadata {
     main_package: MainPackage,
@@ -102,6 +164,15 @@ struct MainPackage {
     /// Appended to the venv and every exposed command (`pipx install --suffix`).
     #[serde(default)]
     suffix: String,
+    /// What was installed: a name with an optional version (`black==24.1.0`), a URL or a folder.
+    #[serde(default)]
+    package_or_url: Option<String>,
+    /// What pip was told besides (`--index-url …`, `--editable`).
+    #[serde(default)]
+    pip_args: Vec<String>,
+    /// `pipx pin` keeps it at this version.
+    #[serde(default)]
+    pinned: bool,
 }
 
 /// The venv name is the handle pipx acts on; without readable metadata it is all we know.
@@ -136,7 +207,7 @@ fn to_package(venv: &str, dir: &Path, metadata: Option<Metadata>) -> Package {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use housekeeper_core::testing::{FakeRunner, Fixture};
+    use housekeeper_core::testing::{FakeRunner, FakeWeb, Fixture};
 
     const VENVS: &str = "/home/user/.local/share/pipx/venvs";
 
@@ -272,9 +343,46 @@ mod tests {
         fixture.file(&format!("{VENVS}/black@24/pipx_metadata.json"), BLACK_SUFFIXED);
         let host = fixture.host(FakeRunner::new());
         let packages = PipxSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = PipxSource.plan(&host, find(&packages, "black@24")).unwrap();
+        let plan = Remover::plan(&PipxSource, &host, find(&packages, "black@24")).unwrap();
         assert_eq!(plan.tier, Tier::PackageManager);
         assert_eq!(plan.steps, [Step::run(Actor::User, ["pipx", "uninstall", "black@24"])]);
         assert!(PipxSource.remover().is_some());
+    }
+
+    #[test]
+    fn apps_from_pypi_are_checked_there_and_pinned_or_local_ones_are_not() {
+        let fixture = Fixture::new();
+        let pinned = BLACK_SUFFIXED.replace("\"suffix\": \"@24\"", "\"suffix\": \"\", \"pinned\": true");
+        // Installed as `black==24.8.0`, which `pipx upgrade` does not keep to (seen with Ubuntu 24.04's pipx).
+        let exact = BLACK_SUFFIXED.replace(
+            "\"package\": \"black\",",
+            "\"package\": \"black\", \"package_or_url\": \"black==24.8.0\",",
+        );
+        fixture
+            .file(&format!("{VENVS}/activity-sim/pipx_metadata.json"), ACTIVITY_SIM)
+            .file(&format!("{VENVS}/black@24/pipx_metadata.json"), &exact)
+            .file(&format!("{VENVS}/black/pipx_metadata.json"), &pinned);
+        let web = FakeWeb::new().respond(
+            "https://pypi.org/pypi/black/json",
+            "{\"info\": {\"version\": \"26.10.1\"}}",
+        );
+        let host = fixture.host_with_web(FakeRunner::new(), web);
+        let installed = PipxSource.inventory(&host, &ScanContext::default()).unwrap();
+        let checked = PipxSource.check(&host, &installed).unwrap();
+        let found: Vec<_> = checked
+            .updates
+            .iter()
+            .map(|u| (u.id.as_str(), u.version.as_str()))
+            .collect();
+        assert_eq!(found, [("black@24", "26.10.1")]);
+        assert_eq!(
+            checked.warnings,
+            [
+                "activity-sim comes from /home/user/Projects/activity-sim, not PyPI, so it is not checked",
+                "black is pinned, which `pipx upgrade` keeps, so it is not checked",
+            ]
+        );
+        let plan = Updater::plan(&PipxSource, &host, &installed, &checked.updates).unwrap();
+        assert_eq!(plan.steps, [Step::run(Actor::User, ["pipx", "upgrade", "black@24"])]);
     }
 }

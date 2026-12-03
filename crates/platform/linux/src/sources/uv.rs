@@ -1,15 +1,17 @@
-//! Python tools installed with `uv tool install`, read from each tool's `uv-receipt.toml` and venv.
+//! Python tools installed with `uv tool install`, read from each tool's `uv-receipt.toml` and venv; their updates are
+//! looked up on PyPI (D61) and installed with `uv tool upgrade`.
 
 use std::path::{Path, PathBuf};
 
 use housekeeper_core::text::key_values;
 use housekeeper_core::{
-    Actor, Availability, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
+    Actor, Availability, Checked, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
+    ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 use serde::Deserialize;
 
 use crate::provider::{Context, LinuxSource, register};
+use crate::published::{Lookups, pypi};
 use crate::python::{normalize_name, site_packages, split_dist_info};
 
 pub const ID: SourceId = SourceId::new("uv");
@@ -53,6 +55,74 @@ impl Source for UvToolSource {
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// Each tool's package looked up on PyPI, the index uv installs from unless told otherwise (D61). Tools from
+/// elsewhere (a Git repository, a URL, a folder) are left out with a warning, as are tools pinned to one version, which
+/// `uv tool upgrade` keeps where they are.
+impl Updater for UvToolSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let mut lookups = Lookups::default();
+        for package in installed {
+            let (Some(version), Some(dir)) = (&package.version, &package.location) else {
+                continue;
+            };
+            let receipt = receipt(host, dir)?;
+            let requirement = receipt.as_ref().and_then(|r| main_requirement(r, &package.id));
+            if let Some(from) = requirement.and_then(Requirement::elsewhere) {
+                lookups.warn(format!(
+                    "{} comes from {from}, not PyPI, so it is not checked",
+                    package.name
+                ));
+                continue;
+            }
+            if let Some(pin) = requirement
+                .and_then(Requirement::specifier)
+                .filter(|s| s.starts_with("=="))
+            {
+                lookups.warn(format!(
+                    "{} is pinned ({pin}), which `uv tool upgrade` keeps, so it is not checked",
+                    package.name
+                ));
+                continue;
+            }
+            lookups.found(package, version, pypi(host, &package.name));
+        }
+        lookups.finish()
+    }
+
+    /// `uv tool upgrade` with the chosen tools, as the user. uv keeps each tool within the requirement it was
+    /// installed with, which the plan says.
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let ids: Vec<String> = updates.iter().map(|update| update.id.clone()).collect();
+        let argv = ["uv", "tool", "upgrade"].map(String::from).into_iter().chain(ids);
+        let mut plan = UpdatePlan::new(updates, vec![Step::run(Actor::User, argv)]);
+        for update in updates {
+            let Some(dir) = installed
+                .iter()
+                .find(|package| package.id == update.id)
+                .and_then(|package| package.location.as_ref())
+            else {
+                continue;
+            };
+            let receipt = receipt(host, dir)?;
+            if let Some(spec) = receipt
+                .as_ref()
+                .and_then(|r| main_requirement(r, &update.id))
+                .and_then(Requirement::specifier)
+            {
+                plan.cautions.push(format!(
+                    "uv keeps {} within `{spec}`, the requirement it was installed with",
+                    update.name
+                ));
+            }
+        }
+        Ok(plan)
+    }
 }
 
 /// `uv tool uninstall` with the tool's name, which is the name of its directory and the package's id.
@@ -90,22 +160,64 @@ struct Tool {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Requirement {
-    Table { name: String },
+    Table {
+        name: String,
+        #[serde(default)]
+        specifier: Option<String>,
+        #[serde(default)]
+        git: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        directory: Option<String>,
+        #[serde(default)]
+        editable: Option<String>,
+    },
     Specifier(String),
 }
 
 impl Requirement {
     fn name(&self) -> &str {
         match self {
-            Self::Table { name } => name,
-            Self::Specifier(spec) => {
-                let end = spec
-                    .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-                    .unwrap_or(spec.len());
-                &spec[..end]
-            }
+            Self::Table { name, .. } => name,
+            Self::Specifier(spec) => &spec[..name_end(spec)],
         }
     }
+
+    /// The version requirement (`>=0.6`, `==1.2`), if any.
+    fn specifier(&self) -> Option<&str> {
+        let spec = match self {
+            Self::Table { specifier, .. } => specifier.as_deref()?,
+            Self::Specifier(spec) => &spec[name_end(spec)..],
+        };
+        Some(spec.trim()).filter(|spec| !spec.is_empty() && !spec.starts_with('@'))
+    }
+
+    /// Where the package comes from when not from an index: a Git repository, a URL, a folder.
+    fn elsewhere(&self) -> Option<&str> {
+        match self {
+            Self::Table {
+                git,
+                url,
+                path,
+                directory,
+                editable,
+                ..
+            } => [git, url, path, directory, editable]
+                .into_iter()
+                .find_map(|place| place.as_deref()),
+            // PEP 508's direct reference: `name @ git+https://…`.
+            Self::Specifier(spec) => spec.split_once('@').map(|(_, place)| place.trim()),
+        }
+    }
+}
+
+/// Where a requirement's package name ends.
+fn name_end(spec: &str) -> usize {
+    spec.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+        .unwrap_or(spec.len())
 }
 
 #[derive(Deserialize)]
@@ -113,21 +225,29 @@ struct Entrypoint {
     name: String,
 }
 
+/// The tool's receipt; `None` when it is missing or cannot be read as one.
+fn receipt(host: &Host, dir: &Path) -> Result<Option<Receipt>, SourceError> {
+    Ok(host
+        .read_optional(dir.join("uv-receipt.toml"))?
+        .and_then(|text| toml::from_str::<Receipt>(&text).ok()))
+}
+
+/// The requirement of the tool's own package: the one named like its directory, else the first.
+fn main_requirement<'r>(receipt: &'r Receipt, dir_name: &str) -> Option<&'r Requirement> {
+    let normalized = normalize_name(dir_name);
+    let requirements = &receipt.tool.requirements;
+    requirements
+        .iter()
+        .find(|req| normalize_name(req.name()) == normalized)
+        .or(requirements.first())
+}
+
 /// The tool directory is named after its package; a missing or broken receipt leaves only that.
 fn read_tool(host: &Host, dir_name: &str, dir: &Path) -> Result<Package, SourceError> {
-    let receipt = host
-        .read_optional(dir.join("uv-receipt.toml"))?
-        .and_then(|text| toml::from_str::<Receipt>(&text).ok());
-    let normalized = normalize_name(dir_name);
+    let receipt = receipt(host, dir)?;
     let name = receipt
         .as_ref()
-        .and_then(|r| {
-            r.tool
-                .requirements
-                .iter()
-                .find(|req| normalize_name(req.name()) == normalized)
-                .or(r.tool.requirements.first())
-        })
+        .and_then(|r| main_requirement(r, dir_name))
         .map_or(dir_name, Requirement::name);
     let mut package = Package::new(ID, dir_name, name, Scope::User);
     package.version = installed_version(host, dir, &normalize_name(name))?;
@@ -169,7 +289,7 @@ fn installed_version(host: &Host, venv: &Path, normalized: &str) -> Result<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use housekeeper_core::testing::{FakeRunner, Fixture};
+    use housekeeper_core::testing::{FakeRunner, FakeWeb, Fixture};
 
     const TOOLS: &str = "/home/user/.local/share/uv/tools";
 
@@ -294,12 +414,58 @@ implementation = CPython\nuv = 0.11.9\nversion_info = 3.13.13\ninclude-system-si
         let fixture = fixture();
         let host = fixture.host(FakeRunner::new());
         let packages = UvToolSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = UvToolSource.plan(&host, &packages[1]).unwrap();
+        let plan = Remover::plan(&UvToolSource, &host, &packages[1]).unwrap();
         assert_eq!(plan.tier, Tier::PackageManager);
         assert_eq!(
             plan.steps,
             [Step::run(Actor::User, ["uv", "tool", "uninstall", "ruamel-yaml-cmd"])]
         );
         assert!(UvToolSource.remover().is_some());
+    }
+
+    #[test]
+    fn tools_from_pypi_are_checked_there_and_upgraded_within_their_requirement() {
+        let fixture = fixture();
+        // A tool from a Git repository, as `uv tool install git+https://…` records it.
+        fixture
+            .file(
+                &format!("{TOOLS}/rmux/uv-receipt.toml"),
+                "[tool]\nrequirements = [{ name = \"rmux\", git = \"https://github.com/example/rmux\" }]\n",
+            )
+            .dir(&format!(
+                "{TOOLS}/rmux/lib/python3.13/site-packages/rmux-0.1.0.dist-info"
+            ));
+        let web = FakeWeb::new()
+            .respond(
+                "https://pypi.org/pypi/graphifyy/json",
+                "{\"info\": {\"version\": \"0.9.100\"}}",
+            )
+            .respond(
+                "https://pypi.org/pypi/ruamel-yaml-cmd/json",
+                "{\"info\": {\"version\": \"0.6.7\"}}",
+            );
+        let host = fixture.host_with_web(FakeRunner::new(), web);
+        let installed = UvToolSource.inventory(&host, &ScanContext::default()).unwrap();
+        let checked = UvToolSource.check(&host, &installed).unwrap();
+        let found: Vec<_> = checked
+            .updates
+            .iter()
+            .map(|u| (u.id.as_str(), u.installed.as_deref(), u.version.as_str()))
+            .collect();
+        assert_eq!(found, [("ruamel-yaml-cmd", Some("0.6.5"), "0.6.7")]);
+        assert_eq!(
+            checked.warnings,
+            ["rmux comes from https://github.com/example/rmux, not PyPI, so it is not checked"]
+        );
+
+        let plan = Updater::plan(&UvToolSource, &host, &installed, &checked.updates).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::run(Actor::User, ["uv", "tool", "upgrade", "ruamel-yaml-cmd"])]
+        );
+        assert_eq!(
+            plan.cautions,
+            ["uv keeps Ruamel.Yaml.Cmd within `>=0.6`, the requirement it was installed with"]
+        );
     }
 }

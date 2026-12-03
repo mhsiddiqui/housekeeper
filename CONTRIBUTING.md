@@ -70,7 +70,7 @@ installs them again with the libraries they recommend and checks the desktop app
 ```sh
 rustup target add x86_64-unknown-linux-musl   # once
 scripts/build-desktop.sh                       # the desktop app and its AppImage, into dist-desktop/
-scripts/package.sh                             # needs nfpm: https://nfpm.goreleaser.com
+scripts/package.sh                             # needs nfpm (https://nfpm.goreleaser.com) and musl-gcc (musl-tools)
 docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/scripts:/scripts:ro" fedora:latest \
   sh -c 'sh /scripts/test-package.sh /dist && sh /scripts/test-desktop.sh /dist'
 sh scripts/test-appimage.sh dist               # needs xvfb-run

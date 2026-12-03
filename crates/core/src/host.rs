@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 use crate::source::SourceError;
+use crate::web::{HttpsClient, Offline, WebClient};
 
 /// How many symlinks are followed before giving up, as Linux does (`ELOOP`).
 pub(crate) const MAX_LINKS: usize = 40;
@@ -40,17 +41,19 @@ pub struct Host {
     home: PathBuf,
     vars: HashMap<String, String>,
     runner: Arc<dyn CommandRunner>,
+    web: Arc<dyn WebClient>,
 }
 
 impl Host {
-    /// The machine this process runs on, as the current user.
+    /// The machine this process runs on, as the current user, with web access (D61).
     pub fn local() -> Self {
         let vars: HashMap<String, String> = std::env::vars().collect();
         let home = vars.get("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
         let runner = SystemRunner::new(vars.get("PATH").map(String::as_str));
-        Self::new("/", home, vars, Arc::new(runner))
+        Self::new("/", home, vars, Arc::new(runner)).with_web(Arc::new(HttpsClient::new()))
     }
 
+    /// A host without web access; [`Host::with_web`] gives it some.
     pub fn new(
         root: impl Into<PathBuf>,
         home: impl Into<PathBuf>,
@@ -62,7 +65,18 @@ impl Host {
             home: home.into(),
             vars,
             runner,
+            web: Arc::new(Offline),
         }
+    }
+
+    /// This host, looking things up on the web through `web`.
+    pub fn with_web(mut self, web: Arc<dyn WebClient>) -> Self {
+        self.web = web;
+        self
+    }
+
+    pub(crate) fn web(&self) -> &dyn WebClient {
+        self.web.as_ref()
     }
 
     /// The user's home directory (logical path).

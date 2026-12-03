@@ -99,7 +99,7 @@ npm run tauri dev                  # run it; `npm run tauri build -- --no-bundle
 Packages on a real distribution (what CI does for every supported release, x86_64 and aarch64):
 ```sh
 scripts/build-desktop.sh           # the desktop app and its AppImage, into dist-desktop/
-scripts/package.sh                 # needs the musl target and nfpm
+scripts/package.sh                 # needs the musl target, musl-gcc (musl-tools) and nfpm
 docker run --rm -v "$PWD:/w:ro" -w /w fedora:latest sh -c 'sh scripts/test-package.sh dist && sh scripts/test-desktop.sh dist'
 sh scripts/test-appimage.sh dist   # needs xvfb-run
 docker run --rm -v "$PWD:/w" -w /w archlinux:latest sh -c 'pacman -Syu --noconfirm --needed base-devel git rust nodejs npm webkit2gtk-4.1 gtk3 polkit sudo && sh scripts/test-aur.sh'

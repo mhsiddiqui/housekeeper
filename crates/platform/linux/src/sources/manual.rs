@@ -6,13 +6,15 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use housekeeper_core::{
-    Availability, Entry, FileInstaller, FilePackage, FileType, Host, InstallFile, InstallPlan, InstallReason, Package,
-    PackageKind, RemovalPlan, Remover, ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind,
+    Availability, Checked, Entry, FileInstaller, FilePackage, FileType, Host, InstallFile, InstallPlan, InstallReason,
+    Package, PackageKind, RemovalPlan, Remover, ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind,
+    Update, UpdatePlan, Updater,
 };
 
 use crate::files::{is_appimage, is_appimage_head, looks_like_version, resolve_symlinks, scope_of};
 use crate::formats::{elf_machine, is_compressed, is_tar, nothing_inside};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
+use crate::published::Lookups;
 use crate::recipe::{Recipe, recipes};
 
 pub const ID: SourceId = SourceId::new("manual");
@@ -218,6 +220,57 @@ impl Source for ManualSource {
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         Some(self)
     }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        Some(self)
+    }
+}
+
+/// Script-installed tools whose recipe says how they update themselves (D61): the version the tool reports, against
+/// the one its project publishes; the tool's own updater installs the new one, as the user.
+impl Updater for ManualSource {
+    fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError> {
+        let mut lookups = Lookups::default();
+        for package in installed {
+            let (Some(recipe), Some(root)) = (recipe_of(package), &package.location) else {
+                continue;
+            };
+            if !recipe.updates() {
+                continue;
+            }
+            match recipe.installed_version(host, root) {
+                Ok(Some(version)) => lookups.found(package, &version, recipe.published_version(host)),
+                Ok(None) => lookups.warn(format!("{} did not say which version it is", recipe.title)),
+                Err(error) => lookups.failed(package, error),
+            }
+        }
+        lookups.finish()
+    }
+
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let mut steps = Vec::new();
+        let mut blockers = Vec::new();
+        for update in updates {
+            let package = installed.iter().find(|package| package.id == update.id);
+            let step = package.and_then(|package| {
+                let root = package.location.as_ref()?;
+                recipe_of(package)?.update_step(host, root)
+            });
+            match step {
+                Some(step) => steps.push(step),
+                None => blockers.push(format!("nothing says how {} updates itself", update.name)),
+            }
+        }
+        let mut plan = UpdatePlan::new(updates, steps);
+        plan.blockers = blockers;
+        Ok(plan)
+    }
+}
+
+/// The recipe of a script-installed tool.
+fn recipe_of(package: &Package) -> Option<&'static Recipe> {
+    let key = package.id.strip_prefix(INSTALLER_PREFIX)?;
+    recipes().iter().flatten().find(|recipe| recipe.key == key)
 }
 
 /// Archives, scripts and installer programs are not installed (plan 5.4, D49): nothing in them records where their
@@ -264,11 +317,7 @@ impl FileInstaller for ManualSource {
 /// Script-installed tools are removed as their recipe says; hand installs have nothing recording how.
 impl Remover for ManualSource {
     fn plan(&self, host: &Host, package: &Package) -> Result<RemovalPlan, SourceError> {
-        let recipe = package
-            .id
-            .strip_prefix(INSTALLER_PREFIX)
-            .and_then(|key| recipes().iter().flatten().find(|recipe| recipe.key == key));
-        Ok(match (recipe, &package.location) {
+        Ok(match (recipe_of(package), &package.location) {
             (Some(recipe), Some(root)) => recipe.plan(host, root),
             _ => RemovalPlan::unknown(),
         })
@@ -435,7 +484,7 @@ mod tests {
     use crate::sources::pipx::PipxSource;
     use crate::sources::snap::SnapSource;
     use crate::sources::uv::UvToolSource;
-    use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
+    use housekeeper_core::testing::{FakeRunner, FakeWeb, Fixture, HOME};
     use housekeeper_core::{Actor, Output, Scope, Step, Tier};
     use std::sync::Arc;
 
@@ -733,6 +782,46 @@ if __name__ == \"__main__\":
                 Actor::User,
                 ["/srv/cargo/bin/rustup", "self", "uninstall", "-y"]
             )]
+        );
+    }
+
+    #[test]
+    fn script_installed_tools_are_checked_against_what_their_project_publishes() {
+        let fixture = Fixture::new();
+        fixture.dir(&home(".rustup/toolchains"));
+        fixture.executable("/srv/cargo/bin/rustup", ELF);
+        fixture.executable(&home(".bun/bin/bun"), ELF);
+        let real = |path: &str| fixture.host(FakeRunner::new()).real_path(path).display().to_string();
+        let runner = FakeRunner::new()
+            .respond(
+                &format!("{} --version", real("/srv/cargo/bin/rustup")),
+                "rustup 1.28.2 (e4f3ad6f8 2025-04-28)\n",
+            )
+            .respond(&format!("{} --version", real(&home(".bun/bin/bun"))), "1.4.5\n");
+        let web = FakeWeb::new()
+            .respond(
+                "https://static.rust-lang.org/rustup/release-stable.toml",
+                "schema-version = '1'\nversion = '1.29.3'\n",
+            )
+            .respond(
+                "https://api.github.com/repos/oven-sh/bun/releases/latest",
+                "{\"tag_name\": \"bun-v1.4.5\"}",
+            );
+        let host = fixture
+            .host_with_vars(runner, &[("CARGO_HOME", "/srv/cargo")])
+            .with_web(Arc::new(web));
+        let (packages, _) = scan_with(&host, Vec::new());
+        let checked = ManualSource.check(&host, &packages).unwrap();
+        let found: Vec<_> = checked
+            .updates
+            .iter()
+            .map(|u| (u.id.as_str(), u.installed.as_deref(), u.version.as_str()))
+            .collect();
+        assert_eq!(found, [("installer/rustup", Some("1.28.2"), "1.29.3")]);
+        let plan = Updater::plan(&ManualSource, &host, &packages, &checked.updates).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::run(Actor::User, ["/srv/cargo/bin/rustup", "update"])]
         );
     }
 

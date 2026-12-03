@@ -305,6 +305,15 @@ Debian packages: 166 updates, against repository data from just now.
   and cask data Homebrew fetched last, and says how old that is.
 - **npm** runs `npm outdated --global` with the npm of each Node installation that holds global packages (nvm, fnm,
   the system's, your npm prefix).
+- **uv tools** and **pipx apps** are looked up on PyPI, and **cargo install** crates in crates.io's index, by
+  Housekeeper itself: none of those tools can say what is newer. A package from somewhere else (a Git repository, a
+  folder, another index) or pinned to a version (`pipx pin`, `uv tool install 'x==1.2'`) is not looked up, and the
+  check says so.
+- **Script-installed tools** whose installer Housekeeper knows say their own version, which is compared with the newest
+  their project publishes: rustup, Bun, Deno and Homebrew itself.
+- **Housekeeper's own lookups** use HTTPS only, trust the certificates your system trusts, follow `HTTPS_PROXY`, send
+  no account or cookie, and keep each answer in `~/.cache/housekeeper/web` so an unchanged one is not sent again.
+  GitHub answers 60 lookups an hour without an account; when that is used up, Housekeeper waits until it resets.
 - **Offline**, apt and pacman compare against the copy they fetched last time, or else against the system's own data,
   and say which and how old it is. A source that cannot answer at all is named with the reason; the others still show,
   and so do the other Node installations, Flatpak installations or Homebrew prefixes of a source when one of them
@@ -314,9 +323,10 @@ Each check is kept for `housekeeper updates --last`.
 
 ### Installing updates
 `housekeeper update <name>…` installs the updates you name; `--all` takes every update of the system packages,
-Flatpak, Snap and Homebrew (npm packages only when named). It checks for updates, shows how each would be installed by
-the rules of its package manager and what the package manager says that takes, asks, checks again, and then updates one
-source after another. `--dry-run` stops after showing the plans and changes nothing.
+Flatpak, Snap and Homebrew (npm, uv, pipx, cargo and script-installed tools only when named). It checks for updates,
+shows how each would be installed by the rules of its package manager and what the package manager says that takes,
+asks, checks again, and then updates one source after another. `--dry-run` stops after showing the plans and changes
+nothing.
 
 ```text
 $ housekeeper update --dry-run rsync firefox
@@ -342,6 +352,9 @@ Nothing was changed: this is a dry run.
 - **Fedora Silverblue** and other image-based systems get a new image, used after a restart.
 - **Flatpak**, **Homebrew** and **npm** update as you; system packages and snaps through Housekeeper's root helper,
   which asks for an administrator's password once per source.
+- **uv**, **pipx** and **cargo** update as you with their own command (`uv tool upgrade`, `pipx upgrade`,
+  `cargo install` with the features the crate was built with; cargo builds from source, which takes a while), and
+  script-installed tools with their own updater (`rustup update`, `bun upgrade`, `deno upgrade`, `brew update`).
 - A plan the package manager refuses, or one that would remove a package the system needs, is blocked.
 - **Before installing**, the root helper refreshes the system's repository data and asks the package manager again.
   If the update would now remove a package the plan did not show (or, where the plan showed everything a whole-system
@@ -559,8 +572,9 @@ cargo build --release -p housekeeper-cli
 ```
 
 `scripts/build-desktop.sh` then `scripts/package.sh` build the same packages and AppImage as a release (they need
-the `x86_64-unknown-linux-musl` Rust target, [nfpm](https://nfpm.goreleaser.com), and what the desktop app needs
-below). Running the checks and contributing are described in [CONTRIBUTING.md](CONTRIBUTING.md).
+the `x86_64-unknown-linux-musl` Rust target, the musl C compiler (`musl-tools` on Debian and Ubuntu),
+[nfpm](https://nfpm.goreleaser.com), and what the desktop app needs below). Running the checks and contributing are
+described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 To build only the desktop app you need Rust 1.92 or newer, Node.js 22 and WebKitGTK's development files
 (`sudo apt install libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu):

@@ -179,6 +179,8 @@ pub enum SourceError {
     },
     #[error("unexpected data in {what}: {detail}")]
     Parse { what: String, detail: String },
+    #[error("could not look up {url}: {reason}")]
+    Web { url: String, reason: String },
 }
 
 impl SourceError {
