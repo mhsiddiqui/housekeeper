@@ -6,11 +6,12 @@ use housekeeper_core::history::unix_now;
 use housekeeper_core::text::{parse_human_size, wildcard_match};
 use housekeeper_core::{
     Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, HoldPlan, Holds, Host,
-    InstallFile, InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, RemovalPlan, Remover, ScanContext,
-    Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
+    InstallFile, InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, ReleaseNotes, RemovalPlan, Remover,
+    ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 
 use super::version_line;
+use crate::appstream;
 use crate::files::mtime_token;
 use crate::formats::{field, nothing_inside, path_arg};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
@@ -267,6 +268,38 @@ impl Updater for FlatpakSource {
 
     fn holds(&self) -> Option<&dyn Holds> {
         Some(self)
+    }
+
+    /// The release notes in the AppStream catalog data flatpak keeps for the app's remote, in the app's installation
+    /// (`<installation>/appstream/<remote>/<arch>/active/appstream.xml`, D61): the releases newer than the installed
+    /// version.
+    fn notes(&self, host: &Host, package: &Package, update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        let (Some((installation, flatpak_ref)), Some(remote)) = (package.id.split_once('/'), &package.origin) else {
+            return Ok(None);
+        };
+        let base = match installation {
+            "system" => PathBuf::from(SYSTEM_DIR),
+            "user" => host.data_home().join("flatpak"),
+            // Custom installations keep their catalogs wherever their configuration says.
+            _ => return Ok(None),
+        };
+        let Some(arch) = flatpak_ref.split('/').nth(2) else {
+            return Ok(None);
+        };
+        let catalog = base
+            .join("appstream")
+            .join(remote)
+            .join(arch)
+            .join("active/appstream.xml");
+        let Some(catalog) = host.read_optional(&catalog)? else {
+            return Ok(None);
+        };
+        let app = appstream::Component::Id(&package.name);
+        let notes = appstream::release_notes(&catalog, app, package.version.as_deref(), &update.version);
+        Ok(notes.map(|text| ReleaseNotes {
+            from: format!("{remote}'s catalog data"),
+            text,
+        }))
     }
 }
 
@@ -989,6 +1022,40 @@ org.gnome.Builder\tx86_64\tstable\tsystem\torg.gnome.Platform/x86_64/47
                 Actor::User,
                 ["flatpak", "mask", "--system", "org.gnome.Platform"]
             )]
+        );
+    }
+
+    #[test]
+    fn notes_come_from_the_catalog_data_of_the_apps_remote_in_its_installation() {
+        let fixture = Fixture::new();
+        fixture.file(
+            "/var/lib/flatpak/appstream/flathub/x86_64/active/appstream.xml",
+            crate::appstream::tests::CATALOG,
+        );
+        let host = fixture.host(FakeRunner::new());
+        let app = |installation: &str| {
+            let id = format!("{installation}/app/app.drey.Elastic/x86_64/stable");
+            let mut package = Package::new(ID, id, "app.drey.Elastic", Scope::System);
+            package.version = Some("1.0.2".into());
+            package.origin = Some("flathub".into());
+            package
+        };
+        let system = app("system");
+        let notes = FlatpakSource
+            .notes(&host, &system, &Update::of(&system, "1.0.3"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(notes.from, "flathub's catalog data");
+        assert!(
+            notes.text.starts_with("1.0.3 (2026-04-20)\nMinor fixes"),
+            "{}",
+            notes.text
+        );
+        // The per-user installation keeps its own catalogs, and has none here.
+        let user = app("user");
+        assert_eq!(
+            FlatpakSource.notes(&host, &user, &Update::of(&user, "1.0.3")).unwrap(),
+            None
         );
     }
 }

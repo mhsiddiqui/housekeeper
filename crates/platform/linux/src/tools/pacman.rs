@@ -5,12 +5,13 @@ use std::path::Path;
 use housekeeper_core::text::wildcard_match;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
-    InstallSimulator, LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, RemovalPlan,
-    Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo,
-    VersionChange,
+    InstallSimulator, LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, ReleaseNotes,
+    RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
+    UpgradeTo, VersionChange,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
+use crate::appstream::{self, upstream_version};
 use crate::formats::path_arg;
 use crate::lock::{self, LockFile};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -122,7 +123,24 @@ impl Updater for Pacman {
     fn holds(&self) -> Option<&dyn Holds> {
         Some(self)
     }
+
+    /// The release notes in Arch's AppStream catalog (`/usr/share/swcatalog/xml`, from `archlinux-appstream-data`)
+    /// of the app the package ships (D61). Packages that ship no app, and systems without the catalog, have none.
+    fn notes(&self, host: &Host, package: &Package, update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        let catalogs = appstream::catalogs_in(host, Path::new(CATALOGS))?;
+        let installed = package.version.as_deref().map(upstream_version);
+        let available = upstream_version(&update.version);
+        Ok(
+            appstream::catalog_notes(host, &catalogs, &package.name, installed, available)?.map(|text| ReleaseNotes {
+                from: "Arch's AppStream catalog".to_string(),
+                text,
+            }),
+        )
+    }
 }
+
+/// Where `archlinux-appstream-data` puts the catalogs of Arch's repositories.
+const CATALOGS: &str = "/usr/share/swcatalog/xml";
 
 /// pacman's configuration, whose `IgnorePkg` lines name the packages `pacman -Syu` leaves alone.
 const PACMAN_CONF: &str = "/etc/pacman.conf";
@@ -669,5 +687,38 @@ mod tests {
                 .blockers
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn notes_come_from_the_appstream_catalog_of_the_app_the_package_ships() {
+        // The shape of `archlinux-appstream-data`'s `extra.xml.gz`, unpacked.
+        let catalog = "<components>\n<component type=\"desktop-application\">\n\
+            <id>org.gnome.Calculator</id>\n<pkgname>gnome-calculator</pkgname>\n<releases>\n\
+            <release type=\"stable\" version=\"51.1\" timestamp=\"1791590400\">\n\
+            <description><ul><li>Updated translations</li></ul></description>\n</release>\n\
+            <release type=\"stable\" version=\"51.0\" timestamp=\"1789084800\"/>\n\
+            </releases>\n</component>\n</components>\n";
+        let fixture = Fixture::new();
+        fixture.file("/usr/share/swcatalog/xml/extra.xml.gz", "");
+        let extra = fixture
+            .host(FakeRunner::new())
+            .real_path("/usr/share/swcatalog/xml/extra.xml.gz");
+        let runner = FakeRunner::new().respond(&format!("gzip -dc {}", extra.display()), catalog);
+        let host = fixture.host(runner);
+        let mut calculator = Package::new(
+            SourceId::new("pacman"),
+            "gnome-calculator",
+            "gnome-calculator",
+            Scope::System,
+        );
+        calculator.version = Some("51.0-1".into());
+        let notes = Pacman
+            .notes(&host, &calculator, &Update::of(&calculator, "51.1-1"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(notes.text, "51.1 (2026-10-10)\n- Updated translations");
+        // A package that ships no app.
+        let zlib = Package::new(SourceId::new("pacman"), "zlib", "zlib", Scope::System);
+        assert_eq!(Pacman.notes(&host, &zlib, &Update::of(&zlib, "1.3.2-1")).unwrap(), None);
     }
 }

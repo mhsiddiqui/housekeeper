@@ -1,10 +1,11 @@
-//! `housekeeper updates`: what can be updated, from every source that can tell (D57); and `housekeeper update`: how
-//! chosen updates would be installed (D58), before installing them (D59).
+//! `housekeeper updates`: what can be updated, from every source that can tell (D57); `housekeeper update`: how
+//! chosen updates would be installed (D58), before installing them (D59); and `housekeeper notes`: what is new in one
+//! (D61).
 
 use std::io::{self, Write};
 
 use housekeeper_core::history::unix_now;
-use housekeeper_core::{CheckStatus, UpdateCheck, UpdatePlan, UpdateReview, VersionChange};
+use housekeeper_core::{CheckStatus, NotesLookup, Update, UpdateCheck, UpdatePlan, UpdateReview, VersionChange};
 
 use crate::count;
 use crate::inspect::some;
@@ -127,6 +128,49 @@ pub fn render_plans(
         writeln!(out, "Nothing was changed: this is a dry run.")?;
     }
     Ok(())
+}
+
+/// The update `query` named and its release notes on `out`; on `err`, why there are none, which updates the query
+/// names, or that none has that name.
+pub fn render_notes(found: &NotesLookup, query: &str, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+    match found {
+        NotesLookup::Update { update, notes, error } => {
+            writeln!(out, "{}", heading(update))?;
+            match (notes, error) {
+                (Some(notes), _) => writeln!(out, "From {}:\n\n{}", notes.from, notes.text)?,
+                (None, Some(error)) => writeln!(err, "housekeeper: could not read what is new: {error}")?,
+                (None, None) => writeln!(
+                    err,
+                    "housekeeper: no release notes for this update where {} keeps them.",
+                    update.source
+                )?,
+            }
+        }
+        NotesLookup::Several { updates } => {
+            writeln!(
+                err,
+                "housekeeper: \"{query}\" names several updates; name one by `source:id`:"
+            )?;
+            for update in updates {
+                writeln!(err, "  {}:{}  {}", update.source, update.id, heading(update))?;
+            }
+        }
+        NotesLookup::None => writeln!(
+            err,
+            "housekeeper: no update named \"{query}\" in the last check; `housekeeper updates` checks again."
+        )?,
+    }
+    Ok(())
+}
+
+/// `name installed → available (source)`.
+fn heading(update: &Update) -> String {
+    let installed = update
+        .installed
+        .as_deref()
+        .map(|v| format!("{v} → "))
+        .unwrap_or_default();
+    format!("{} {installed}{} ({})", update.name, update.version, update.source)
 }
 
 /// The steps, then what the package manager says, then whether a restart is needed, what to know and what blocks it.

@@ -31,6 +31,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   `brew pin`), so every updater respects it. `housekeeper show` says whether and how an item is held, including holds
   made outside Housekeeper; `update --all` leaves held items out, and naming one to `update` is refused until it is
   released. On Arch, `IgnorePkg` in `pacman.conf` is shown but not changed.
+- `housekeeper notes <name>` shows what is new in an update, as plain text, from where its package manager keeps it:
+  apt's changelog (only the entries newer than the installed version), dnf's advisories, the release notes in a
+  Flatpak remote's catalog, and on Arch and openSUSE the release notes in the distribution's AppStream catalog for
+  packages that ship an app.
 
 ## 0.4.3 (2026-12-02)
 

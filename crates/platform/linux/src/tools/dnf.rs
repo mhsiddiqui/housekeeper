@@ -7,8 +7,8 @@ use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
     InstallSimulator, LockHolder, Package, PackageHold, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade,
-    RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
-    UpgradeTo, VersionChange,
+    ReleaseNotes, RemovalPlan, Remover, Simulation, Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation,
+    Updater, UpgradeTo, VersionChange,
 };
 
 use super::{
@@ -137,6 +137,51 @@ impl Updater for Dnf {
     fn holds(&self) -> Option<&dyn Holds> {
         Some(self)
     }
+
+    /// The repositories' advisories for the package's available update (`dnf advisory info --contains-pkgs` on
+    /// dnf5, `dnf updateinfo info` on dnf4), without the advisories' package lists (D61). Many repositories, and every
+    /// third-party one, publish none.
+    fn notes(&self, host: &Host, package: &Package, _: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        let (cmd, from) = if host.exists("/usr/bin/dnf5") {
+            let cmd = Cmd::new("dnf").args(["--quiet", "advisory", "info"]);
+            (
+                cmd.arg(format!("--contains-pkgs={}", package.name)),
+                "`dnf advisory info`",
+            )
+        } else {
+            let cmd = Cmd::new("dnf").args(["--quiet", "updateinfo", "info", package.name.as_str()]);
+            (cmd, "`dnf updateinfo info`")
+        };
+        let advisories = without_package_lists(&host.run_ok(&cmd.timeout(CHECK_TIMEOUT))?);
+        Ok((!advisories.is_empty()).then(|| ReleaseNotes {
+            from: from.to_string(),
+            text: advisories,
+        }))
+    }
+}
+
+/// dnf's advisory text without what comes before the first advisory (repository loading) and without the
+/// `Collection` lists, which name every build of every package in the advisory, for every architecture.
+fn without_package_lists(info: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut started = false;
+    let mut in_collection = false;
+    for line in info.lines() {
+        // dnf4 opens each advisory with a line of `=`, dnf5 with its `Name`.
+        started = started || line.starts_with("====") || line.starts_with("Name ");
+        if line.starts_with("Collection") {
+            in_collection = true;
+            continue;
+        }
+        if in_collection && line.starts_with(char::is_whitespace) {
+            continue;
+        }
+        in_collection = false;
+        if started {
+            kept.push(line);
+        }
+    }
+    kept.join("\n").trim().to_string()
 }
 
 /// dnf5's version locks (`dnf versionlock`, built in).
@@ -700,5 +745,46 @@ Operation aborted.
                 vec!["dnf".into(), "versionlock".into(), "add".into(), "vim-enhanced".into()]
             )]
         );
+    }
+
+    #[test]
+    fn notes_are_the_advisories_without_their_package_lists() {
+        // dnf5 on Fedora 45, `--quiet`: the advisory, then every build it covers.
+        let dnf5 = "Name        : FEDORA-2026-f2ecc7c470\n\
+            Title       : curl-8.21.0-9.fc45\n\
+            Type        : security\n\
+            Description : - multi: adjust the cleanup order in multi_done (CVE-2026-92392)\n\
+            Collection  : \n\
+            \x20 Packages  : curl-8.21.0-9.fc45.src\n\
+            \x20           : curl-8.21.0-9.fc45.x86_64\n";
+        let fixture = Fixture::new();
+        fixture.file("/usr/bin/dnf5", "");
+        let host = fixture.host(FakeRunner::new().respond("dnf --quiet advisory info --contains-pkgs=curl", dnf5));
+        let curl = Package::new(SourceId::new("rpm"), "curl", "curl", Scope::System);
+        let notes = Dnf
+            .notes(&host, &curl, &Update::of(&curl, "8.21.0-9.fc45"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(notes.from, "`dnf advisory info`");
+        assert!(notes.text.ends_with("(CVE-2026-92392)"), "{}", notes.text);
+
+        // dnf4 on AlmaLinux 9 prints the repositories it loads first.
+        let dnf4 = "AlmaLinux 9 - BaseOS  532 kB/s |  11 MB     00:21\n\
+            ===============================================================================\n\
+            \x20 Important: expat security update\n\
+            ===============================================================================\n\
+            \x20 Update ID: ALSA-2026:100679\n";
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new().respond("dnf --quiet updateinfo info expat", dnf4));
+        let expat = Package::new(SourceId::new("rpm"), "expat", "expat", Scope::System);
+        let notes = Dnf
+            .notes(&host, &expat, &Update::of(&expat, "2.5.0-6"))
+            .unwrap()
+            .unwrap();
+        assert!(notes.text.starts_with("====="), "{}", notes.text);
+        assert!(notes.text.ends_with("ALSA-2026:100679"), "{}", notes.text);
+        // A package without advisories.
+        let host = fixture.host(FakeRunner::new().respond("dnf --quiet updateinfo info expat", ""));
+        assert_eq!(Dnf.notes(&host, &expat, &Update::of(&expat, "2.5.0-6")).unwrap(), None);
     }
 }
