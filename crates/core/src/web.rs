@@ -134,12 +134,14 @@ impl WebClient for HttpsClient {
             .iter()
             .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
             .collect();
+        // Text answers are UTF-8; the start of a binary one (a `.zsync` file's header) is read as text, lossily.
         let body = response
             .body_mut()
             .with_config()
             .limit(BODY_LIMIT)
-            .read_to_string()
+            .read_to_vec()
             .map_err(|e| e.to_string())?;
+        let body = String::from_utf8_lossy(&body).into_owned();
         Ok(WebResponse { status, headers, body })
     }
 }
@@ -167,6 +169,16 @@ impl Host {
     /// limit is used up (`429`, or `403` with `x-ratelimit-remaining: 0`, as GitHub answers) is not asked again until
     /// the time it gives.
     pub fn fetch(&self, url: &str) -> Result<Fetched, SourceError> {
+        self.fetch_with(url, None)
+    }
+
+    /// The first `bytes` bytes of `url`, asked for with a `Range` header (a whole answer is cut), and kept like
+    /// [`Host::fetch`] keeps answers: for the header of a large file, such as a `.zsync` file's.
+    pub fn fetch_start(&self, url: &str, bytes: u64) -> Result<Fetched, SourceError> {
+        self.fetch_with(url, Some(bytes))
+    }
+
+    fn fetch_with(&self, url: &str, start: Option<u64>) -> Result<Fetched, SourceError> {
         let failed = |reason: String| SourceError::Web {
             url: url.to_string(),
             reason,
@@ -183,15 +195,22 @@ impl Host {
                 return Err(failed(limit_reached(site, until)));
             }
         }
-        let cache_file = web_dir(self).join(format!("{}.json", hash(url)));
+        let key = match start {
+            Some(bytes) => format!("{url}#bytes=0-{}", bytes.saturating_sub(1)),
+            None => url.to_string(),
+        };
+        let cache_file = web_dir(self).join(format!("{}.json", hash(&key)));
         let cached = self
             .read_optional(&cache_file)?
             .and_then(|text| serde_json::from_str::<Cached>(&text).ok())
-            .filter(|cached| cached.url == url);
-        let headers: Vec<(&str, String)> = cached
+            .filter(|cached| cached.url == key);
+        let mut headers: Vec<(&str, String)> = cached
             .iter()
             .map(|cached| ("if-none-match", cached.etag.clone()))
             .collect();
+        if let Some(bytes) = start {
+            headers.push(("range", format!("bytes=0-{}", bytes.saturating_sub(1))));
+        }
         let response = self.web().get(url, &headers).map_err(failed)?;
         if let Some(until) = limit_until(&response) {
             self.write_atomic(&limit_file, until.to_string().as_bytes())?;
@@ -201,17 +220,25 @@ impl Host {
         }
         match (response.status, cached) {
             (304, Some(cached)) => Ok(Fetched::Found(cached.body)),
-            (200, _) => {
+            (200 | 206, _) => {
+                let mut body = response.body.clone();
+                if let Some(bytes) = start.and_then(|bytes| usize::try_from(bytes).ok()) {
+                    let mut end = bytes.min(body.len());
+                    while !body.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    body.truncate(end);
+                }
                 if let Some(etag) = response.header("etag") {
                     let entry = Cached {
-                        url: url.to_string(),
+                        url: key,
                         etag: etag.to_string(),
-                        body: response.body.clone(),
+                        body: body.clone(),
                     };
                     let json = serde_json::to_vec(&entry).map_err(|e| failed(e.to_string()))?;
                     self.write_atomic(&cache_file, &json)?;
                 }
-                Ok(Fetched::Found(response.body))
+                Ok(Fetched::Found(body))
             }
             (404 | 410, _) => Ok(Fetched::Missing),
             (status, _) => Err(failed(format!("the site answered HTTP {status}"))),
@@ -299,6 +326,19 @@ mod tests {
             Fetched::Missing
         );
         assert!(host.fetch("http://pypi.org/pypi/black/json").is_err());
+    }
+
+    #[test]
+    fn the_start_of_a_file_is_asked_for_with_a_range_and_cut_when_the_whole_comes() {
+        let fixture = Fixture::new();
+        let url = "https://example.org/App.AppImage.zsync";
+        let web = Arc::new(FakeWeb::new().respond(url, "zsync: 0.6.2\nSHA-1: abc\n\nblocks"));
+        let host = fixture.host(FakeRunner::new()).with_web(web.clone());
+        assert_eq!(
+            host.fetch_start(url, 24).unwrap(),
+            Fetched::Found("zsync: 0.6.2\nSHA-1: abc\n".into())
+        );
+        assert_eq!(web.calls(), [format!("{url} range=bytes=0-23")]);
     }
 
     #[test]

@@ -49,6 +49,12 @@ pub trait Updater: Send + Sync {
         None
     }
 
+    /// Whether its check uses an update source the user sets for a package ([`crate::update_source`], D61): for apps
+    /// from downloaded files, which may say nowhere where their newer releases are.
+    fn takes_update_source(&self) -> bool {
+        false
+    }
+
     /// What is new in `update` of `package` (one of the source's), from where the source keeps it (D61), as text;
     /// `Ok(None)` when it keeps none. May reach the network the way the tool does (`apt-get changelog`).
     fn notes(&self, _host: &Host, _package: &Package, _update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {

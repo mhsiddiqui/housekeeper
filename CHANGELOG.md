@@ -39,6 +39,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   up in crates.io's index) and the script-installed rustup, Bun, Deno and Homebrew (against the version their project
   publishes). Housekeeper makes these lookups itself, over HTTPS only, with the certificates your system trusts, and
   keeps the answers in `~/.cache/housekeeper/web`. They update with their own commands, as you, and only when named.
+- `housekeeper updates` finds new builds of AppImages that carry update information (a `.zsync` file, or one in a
+  GitHub release), the way AppImageUpdate does: a build whose checksum differs from yours. For an AppImage that says
+  nowhere, `housekeeper update-source <name> --github owner/name` names the GitHub repository that publishes it.
+  Installing the new build is still yours to do; the plan says where it is.
 
 ## 0.4.3 (2026-12-02)
 
