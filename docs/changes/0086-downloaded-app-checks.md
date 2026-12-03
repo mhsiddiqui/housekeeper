@@ -1,9 +1,9 @@
 # 0086: Find updates of AppImages, and let the user name where they are published
 
 - **Date:** 2026-12-03
-- **Branch / PR:** `feat/downloaded-app-checks`, #N
+- **Branch / PR:** `feat/downloaded-app-checks`, #76
 - **Plan chunks:** 7.8 (see [plan](../planning/plan.md))
-- **Commits:** short hashes, oldest first (fill in before merging)
+- **Commits:** `4e7fb27`, and the commit list
 
 ## What changed
 `housekeeper updates` now checks AppImages (D61). An AppImage is looked up where its own update information says
