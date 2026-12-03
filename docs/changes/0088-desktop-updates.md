@@ -1,9 +1,9 @@
 # 0088: Updates and holds in the desktop app
 
 - **Date:** 2026-12-04
-- **Branch / PR:** `feat/desktop-updates`, #N
+- **Branch / PR:** `feat/desktop-updates`, #78
 - **Plan chunks:** 7.10 (see [plan](../planning/plan.md))
-- **Commits:** `hash`, and the commit list
+- **Commits:** `d5fce67`, and the commit list
 
 ## What changed
 The desktop app gets an Updates view, holds in an item's details, and the install of new AppImage builds from
