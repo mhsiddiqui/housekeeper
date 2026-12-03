@@ -12,10 +12,11 @@ use crate::inventory::Housekeeper;
 use crate::leftovers::LeftoverKind;
 use crate::model::{Availability, Launcher, Metainfo, Package, Scope, SourceId, SourceInfo, SourceKind, SystemInfo};
 use crate::platform::Platform;
-use crate::remove::{RemovalPlan, Remover, Simulation, Simulator};
+use crate::remove::{RemovalPlan, Remover, Simulation, Simulator, Step, UpgradeTo};
 use crate::source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 use crate::testing::{FakeRunner, Fixture, HOME};
-use crate::update::{Checked, Updater};
+use crate::update::{Checked, Update, Updater};
+use crate::update_plan::{UpdatePlan, UpdateSimulation};
 
 /// A source with fixed packages, install folders and package-database files.
 #[derive(Default)]
@@ -49,6 +50,10 @@ pub struct Stub {
     pub updates: Option<Checked>,
     /// Its update check fails.
     pub updates_fail: bool,
+    /// "Update all" takes its updates.
+    pub in_update_all: bool,
+    /// What its update plans' simulation answers; `None` means it cannot simulate.
+    pub update_simulation: Option<UpdateSimulation>,
 }
 
 impl Source for Stub {
@@ -171,6 +176,27 @@ impl Updater for Stub {
             (Some(checked), false) => Ok(checked.clone()),
             _ => Err(SourceError::parse("update check", "garbage")),
         }
+    }
+
+    /// One `stub` step upgrading every update to its version, simulated as `update_simulation` says.
+    fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let packages = updates
+            .iter()
+            .map(|update| UpgradeTo {
+                package: update.name.clone(),
+                version: update.version.clone(),
+            })
+            .collect();
+        let argv = std::iter::once("upgrade".to_string())
+            .chain(updates.iter().map(|update| update.name.clone()))
+            .collect();
+        let mut plan = UpdatePlan::new(updates, vec![Step::upgrade_packages("stub", packages, argv)]);
+        plan.simulation = self.update_simulation.clone();
+        Ok(plan)
+    }
+
+    fn in_update_all(&self) -> bool {
+        self.in_update_all
     }
 }
 

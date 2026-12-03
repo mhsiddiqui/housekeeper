@@ -274,6 +274,11 @@ impl Housekeeper {
                     reason: "the root helper does not move, copy or write files it is told to".into(),
                 }
             }
+            // Updates are planned only (`housekeeper update --dry-run`); the root helper carries them out from plan
+            // chunk 7.4, and no removal, install or icon plan has these steps.
+            (_, Action::UpgradePackages { .. } | Action::UpgradeSystem { .. }) => StepOutcome::Failed {
+                reason: "this version of Housekeeper plans updates but does not carry them out".into(),
+            },
         }
     }
 

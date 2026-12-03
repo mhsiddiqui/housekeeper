@@ -104,6 +104,7 @@ housekeeper remove code                        # remove it that way, after askin
 housekeeper history                            # what Housekeeper changed on this computer
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
+housekeeper update --dry-run --all             # how every update would be installed, and what it takes; changes nothing
 housekeeper inspect ~/Downloads/app.deb        # what a downloaded installer is, and whether it fits this system
 housekeeper install ~/Downloads/app.deb        # install it the way its format intends, after asking
 ```
@@ -305,8 +306,42 @@ Debian packages: 166 updates, against repository data from just now.
   and so do the other Node installations, Flatpak installations or Homebrew prefixes of a source when one of them
   cannot answer.
 
-Each check is kept for `housekeeper updates --last`. Installing updates comes next (see the
-[plan](docs/planning/plan.md)).
+Each check is kept for `housekeeper updates --last`.
+
+### How would they be installed?
+`housekeeper update --dry-run` checks again and shows how the updates you name (or, with `--all`, every update of the
+system packages, Flatpak, Snap and Homebrew; npm packages only when named) would be installed, by the rules of each
+package manager, and what the package manager says that takes. Nothing is installed.
+
+```text
+$ housekeeper update --dry-run rsync firefox
+Debian packages: 1 update
+  NAME   INSTALLED             AVAILABLE                   NOTE
+  rsync  3.4.1+ds1-7ubuntu0.3  3.5.2+ds1-2ubuntu0.26.04.1  security fix
+  as root, by Housekeeper's helper: apt-get install --only-upgrade --yes rsync=3.5.2+ds1-2ubuntu0.26.04.1
+  checked with `apt-get --simulate install --only-upgrade`:
+    updates 1 package: rsync 3.4.1+ds1-7ubuntu0.3 → 3.5.2+ds1-2ubuntu0.26.04.1
+
+Snap: 1 update
+  NAME     INSTALLED  AVAILABLE  NOTE
+  firefox  159.0.1-1  161.0-1
+  as root, by Housekeeper's helper: snap refresh firefox
+
+Nothing was changed: this is a dry run.
+```
+
+- **apt** and **dnf** install each package at the version the check found, by name, so nothing you did not review is
+  removed. apt and dnf5 say as you what else that brings or removes; dnf4 and zypper only tell root, so the plan says
+  that the root helper will ask them first.
+- **Arch** and **openSUSE Tumbleweed** are updated only as a whole: choosing one package plans the whole system's
+  update, and says why. pacman says, against its own copy of the databases, everything that would change.
+- **Fedora Silverblue** and other image-based systems get a new image, used after a restart.
+- **Flatpak**, **Homebrew** and **npm** update as you; snaps through the root helper.
+- A plan the package manager refuses, or one that would remove a package the system needs, is blocked.
+
+The exit status is 0 when every plan could go ahead, 1 when one is blocked, and 2 when there is nothing to update or a
+name has no update. Installing updates comes next (see the [plan](docs/planning/plan.md)); until then `housekeeper
+update` without `--dry-run` explains that and exits with 3.
 
 ### What Housekeeper keeps
 Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in

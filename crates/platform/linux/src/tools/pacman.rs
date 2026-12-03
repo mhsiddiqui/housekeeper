@@ -5,7 +5,7 @@ use std::path::Path;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
     LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
-    SourceError, Update, Updater,
+    SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
@@ -93,6 +93,68 @@ impl Updater for Pacman {
             .collect();
         Ok(checked)
     }
+
+    /// The whole system, whichever packages were chosen: Arch supports no partial upgrades (D58). Simulated as the
+    /// user.
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let argv = command_for(&["pacman", "--sync", "--refresh", "--sysupgrade", "--noconfirm"], &[]);
+        Ok(UpdatePlan::new(updates, vec![Step::upgrade_system("pacman", argv)])
+            .caution(
+                "Arch is updated only as a whole: every package with a newer version is updated, not only the ones \
+                 chosen, because updating some alone is a partial upgrade, which Arch does not support",
+            )
+            .simulated(simulate_upgrade(host, installed)))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
+    }
+}
+
+/// `pacman --sync --sysupgrade --print`, as the user, against the copy of the sync databases the check compared against
+/// (the system's when it has never fetched one): every package the update would install, in pacman's order.
+fn simulate_upgrade(host: &Host, installed: &[Package]) -> Result<UpdateSimulation, SourceError> {
+    let dir = check_dir(host, "pacman");
+    let mut cmd = Cmd::new("pacman").args(["--sync", "--sysupgrade", "--print", "--print-format", "%n %v"]);
+    if host.exists(dir.join("fetched")) {
+        cmd = cmd.args(["--dbpath".to_string(), path_arg(host, &dir.join("db"))]);
+    }
+    let output = host.run(&cmd)?;
+    let by = "`pacman --sync --sysupgrade --print`".to_string();
+    if !output.success() {
+        // A refusal names its reasons on `:: ` lines (`:: unable to satisfy dependency …`, `:: a and b are in
+        // conflict`); an error alone (`could not find database`) means pacman could not be asked.
+        let said = || output.stdout.lines().chain(output.stderr.lines());
+        if output.code == Some(1) && said().any(|line| line.starts_with(":: ")) {
+            return Ok(UpdateSimulation {
+                by,
+                refused: said()
+                    .filter_map(|line| line.strip_prefix(":: ").or_else(|| line.strip_prefix("error: ")))
+                    .map(str::to_string)
+                    .collect(),
+                ..UpdateSimulation::default()
+            });
+        }
+        return Err(SourceError::CommandFailed {
+            command: cmd.to_string(),
+            code: output.code,
+            stderr: output.stderr.trim().to_string(),
+        });
+    }
+    let mut simulation = UpdateSimulation {
+        by,
+        ..UpdateSimulation::default()
+    };
+    for (name, version) in output.stdout.lines().filter_map(|line| line.trim().split_once(' ')) {
+        match installed.iter().find(|package| package.id == name) {
+            Some(package) => simulation.upgrades.push(format!(
+                "{name} {} → {version}",
+                package.version.as_deref().unwrap_or("?")
+            )),
+            None => simulation.installs.push(format!("{name} {version}")),
+        }
+    }
+    Ok(simulation)
 }
 
 /// Refreshes the copy of the sync databases at `db` (logical; `db_arg` is its real path), which sees what is installed
@@ -340,6 +402,87 @@ mod tests {
                 "could not fetch the repository data (fakeroot is not installed); compared against the system's, \
                  as root last fetched it"
             ]
+        );
+    }
+
+    #[test]
+    fn one_chosen_package_is_planned_as_the_whole_system_with_what_it_brings() {
+        let fixture = Fixture::new();
+        let runner = FakeRunner::new().respond(
+            "pacman --sync --sysupgrade --print --print-format %n %v",
+            "coreutils 9.12-3\ncryptsetup 2.8.9-1\nnewdep 1.0-1\n",
+        );
+        let mut coreutils = package("coreutils");
+        coreutils.version = Some("9.12-2".into());
+        let mut cryptsetup = package("cryptsetup");
+        cryptsetup.version = Some("2.8.8-1".into());
+        let chosen = [Update::of(&coreutils, "9.12-3")];
+        let plan = Updater::plan(&Pacman, &fixture.host(runner), &[coreutils, cryptsetup], &chosen).unwrap();
+
+        assert_eq!(
+            plan.steps,
+            [Step::upgrade_system(
+                "pacman",
+                ["pacman", "--sync", "--refresh", "--sysupgrade", "--noconfirm"]
+                    .map(String::from)
+                    .to_vec()
+            )]
+        );
+        assert_eq!(plan.cautions.len(), 1, "says why everything is updated");
+        let simulation = plan.simulation.unwrap();
+        assert_eq!(
+            simulation.upgrades,
+            ["coreutils 9.12-2 → 9.12-3", "cryptsetup 2.8.8-1 → 2.8.9-1"]
+        );
+        assert_eq!(simulation.installs, ["newdep 1.0-1"]);
+    }
+
+    #[test]
+    fn a_dependency_pacman_cannot_satisfy_blocks_and_a_missing_database_is_only_a_caution() {
+        let print = "pacman --sync --sysupgrade --print --print-format %n %v";
+        let refusing = FakeRunner::new().respond_with(
+            print,
+            Output {
+                code: Some(1),
+                stdout: String::new(),
+                // pacman's layout, written for the test.
+                stderr: "error: failed to prepare transaction (could not satisfy dependencies)\n:: unable to satisfy \
+                         dependency 'libfoo.so=2-64' required by bar\n"
+                    .into(),
+            },
+        );
+        let update = Update::of(&package("bar"), "2-1");
+        let refused = Updater::plan(
+            &Pacman,
+            &Fixture::new().host(refusing),
+            &[],
+            std::slice::from_ref(&update),
+        );
+        assert_eq!(
+            refused.unwrap().simulation.unwrap().refused,
+            [
+                "failed to prepare transaction (could not satisfy dependencies)",
+                "unable to satisfy dependency 'libfoo.so=2-64' required by bar"
+            ]
+        );
+
+        // What pacman said in an Arch container when it could not be asked.
+        let failing = FakeRunner::new().respond_with(
+            print,
+            Output {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "error: failed to prepare transaction (could not find database)\n".into(),
+            },
+        );
+        let plan = Updater::plan(&Pacman, &Fixture::new().host(failing), &[], &[update]).unwrap();
+        assert!(plan.simulation.is_none());
+        assert!(
+            plan.cautions
+                .iter()
+                .any(|caution| caution.contains("could not find database")),
+            "{:?}",
+            plan.cautions
         );
     }
 

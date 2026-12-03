@@ -1,0 +1,334 @@
+//! Update plans (decision D58): how chosen updates would be installed, by the rules of each source's tool, so they can
+//! be reviewed before anything changes. A plan only describes; nothing here installs anything.
+
+use serde::{Deserialize, Serialize};
+
+use crate::inventory::Housekeeper;
+use crate::model::{Package, SourceInfo};
+use crate::remove::Step;
+use crate::source::{ScanContext, SourceError};
+use crate::update::{Update, UpdateCheck};
+
+/// How one source's chosen updates would be installed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePlan {
+    /// The updates the plan was made for.
+    pub updates: Vec<Update>,
+    /// What would be done, in order.
+    pub steps: Vec<Step>,
+    /// Why the plan must not be carried out (the package manager refuses, it would remove a protected package).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blockers: Vec<String>,
+    /// What to know before going ahead (Arch updates the whole system, the tool simulates only as root).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cautions: Vec<String>,
+    /// The change takes effect only after the computer restarts (image-based systems).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart: bool,
+    /// What the package manager says the update takes; `None` when it was not asked or could not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation: Option<UpdateSimulation>,
+}
+
+impl UpdatePlan {
+    pub fn new(updates: &[Update], steps: Vec<Step>) -> Self {
+        Self {
+            updates: updates.to_vec(),
+            steps,
+            blockers: Vec::new(),
+            cautions: Vec::new(),
+            restart: false,
+            simulation: None,
+        }
+    }
+
+    pub fn caution(mut self, caution: impl Into<String>) -> Self {
+        self.cautions.push(caution.into());
+        self
+    }
+
+    pub fn needs_restart(mut self) -> Self {
+        self.restart = true;
+        self
+    }
+
+    /// The plan with what its tool said the update takes, or, when the tool could not be asked, a caution saying why.
+    pub fn simulated(mut self, simulation: Result<UpdateSimulation, SourceError>) -> Self {
+        match simulation {
+            Ok(simulation) => self.simulation = Some(simulation),
+            Err(error) => self.cautions.push(format!(
+                "the package manager could not be asked what the update takes: {}",
+                error.reason()
+            )),
+        }
+        self
+    }
+}
+
+/// What an update would take, as the package manager tells.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSimulation {
+    /// Who answered, for people: "`apt-get --simulate install --only-upgrade`".
+    pub by: String,
+    /// Installed packages that would be updated: `name installed → new`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upgrades: Vec<String>,
+    /// Packages that would be newly installed with them: `name version`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub installs: Vec<String>,
+    /// The `Package::id`s of the source's packages that would be removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removes: Vec<String>,
+    /// Why the package manager would refuse, in its words; empty when it would go ahead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
+}
+
+/// Which updates to plan.
+pub enum UpdateChoice<'a> {
+    /// Every update of the sources whose tools keep holds (`Updater::in_update_all`, D58).
+    All,
+    /// The updates of these items: `source:id`, an id, or a name.
+    Only(&'a [String]),
+}
+
+/// One source's plan, with the source it is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourcePlan {
+    #[serde(flatten)]
+    pub info: SourceInfo,
+    pub plan: UpdatePlan,
+}
+
+/// Updates planned for review, from a fresh check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateReview {
+    /// The check the plans were made from; it is stored as the last check too.
+    pub check: UpdateCheck,
+    /// In platform order, one per source with chosen updates.
+    pub plans: Vec<SourcePlan>,
+    /// Items asked for that have no update in the check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmatched: Vec<String>,
+    /// Problems that left a source without a plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+impl Housekeeper {
+    /// Checks for updates, then plans the chosen ones, one plan per source, each by its own updater (D58). A plan whose
+    /// simulation says the package manager refuses, or would remove a protected package, is blocked; protection never
+    /// blocks updating a package itself.
+    pub fn plan_updates(&self, choice: &UpdateChoice<'_>) -> UpdateReview {
+        let check = self.check_updates();
+        let all = self.platform.sources();
+        let mut unmatched = Vec::new();
+        let chosen: Vec<&Update> = match choice {
+            UpdateChoice::All => check
+                .updates
+                .iter()
+                .filter(|update| {
+                    all.iter().any(|source| {
+                        source.info().id == update.source && source.updater().is_some_and(|u| u.in_update_all())
+                    })
+                })
+                .collect(),
+            UpdateChoice::Only(queries) => {
+                let mut chosen: Vec<&Update> = Vec::new();
+                for query in *queries {
+                    let found: Vec<&Update> = check.updates.iter().filter(|update| names(update, query)).collect();
+                    if found.is_empty() {
+                        unmatched.push(query.clone());
+                    }
+                    for update in found {
+                        if !chosen.contains(&update) {
+                            chosen.push(update);
+                        }
+                    }
+                }
+                chosen
+            }
+        };
+
+        let mut plans = Vec::new();
+        let mut warnings = Vec::new();
+        for source in all {
+            let info = source.info();
+            let updates: Vec<Update> = chosen
+                .iter()
+                .filter(|update| update.source == info.id)
+                .map(|update| (*update).clone())
+                .collect();
+            let Some(updater) = source.updater().filter(|_| !updates.is_empty()) else {
+                continue;
+            };
+            let context = ScanContext::new(all);
+            let installed = match source.inventory(&self.host, &context) {
+                Ok(installed) => installed,
+                Err(e) => {
+                    warnings.push(format!("could not read {}: {e}", info.label));
+                    continue;
+                }
+            };
+            let mut plan = match updater.plan(&self.host, &installed, &updates) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    warnings.push(format!("could not plan the updates of {}: {e}", info.label));
+                    continue;
+                }
+            };
+            if let Some(simulation) = &plan.simulation {
+                let blockers = blockers(simulation, &installed);
+                plan.blockers.extend(blockers);
+            }
+            plans.push(SourcePlan { info, plan });
+        }
+        UpdateReview {
+            check,
+            plans,
+            unmatched,
+            warnings,
+        }
+    }
+}
+
+/// Whether `query` names `update`: `source:id`, its id, or its name ignoring case.
+fn names(update: &Update, query: &str) -> bool {
+    query == format!("{}:{}", update.source, update.id) || query == update.id || update.name.eq_ignore_ascii_case(query)
+}
+
+/// Why `simulation` blocks its plan: the package manager refuses, or it would remove a protected package of
+/// `installed`.
+fn blockers(simulation: &UpdateSimulation, installed: &[Package]) -> Vec<String> {
+    let refusals = simulation
+        .refused
+        .iter()
+        .map(|refusal| format!("the package manager refuses: {refusal}"));
+    let protected = installed
+        .iter()
+        .filter(|package| simulation.removes.contains(&package.id))
+        .filter_map(|package| {
+            let why = package.protected.as_ref()?;
+            Some(format!(
+                "it would remove {}, which is protected: {why}",
+                package.display_name()
+            ))
+        });
+    refusals.chain(protected).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remove::UpgradeTo;
+    use crate::stub::{Stub, housekeeper, package};
+    use crate::testing::Fixture;
+    use crate::update::Checked;
+
+    fn stub(id: &'static str, names: &[&str], all: bool, simulation: Option<UpdateSimulation>) -> Stub {
+        let packages: Vec<Package> = names
+            .iter()
+            .map(|name| {
+                let mut package = package(id, name, None, &[]);
+                if *name == "libc6" {
+                    package.protected = Some("dpkg marks it Essential".into());
+                }
+                package
+            })
+            .collect();
+        let updates = packages
+            .iter()
+            .filter(|package| package.name != "libc6")
+            .map(|package| Update::of(package, "2.0"))
+            .collect();
+        Stub {
+            id,
+            packages,
+            updates: Some(Checked {
+                updates,
+                ..Checked::default()
+            }),
+            in_update_all: all,
+            update_simulation: simulation,
+            ..Stub::default()
+        }
+    }
+
+    fn planned(review: &UpdateReview) -> Vec<(&str, Vec<&str>)> {
+        review
+            .plans
+            .iter()
+            .map(|p| {
+                let names = p.plan.updates.iter().map(|u| u.name.as_str()).collect();
+                (p.info.id.as_str(), names)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn all_takes_the_sources_that_keep_holds_and_named_items_any_source() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![
+                stub("apt", &["curl", "vim"], true, None),
+                stub("npm", &["typescript"], false, None),
+            ],
+        );
+        let all = hk.plan_updates(&UpdateChoice::All);
+        assert_eq!(planned(&all), [("apt", vec!["curl", "vim"])]);
+
+        let asked = [
+            "typescript".to_string(),
+            "npm:typescript".to_string(),
+            "nothing-here".to_string(),
+        ];
+        let only = hk.plan_updates(&UpdateChoice::Only(&asked));
+        assert_eq!(
+            planned(&only),
+            [("npm", vec!["typescript"])],
+            "an item named twice is planned once"
+        );
+        assert_eq!(only.unmatched, ["nothing-here"]);
+        assert_eq!(only.plans[0].plan.steps.len(), 1);
+    }
+
+    #[test]
+    fn a_simulation_that_removes_a_protected_package_or_is_refused_blocks_the_plan() {
+        let fixture = Fixture::new();
+        let simulation = UpdateSimulation {
+            by: "stub".into(),
+            upgrades: vec!["curl 1.0 → 2.0".into()],
+            removes: vec!["libc6".into()],
+            refused: vec!["held broken packages".into()],
+            ..UpdateSimulation::default()
+        };
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![stub("apt", &["curl", "libc6"], true, Some(simulation.clone()))],
+        );
+        let review = hk.plan_updates(&UpdateChoice::All);
+        let plan = &review.plans[0].plan;
+        assert_eq!(
+            plan.blockers,
+            [
+                "the package manager refuses: held broken packages",
+                "it would remove libc6, which is protected: dpkg marks it Essential",
+            ]
+        );
+        assert_eq!(plan.simulation.as_ref(), Some(&simulation));
+        assert_eq!(
+            plan.steps[0],
+            Step::upgrade_packages(
+                "stub",
+                vec![UpgradeTo {
+                    package: "curl".into(),
+                    version: "2.0".into()
+                }],
+                vec!["upgrade".into(), "curl".into()]
+            )
+        );
+    }
+}

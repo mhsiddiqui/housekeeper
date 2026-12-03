@@ -86,7 +86,7 @@ fn install(plan: &InstallPlan) -> Vec<String> {
 }
 
 /// `3 packages: a, b, c`, naming at most [`SIMULATED_SHOWN`].
-fn some(names: &[String], noun: &str) -> String {
+pub(crate) fn some(names: &[String], noun: &str) -> String {
     let mut shown: Vec<&str> = names.iter().map(String::as_str).take(SIMULATED_SHOWN).collect();
     if names.len() > SIMULATED_SHOWN {
         shown.push("…");

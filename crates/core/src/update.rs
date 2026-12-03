@@ -17,6 +17,7 @@ use crate::host::Host;
 use crate::inventory::Housekeeper;
 use crate::model::{Availability, Package, SourceId, SourceInfo};
 use crate::source::{ScanContext, Source, SourceError};
+use crate::update_plan::UpdatePlan;
 
 /// Version of the JSON document produced from an [`UpdateCheck`]. Bumped on incompatible changes.
 pub const UPDATES_SCHEMA: u32 = 1;
@@ -25,11 +26,22 @@ pub const UPDATES_SCHEMA: u32 = 1;
 /// a hundred megabytes (Fedora's), on a slow line too. It only stops a tool that hangs.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// Ability: tell which of the source's installed packages have updates.
+/// Ability: tell which of the source's installed packages have updates, and how they would be installed.
 pub trait Updater: Send + Sync {
     /// The updates for `installed` (the source's packages, as its inventory lists them), from the repository data the
     /// source's tool can fetch or read as the user. Takes no lock and writes nothing outside Housekeeper's cache.
     fn check(&self, host: &Host, installed: &[Package]) -> Result<Checked, SourceError>;
+
+    /// How `updates` (some or all of this source's, from a check) would be installed, by the rules of the source's
+    /// tool (D58), with what the tool says the update takes when it can tell without root. `installed` is the source's
+    /// inventory. Reads only.
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError>;
+
+    /// Whether `housekeeper update --all` takes this source's updates: its tool keeps holds, so the user can keep a
+    /// package back (D58, D60). Updates of the others are installed only when named.
+    fn in_update_all(&self) -> bool {
+        false
+    }
 }
 
 /// What one source's check found.

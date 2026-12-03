@@ -8,7 +8,8 @@ use std::time::UNIX_EPOCH;
 
 use housekeeper_core::{
     Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan,
-    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, Updater,
+    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan,
+    Updater,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -173,6 +174,44 @@ impl Updater for HomebrewSource {
             data_from,
             warnings,
         })
+    }
+
+    /// `brew upgrade` of the chosen formulae, and `brew upgrade --cask` of the chosen casks, by each prefix's own
+    /// `brew`, as the user (D58). Homebrew installs its newest version, which the check found.
+    fn plan(&self, _: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let mut groups: Vec<((&Path, bool), Vec<String>)> = Vec::new();
+        for update in updates {
+            let Some(key) = installed
+                .iter()
+                .find(|package| package.id == update.id)
+                .and_then(prefix_of)
+            else {
+                return Err(SourceError::parse(
+                    "Homebrew",
+                    format!("{} is not installed in a Homebrew prefix", update.id),
+                ));
+            };
+            match groups.iter_mut().find(|(group, _)| *group == key) {
+                Some((_, names)) => names.push(update.name.clone()),
+                None => groups.push((key, vec![update.name.clone()])),
+            }
+        }
+        let steps = groups
+            .into_iter()
+            .map(|((prefix, cask), names)| {
+                let mut argv = vec![prefix.join("bin/brew").display().to_string(), "upgrade".to_string()];
+                if cask {
+                    argv.push("--cask".to_string());
+                }
+                argv.extend(names);
+                Step::run(Actor::User, argv)
+            })
+            .collect();
+        Ok(UpdatePlan::new(updates, steps))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
     }
 }
 
@@ -492,6 +531,23 @@ mod tests {
             Some(1_796_000_000),
             "when Homebrew last fetched its formula data"
         );
+
+        let plan = Updater::plan(&HomebrewSource, &host, &installed, &checked.updates).unwrap();
+        let commands: Vec<String> = plan
+            .steps
+            .iter()
+            .map(|step| match &step.action {
+                housekeeper_core::Action::Run { argv } => argv.join(" "),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                format!("{PREFIX}/bin/brew upgrade jq gh"),
+                format!("{PREFIX}/bin/brew upgrade --cask font-fira-code"),
+            ]
+        );
     }
 
     #[test]
@@ -583,7 +639,7 @@ mod tests {
             .dir("/opt/brew/Caskroom/font-fira-code/6.2");
         let host = fixture.host_with_vars(FakeRunner::new(), &[("HOMEBREW_PREFIX", "/opt/brew")]);
         let packages = HomebrewSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = |id: &str| HomebrewSource.plan(&host, find(&packages, id)).unwrap();
+        let plan = |id: &str| Remover::plan(&HomebrewSource, &host, find(&packages, id)).unwrap();
         assert_eq!(
             plan("/opt/brew:formula/hello"),
             RemovalPlan::new(

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     Checked, Cmd, Host, InstallFile, InstallPlan, InstallSimulation, Package, PackageInstall, PackageRemoval,
-    RemovalPlan, Simulation, SourceError, Step, Tier,
+    RemovalPlan, Simulation, SourceError, Step, Tier, Update, UpgradeTo,
 };
 
 use crate::files::mtime;
@@ -84,6 +84,19 @@ pub(crate) fn installed_rpm<'a>(installed: &'a [Package], name: &str, arch: &str
 /// `[epoch:]version-release` without its epoch, as dnf and zypper name packages (`curl-8.1-2.fc45.x86_64`).
 pub(crate) fn without_epoch(evr: &str) -> &str {
     evr.split_once(':').map_or(evr, |(_, rest)| rest)
+}
+
+/// An RPM update as dnf and zypper name the package: `name.arch` (the processor from the installed NEVRA, so one of
+/// several installed for different processors), and its new `[epoch:]version-release`.
+pub(crate) fn rpm_upgrade_to(update: &Update) -> UpgradeTo {
+    let package = match update.id.rsplit_once('.') {
+        Some((_, arch)) => format!("{}.{arch}", update.name),
+        None => update.name.clone(),
+    };
+    UpgradeTo {
+        package,
+        version: update.version.clone(),
+    }
 }
 
 /// Removing `package` with `tool`'s command: one step for the root helper (D25), which builds the same command itself.

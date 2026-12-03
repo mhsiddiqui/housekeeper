@@ -7,12 +7,12 @@ use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
     LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
-    SourceError, Update, Updater,
+    SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater,
 };
 
 use super::{
     RPM_LOCKS, command_for, install_command_for, installation, installed_rpm, removal, rpm_install_simulation,
-    rpm_installed, rpm_simulation, without_epoch,
+    rpm_installed, rpm_simulation, rpm_upgrade_to, without_epoch,
 };
 use crate::lock;
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -104,6 +104,99 @@ impl Updater for Dnf {
             .collect();
         Ok(checked)
     }
+
+    /// By `name-[epoch:]version-release.arch` at the version the check found (`dnf upgrade`), so dnf installs what was
+    /// reviewed (D58). dnf5 says as the user what the update takes (`dnf upgrade --assumeno`); dnf4 does so only as
+    /// root, and then the root helper asks it before changing anything (D59).
+    fn plan(&self, host: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let packages: Vec<_> = updates.iter().map(rpm_upgrade_to).collect();
+        let specs: Vec<String> = packages
+            .iter()
+            .map(|to| match to.package.rsplit_once('.') {
+                Some((name, arch)) => format!("{name}-{}.{arch}", to.version),
+                None => format!("{}-{}", to.package, to.version),
+            })
+            .collect();
+        let argv = command_for(&["dnf", "upgrade", "--assumeyes"], &specs);
+        let plan = UpdatePlan::new(updates, vec![Step::upgrade_packages("dnf", packages, argv)]);
+        let cmd = Cmd::new("dnf")
+            .args(["upgrade", "--assumeno"])
+            .args(specs)
+            .timeout(CHECK_TIMEOUT);
+        let output = match host.run(&cmd) {
+            Ok(output) => output,
+            Err(error) => return Ok(plan.simulated(Err(error.into()))),
+        };
+        let said = format!("{}\n{}", output.stdout, output.stderr);
+        if said.contains("superuser privileges") {
+            return Ok(plan.caution(
+                "this dnf works out what else the update takes only as root, so the root helper asks it before \
+                 changing anything and stops if it would remove a package",
+            ));
+        }
+        let simulation = transaction(&said).ok_or_else(|| SourceError::CommandFailed {
+            command: cmd.to_string(),
+            code: output.code,
+            stderr: output.stderr.trim().to_string(),
+        });
+        Ok(plan.simulated(simulation))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
+    }
+}
+
+/// What dnf5's transaction table says: its `Upgrading:` entries with the version each `replacing` line names, the
+/// packages under `Installing…:` and `Removing…:`, or the problems after `Failed to resolve the transaction:`. `None`
+/// when the output has neither (dnf failed otherwise).
+fn transaction(said: &str) -> Option<UpdateSimulation> {
+    let mut simulation = UpdateSimulation {
+        by: "`dnf upgrade --assumeno`".to_string(),
+        ..UpdateSimulation::default()
+    };
+    if let Some((_, problems)) = said.split_once("Failed to resolve the transaction:") {
+        for line in problems.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            match simulation.refused.last_mut() {
+                Some(last) if line.starts_with('-') => {
+                    last.push(' ');
+                    last.push_str(line);
+                }
+                _ => simulation.refused.push(line.to_string()),
+            }
+        }
+        return Some(simulation);
+    }
+    if !said.contains("Transaction Summary:") {
+        return None;
+    }
+    let mut section = "";
+    for line in said.lines() {
+        if !line.starts_with(' ') {
+            section = line.trim_end();
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let evr = |word: &str| word.strip_prefix("0:").unwrap_or(word).to_string();
+        match (section, words.as_slice()) {
+            ("Upgrading:", ["replacing", _, _, old, ..]) => {
+                if let Some(last) = simulation.upgrades.last_mut() {
+                    *last = last.replacen(" ? →", &format!(" {} →", evr(old)), 1);
+                }
+            }
+            ("Upgrading:", [name, _, version, ..]) => {
+                simulation.upgrades.push(format!("{name} ? → {}", evr(version)));
+            }
+            (section, [name, _, version, ..]) if section.starts_with("Installing") => {
+                simulation.installs.push(format!("{name} {}", evr(version)));
+            }
+            (section, [name, arch, version, ..]) if section.starts_with("Removing") => {
+                simulation.removes.push(format!("{name}-{}.{arch}", evr(version)));
+            }
+            _ => {}
+        }
+    }
+    Some(simulation)
 }
 
 /// The newest version of each installed package that has one, `metadata` saying whether dnf refreshes its copy of
@@ -206,7 +299,7 @@ impl Simulator for Dnf {
 mod tests {
     use super::*;
     use housekeeper_core::testing::{FakeRunner, Fixture};
-    use housekeeper_core::{Output, Scope, SourceId};
+    use housekeeper_core::{Action, Output, Scope, SourceId};
 
     fn rpm(name: &str, evr: &str, arch: &str, installed_at: i64) -> Package {
         let mut package = Package::new(
@@ -293,6 +386,99 @@ mod tests {
             [
                 "could not fetch the repository metadata (Error: Failed to download metadata for repo 'baseos'); \
                  compared against dnf's cache"
+            ]
+        );
+    }
+
+    /// `dnf upgrade --assumeno curl-8.21.0-9.fc45.x86_64 dnf5-5.4.8.0-2.fc45.x86_64` as an ordinary user on Fedora 45,
+    /// cut to those two upgrades (it also listed four libraries they need) and the summary counted again.
+    const DNF5_UPGRADE: &str = "\
+Package                          Arch   Version          Repository                            Size
+Upgrading:
+ curl                            x86_64 0:8.21.0-9.fc45  updates                          487.9 KiB
+   replacing curl                x86_64 0:8.21.0-8.fc45  b704409885364945b3d86ac354cb16b4 487.9 KiB
+ dnf5                            x86_64 0:5.4.8.0-2.fc45 updates                            3.7 MiB
+   replacing dnf5                x86_64 0:5.4.6.0-3.fc45 f18332a422324da9b45596b39ceaf28a   3.4 MiB
+Installing weak dependencies:
+ libdnf5-plugin-expired-pgp-keys x86_64 0:5.4.8.0-2.fc45 updates                          101.7 KiB
+
+Transaction Summary:
+ Installing:         1 package
+ Upgrading:          2 packages
+ Replacing:          2 packages
+
+Operation aborted by the user.
+";
+
+    fn curl_and_dnf5() -> [Update; 2] {
+        [
+            Update::of(&rpm("curl", "8.21.0-8.fc45", "x86_64", 10), "8.21.0-9.fc45"),
+            Update::of(&rpm("dnf5", "5.4.6.0-3.fc45", "x86_64", 10), "5.4.8.0-2.fc45"),
+        ]
+    }
+
+    const ASSUMENO: &str = "dnf upgrade --assumeno curl-8.21.0-9.fc45.x86_64 dnf5-5.4.8.0-2.fc45.x86_64";
+
+    #[test]
+    fn dnf5_says_as_the_user_what_the_update_takes() {
+        let runner = FakeRunner::new().respond_with(
+            ASSUMENO,
+            Output {
+                code: Some(1),
+                stdout: DNF5_UPGRADE.into(),
+                stderr: String::new(),
+            },
+        );
+        let plan = Updater::plan(&Dnf, &Fixture::new().host(runner), &[], &curl_and_dnf5()).unwrap();
+        let Action::UpgradePackages { packages, argv, .. } = &plan.steps[0].action else {
+            panic!("{:?}", plan.steps);
+        };
+        assert_eq!(packages[0].package, "curl.x86_64");
+        assert_eq!(
+            argv.join(" "),
+            "dnf upgrade --assumeyes curl-8.21.0-9.fc45.x86_64 dnf5-5.4.8.0-2.fc45.x86_64"
+        );
+        let simulation = plan.simulation.unwrap();
+        assert_eq!(
+            simulation.upgrades,
+            [
+                "curl 8.21.0-8.fc45 → 8.21.0-9.fc45",
+                "dnf5 5.4.6.0-3.fc45 → 5.4.8.0-2.fc45"
+            ]
+        );
+        assert_eq!(simulation.installs, ["libdnf5-plugin-expired-pgp-keys 5.4.8.0-2.fc45"]);
+        assert!(simulation.removes.is_empty() && simulation.refused.is_empty());
+        assert!(plan.cautions.is_empty());
+    }
+
+    #[test]
+    fn dnf4_resolves_only_as_root_so_the_plan_says_the_helper_asks_it() {
+        let runner = FakeRunner::new().respond_with(
+            ASSUMENO,
+            Output {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: "Error: This command has to be run with superuser privileges (under the root user on most \
+                         systems).\n"
+                    .into(),
+            },
+        );
+        let plan = Updater::plan(&Dnf, &Fixture::new().host(runner), &[], &curl_and_dnf5()).unwrap();
+        assert!(plan.simulation.is_none());
+        assert_eq!(plan.cautions.len(), 1, "{:?}", plan.cautions);
+    }
+
+    #[test]
+    fn a_transaction_dnf5_cannot_resolve_is_its_refusal() {
+        // dnf5's layout for a problem, written for the test.
+        let said = "Failed to resolve the transaction:\nProblem: cannot install the best update candidate for package \
+                    foo-1-1.x86_64\n  - nothing provides libbar.so.2 needed by foo-2-1.x86_64\n";
+        let simulation = transaction(said).unwrap();
+        assert_eq!(
+            simulation.refused,
+            [
+                "Problem: cannot install the best update candidate for package foo-1-1.x86_64 - nothing provides \
+                 libbar.so.2 needed by foo-2-1.x86_64"
             ]
         );
     }

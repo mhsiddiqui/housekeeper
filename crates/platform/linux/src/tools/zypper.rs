@@ -2,15 +2,16 @@
 
 use std::path::Path;
 
+use housekeeper_core::text::key_values;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
     LockHolder, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation, Simulator,
-    SourceError, Update, Updater,
+    SourceError, Step, Update, UpdatePlan, Updater,
 };
 
 use super::{
     RPM_LOCKS, command_for, install_command_for, installation, installed_rpm, removal, rpm_install_simulation,
-    rpm_installed, rpm_signed, rpm_simulation,
+    rpm_installed, rpm_signed, rpm_simulation, rpm_upgrade_to,
 };
 use crate::files::mtime;
 use crate::lock::{self, LockFile};
@@ -109,6 +110,40 @@ impl Updater for Zypper {
             warnings: messages("warning"),
         })
     }
+
+    /// openSUSE's rolling releases (Tumbleweed, Slowroll) are updated only as a whole, with `zypper dist-upgrade`;
+    /// the others by name, with `zypper update` (D58). zypper simulates only as root, so the plan has no simulation.
+    fn plan(&self, host: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let as_root = "zypper works out what else the update takes only as root, so the root helper asks it before \
+                       changing anything and stops if it would remove a package";
+        if rolling(host)? {
+            let argv = command_for(&["zypper", "--non-interactive", "dist-upgrade"], &[]);
+            return Ok(UpdatePlan::new(updates, vec![Step::upgrade_system("zypper", argv)])
+                .caution(
+                    "openSUSE Tumbleweed is updated only as a whole (`zypper dist-upgrade`): every package with a \
+                     newer version is updated, not only the ones chosen",
+                )
+                .caution(as_root));
+        }
+        let packages: Vec<_> = updates.iter().map(rpm_upgrade_to).collect();
+        let names: Vec<String> = packages.iter().map(|to| to.package.clone()).collect();
+        let argv = command_for(&["zypper", "--non-interactive", "update"], &names);
+        Ok(UpdatePlan::new(updates, vec![Step::upgrade_packages("zypper", packages, argv)]).caution(as_root))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
+    }
+}
+
+/// Whether this is one of openSUSE's rolling releases, by its `os-release` ID.
+fn rolling(host: &Host) -> Result<bool, SourceError> {
+    let text = match host.read_optional("/etc/os-release")? {
+        Some(text) => text,
+        None => host.read_optional("/usr/lib/os-release")?.unwrap_or_default(),
+    };
+    Ok(key_values(&text)
+        .any(|(key, value)| key == "ID" && matches!(value.as_str(), "opensuse-tumbleweed" | "opensuse-slowroll")))
 }
 
 /// `zypper install` with the file's path, which installs what it requires from the repositories too. zypper refuses a
@@ -200,7 +235,7 @@ impl Simulator for Zypper {
 mod tests {
     use super::*;
     use housekeeper_core::testing::{FakeRunner, Fixture};
-    use housekeeper_core::{Scope, SourceId};
+    use housekeeper_core::{Action, Scope, SourceId};
 
     use crate::files::set_mtime;
 
@@ -267,5 +302,44 @@ by nearly all programs.</description><license/><source url="http://download.open
             checked.warnings,
             ["Repository 'repo-update' is out-of-date. You can run 'zypper refresh' as root to update it."]
         );
+    }
+
+    #[test]
+    fn tumbleweed_is_updated_as_a_whole_and_leap_by_name() {
+        let fixture = Fixture::new();
+        let update = Update::of(&rpm("glibc", "2.44-4.1", "x86_64"), "2.44-5.1");
+        fixture.file(
+            "/etc/os-release",
+            "NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\n",
+        );
+        let tumbleweed = Updater::plan(
+            &Zypper,
+            &fixture.host(FakeRunner::new()),
+            &[],
+            std::slice::from_ref(&update),
+        )
+        .unwrap();
+        assert_eq!(
+            tumbleweed.steps,
+            [Step::upgrade_system(
+                "zypper",
+                ["zypper", "--non-interactive", "dist-upgrade"]
+                    .map(String::from)
+                    .to_vec()
+            )]
+        );
+        assert_eq!(tumbleweed.cautions.len(), 2);
+
+        fixture.file("/etc/os-release", "NAME=\"openSUSE Leap\"\nID=\"opensuse-leap\"\n");
+        let leap = Updater::plan(&Zypper, &fixture.host(FakeRunner::new()), &[], &[update]).unwrap();
+        let Action::UpgradePackages { packages, argv, .. } = &leap.steps[0].action else {
+            panic!("{:?}", leap.steps);
+        };
+        assert_eq!(
+            (packages[0].package.as_str(), packages[0].version.as_str()),
+            ("glibc.x86_64", "2.44-5.1")
+        );
+        assert_eq!(argv.join(" "), "zypper --non-interactive update glibc.x86_64");
+        assert!(leap.simulation.is_none());
     }
 }

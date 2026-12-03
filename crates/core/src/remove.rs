@@ -230,6 +230,38 @@ impl Step {
             },
         }
     }
+
+    /// Updates `packages` to the versions reviewed, through the package tool `tool`, which `argv` runs. Always the root
+    /// helper (D58).
+    pub fn upgrade_packages(tool: &str, packages: Vec<UpgradeTo>, argv: Vec<String>) -> Self {
+        Self {
+            by: Actor::Helper,
+            action: Action::UpgradePackages {
+                tool: tool.to_string(),
+                packages,
+                argv,
+            },
+        }
+    }
+
+    /// Updates the whole system through the package tool `tool`, which `argv` runs. Always the root helper (D58).
+    pub fn upgrade_system(tool: &str, argv: Vec<String>) -> Self {
+        Self {
+            by: Actor::Helper,
+            action: Action::UpgradeSystem {
+                tool: tool.to_string(),
+                argv,
+            },
+        }
+    }
+}
+
+/// One package of an update and the version it was reviewed at (D58).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UpgradeTo {
+    /// The package as the tool names it (`libc6`, `libgcc-s1:i386`, `curl.x86_64`).
+    pub package: String,
+    pub version: String,
 }
 
 /// Who carries out a step (D25).
@@ -260,6 +292,16 @@ pub enum Action {
         packages: Vec<String>,
         argv: Vec<String>,
     },
+    /// Updates packages through the system's package tool to the versions reviewed (D58). The root helper is given
+    /// `tool` and `packages` and builds the command itself; `argv` is that command, for review.
+    UpgradePackages {
+        tool: String,
+        packages: Vec<UpgradeTo>,
+        argv: Vec<String>,
+    },
+    /// Updates the whole system through its package tool (Arch, Tumbleweed, image-based systems, D58). The root helper
+    /// is given `tool` and builds the command itself; `argv` is that command, for review.
+    UpgradeSystem { tool: String, argv: Vec<String> },
     /// Moves a file to another folder of the same file system (an AppImage into `~/Applications`), never replacing
     /// what is there.
     Move { from: PathBuf, to: PathBuf },

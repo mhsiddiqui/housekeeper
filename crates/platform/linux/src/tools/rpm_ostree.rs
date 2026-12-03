@@ -5,7 +5,8 @@ use std::path::Path;
 
 use housekeeper_core::{
     Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallReason, InstallSimulation, InstallSimulator,
-    Package, PackageInstall, PackageRemoval, RemovalPlan, Remover, SourceError, Tier, Update, Updater,
+    Package, PackageInstall, PackageRemoval, RemovalPlan, Remover, SourceError, Step, Tier, Update, UpdatePlan,
+    Updater,
 };
 use serde::Deserialize;
 
@@ -82,6 +83,22 @@ impl Updater for RpmOstree {
             updates,
             ..Checked::default()
         })
+    }
+
+    /// A new deployment of the whole image with the packages layered on it (`rpm-ostree upgrade`), used after a
+    /// restart (D3, D58).
+    fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let argv = command_for(&["rpm-ostree", "upgrade"], &[]);
+        Ok(UpdatePlan::new(updates, vec![Step::upgrade_system("rpm-ostree", argv)])
+            .needs_restart()
+            .caution(
+                "the whole system image is updated, with the packages layered on it, not only the ones chosen; the \
+                 running system stays as it is until the restart, and the image before it can still be started",
+            ))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
     }
 }
 
@@ -246,5 +263,20 @@ mod tests {
         let checked = Updater::check(&RpmOstree, &host, &[]).unwrap();
         assert!(checked.updates.is_empty());
         assert_eq!(checked.warnings.len(), 1, "says that nothing has looked yet");
+    }
+
+    #[test]
+    fn the_image_is_updated_as_a_new_deployment_after_a_restart() {
+        let host = Fixture::new().host(FakeRunner::new());
+        let update = Update::of(&package("glib2", InstallReason::System), "2.86.1-1.fc43");
+        let plan = Updater::plan(&RpmOstree, &host, &[], &[update]).unwrap();
+        assert!(plan.restart);
+        assert_eq!(
+            plan.steps,
+            [Step::upgrade_system(
+                "rpm-ostree",
+                vec!["rpm-ostree".into(), "upgrade".into()]
+            )]
+        );
     }
 }

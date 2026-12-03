@@ -9,7 +9,7 @@ use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile, InstallPlan,
     InstallReason, Package, PackageInstall, PackageKind, PackageRemoval, RemovalPlan, Remover, ScanContext, Scope,
-    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Update, Updater,
+    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Update, UpdatePlan, Updater, UpgradeTo,
 };
 use serde::Deserialize;
 
@@ -171,6 +171,28 @@ impl Updater for SnapSource {
             data_from: Some(unix_now()),
             warnings: Vec::new(),
         })
+    }
+
+    /// `snap refresh` of the chosen snaps by the root helper, since `snap` lets snapd ask for authorisation only on a
+    /// terminal (D54, D58). snapd refreshes each to the newest revision of the channel it tracks.
+    fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let packages: Vec<UpgradeTo> = updates
+            .iter()
+            .map(|update| UpgradeTo {
+                package: update.name.clone(),
+                version: update.version.clone(),
+            })
+            .collect();
+        let names: Vec<String> = packages.iter().map(|to| to.package.clone()).collect();
+        let argv = command_for(&["snap", "refresh"], &names);
+        Ok(UpdatePlan::new(
+            updates,
+            vec![Step::upgrade_packages("snap", packages, argv)],
+        ))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
     }
 }
 
@@ -742,6 +764,31 @@ mod tests {
         let err = Updater::check(&SnapSource, &fixture.host(FakeRunner::new()), &[]).unwrap_err();
         server.join().unwrap();
         assert!(err.to_string().contains("cannot list updates"), "{err}");
+    }
+
+    #[test]
+    fn snaps_are_refreshed_by_the_root_helper() {
+        let installed = scan();
+        let firefox = installed.iter().find(|p| p.id == "firefox").unwrap();
+        let update = Update::of(firefox, "161.0-1");
+        let plan = Updater::plan(
+            &SnapSource,
+            &Fixture::new().host(FakeRunner::new()),
+            &installed,
+            &[update],
+        )
+        .unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::upgrade_packages(
+                "snap",
+                vec![UpgradeTo {
+                    package: "firefox".into(),
+                    version: "161.0-1".into()
+                }],
+                vec!["snap".into(), "refresh".into(), "firefox".into()]
+            )]
+        );
     }
 
     #[test]
