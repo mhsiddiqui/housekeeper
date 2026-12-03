@@ -186,9 +186,11 @@ pub fn step_text(step: &Step) -> String {
         Actor::Helper => "as root, by Housekeeper's helper",
     };
     let what = match &step.action {
-        Action::Run { argv } | Action::RemovePackages { argv, .. } | Action::InstallPackageFile { argv, .. } => {
-            command_line(argv)
-        }
+        Action::Run { argv }
+        | Action::RemovePackages { argv, .. }
+        | Action::InstallPackageFile { argv, .. }
+        | Action::UpgradePackages { argv, .. }
+        | Action::UpgradeSystem { argv, .. } => command_line(argv),
         Action::Trash { path } => format!("move {} to the Trash", path.display()),
         Action::Move { from, to } => format!("move {} to {}", from.display(), to.display()),
         Action::WriteFile { path, .. } => format!("write {}", path.display()),

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan,
-    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, Updater,
+    Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan,
+    Updater,
 };
 use serde_json::Value;
 
@@ -119,6 +120,59 @@ impl Updater for NpmSource {
         checked.data_from = Some(unix_now());
         Ok(checked)
     }
+
+    /// `npm install --global <name>@<version>` at the version the check found, by the npm of each Node installation
+    /// that holds a chosen package, as the user. A package installed for every user needs root, which the helper does
+    /// not lend to npm (D25), so its plan is blocked.
+    fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let mut groups: Vec<(&Path, Vec<String>)> = Vec::new();
+        let mut blockers = Vec::new();
+        for update in updates {
+            let Some(package) = installed.iter().find(|package| package.id == update.id) else {
+                continue;
+            };
+            let Some(prefix) = package.location.as_deref().and_then(install_prefix) else {
+                continue;
+            };
+            if package.scope == Scope::System {
+                blockers.push(format!(
+                    "{} is installed for every user under {}; updating it needs root, which Housekeeper's helper only \
+                     uses for the system's package tool (D25)",
+                    package.name,
+                    prefix.display()
+                ));
+            }
+            let spec = format!("{}@{}", update.name, update.version);
+            match groups.iter_mut().find(|(group, _)| *group == prefix) {
+                Some((_, specs)) => specs.push(spec),
+                None => groups.push((prefix, vec![spec])),
+            }
+        }
+        let steps = groups
+            .into_iter()
+            .map(|(prefix, specs)| {
+                let argv = [npm_of(host, prefix), "install".to_string(), "--global".to_string()]
+                    .into_iter()
+                    .chain(["--prefix".to_string(), prefix.display().to_string()])
+                    .chain(specs);
+                Step::run(Actor::User, argv)
+            })
+            .collect();
+        let mut plan = UpdatePlan::new(updates, steps);
+        plan.blockers = blockers;
+        Ok(plan)
+    }
+}
+
+/// The npm of the Node installation at `prefix`, else the one on the `PATH`, so a command acts on that installation's
+/// `node_modules`.
+fn npm_of(host: &Host, prefix: &Path) -> String {
+    let own_npm = prefix.join("bin/npm");
+    if host.exists(&own_npm) {
+        own_npm.display().to_string()
+    } else {
+        "npm".to_string()
+    }
 }
 
 /// `(name, latest version)` of each package in the Node installation at `prefix` that has a newer one. npm exits 1 when
@@ -179,14 +233,8 @@ impl Remover for NpmSource {
                 prefix.display()
             )));
         }
-        let own_npm = prefix.join("bin/npm");
-        let npm = if host.exists(&own_npm) {
-            own_npm.display().to_string()
-        } else {
-            "npm".to_string()
-        };
         let argv = [
-            npm,
+            npm_of(host, prefix),
             "uninstall".to_string(),
             "--global".to_string(),
             "--prefix".to_string(),
@@ -445,6 +493,38 @@ mod tests {
         assert_eq!(checked.warnings.len(), 1);
         assert!(checked.warnings[0].contains("v24.4.1"), "{:?}", checked.warnings);
         assert!(checked.warnings[0].contains("request to https://registry.npmjs.org/cowsay failed"));
+
+        let plan = Updater::plan(&NpmSource, &host, &installed, &checked.updates).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::run(
+                Actor::User,
+                [
+                    format!("{v22}/bin/npm"),
+                    "install".into(),
+                    "--global".into(),
+                    "--prefix".into(),
+                    v22.clone(),
+                    "cowsay@1.6.0".into()
+                ]
+            )]
+        );
+        assert!(plan.blockers.is_empty());
+    }
+
+    #[test]
+    fn a_package_installed_for_every_user_cannot_be_updated_as_the_user() {
+        let fixture = Fixture::new();
+        fixture.file(
+            "/usr/lib/node_modules/yarn/package.json",
+            manifest("yarn", "1.22.19", r#"{"yarn": "bin/yarn.js"}"#),
+        );
+        let host = fixture.host(FakeRunner::new());
+        let installed = NpmSource.inventory(&host, &ScanContext::default()).unwrap();
+        let update = Update::of(&installed[0], "1.22.22");
+        let plan = Updater::plan(&NpmSource, &host, &installed, &[update]).unwrap();
+        assert_eq!(plan.blockers.len(), 1, "{:?}", plan.blockers);
+        assert!(plan.blockers[0].contains("/usr"));
     }
 
     fn nvm_fixture() -> Fixture {
@@ -638,9 +718,12 @@ mod tests {
         fixture.executable(&format!("{NVM}/v22.18.0/bin/npm"), "");
         let host = fixture.host(FakeRunner::new());
         let packages = NpmSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = NpmSource
-            .plan(&host, find(&packages, "nvm-v22.18.0/@anthropic-ai/claude-code"))
-            .unwrap();
+        let plan = Remover::plan(
+            &NpmSource,
+            &host,
+            find(&packages, "nvm-v22.18.0/@anthropic-ai/claude-code"),
+        )
+        .unwrap();
         assert_eq!(plan.tier, Tier::PackageManager);
         assert!(plan.blockers.is_empty());
         assert_eq!(
@@ -657,7 +740,7 @@ mod tests {
                 ]
             )]
         );
-        let lodash = NpmSource.plan(&host, find(&packages, "nvm-v24.4.1/lodash")).unwrap();
+        let lodash = Remover::plan(&NpmSource, &host, find(&packages, "nvm-v24.4.1/lodash")).unwrap();
         assert_eq!(
             lodash.steps,
             [Step::run(
@@ -685,7 +768,7 @@ mod tests {
             .executable("/usr/bin/npm", "");
         let host = fixture.host(FakeRunner::new());
         let packages = NpmSource.inventory(&host, &ScanContext::default()).unwrap();
-        let plan = NpmSource.plan(&host, find(&packages, "system/yarn")).unwrap();
+        let plan = Remover::plan(&NpmSource, &host, find(&packages, "system/yarn")).unwrap();
         assert_eq!(plan.tier, Tier::PackageManager);
         assert!(plan.steps.is_empty());
         assert_eq!(plan.blockers.len(), 1);

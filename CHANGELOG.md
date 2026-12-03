@@ -14,6 +14,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 - `housekeeper updates` also asks Flatpak (each installation's remotes, or flatpak's cached copy when they cannot be
   reached), Snap (through snapd, as `snap refresh --list` does), Homebrew (`brew outdated` of each installation,
   without `brew update`) and npm (the npm of each Node installation that holds global packages).
+- `housekeeper update --dry-run <name>…` (or `--all`) shows how updates would be installed, by each package
+  manager's rules, and changes nothing. apt and dnf update the named packages at the versions checked; Arch and
+  openSUSE Tumbleweed update only the whole system, and Fedora Silverblue a new image after a restart; Flatpak,
+  Homebrew and npm update as you, the rest through the root helper. Where the package manager can say so as you (apt,
+  pacman, dnf5), the plan shows what else the update upgrades, installs or removes; a plan it refuses, or that would
+  remove a package the system needs, is blocked. `--all` takes the system packages, Flatpak, Snap and Homebrew; npm
+  packages are updated only when named. Installing updates comes in a later release.
 
 ## 0.4.3 (2026-12-02)
 

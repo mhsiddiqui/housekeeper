@@ -5,7 +5,7 @@ use std::path::Path;
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, Host, InstallFile, InstallPlan, InstallSimulation, InstallSimulator,
     LockHolder, Output, Package, PackageInstall, PackageLock, PackageRemoval, RemovalPlan, Remover, Simulation,
-    Simulator, SourceError, Update, Updater,
+    Simulator, SourceError, Step, Update, UpdatePlan, UpdateSimulation, Updater, UpgradeTo,
 };
 
 use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
@@ -92,6 +92,110 @@ impl Updater for Apt {
         checked.updates = upgrades(&output.stdout, installed);
         Ok(checked)
     }
+
+    /// By dpkg id at the version the check found (`apt-get install --only-upgrade <id>=<version>`), so apt installs
+    /// exactly what was reviewed and removes nothing it was not asked to, unlike a full upgrade (D58). Simulated as the
+    /// user.
+    fn plan(&self, host: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let packages = by_id(updates);
+        let argv = command_for(&["apt-get", "install", "--only-upgrade", "--yes"], &pinned(&packages));
+        Ok(
+            UpdatePlan::new(updates, vec![Step::upgrade_packages("apt", packages, argv)])
+                .simulated(simulate_upgrade(host, updates)),
+        )
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
+    }
+}
+
+/// Each update's dpkg id and new version.
+fn by_id(updates: &[Update]) -> Vec<UpgradeTo> {
+    updates
+        .iter()
+        .map(|update| UpgradeTo {
+            package: update.id.clone(),
+            version: update.version.clone(),
+        })
+        .collect()
+}
+
+/// `<id>=<version>` for each package, as `apt-get install` takes a version.
+fn pinned(packages: &[UpgradeTo]) -> Vec<String> {
+    packages
+        .iter()
+        .map(|to| format!("{}={}", to.package, to.version))
+        .collect()
+}
+
+/// `apt-get --simulate install --only-upgrade`, as the user, against the copy of the lists the check compared against
+/// (the system's when it has never fetched one).
+fn simulate_upgrade(host: &Host, updates: &[Update]) -> Result<UpdateSimulation, SourceError> {
+    let dir = check_dir(host, "apt");
+    let config = dir.join("apt.conf");
+    let mut cmd = Cmd::new("apt-get");
+    if host.exists(dir.join("fetched")) && host.exists(&config) {
+        cmd = cmd.args(["-c".to_string(), path_arg(host, &config)]);
+    }
+    let cmd = cmd
+        .args(["--simulate", "install", "--only-upgrade"])
+        .args(pinned(&by_id(updates)));
+    let output = host.run(&cmd)?;
+    let by = "`apt-get --simulate install --only-upgrade`".to_string();
+    if output.code == Some(100) {
+        let refused = errors(&output.stderr);
+        if !refused.is_empty() {
+            return Ok(UpdateSimulation {
+                by,
+                refused,
+                ..UpdateSimulation::default()
+            });
+        }
+    }
+    if !output.success() {
+        return Err(SourceError::CommandFailed {
+            command: cmd.to_string(),
+            code: output.code,
+            stderr: output.stderr.trim().to_string(),
+        });
+    }
+    let (upgrades, installs) = changes(&output.stdout);
+    Ok(UpdateSimulation {
+        by,
+        upgrades,
+        installs,
+        removes: resolve(host, &removed(&output.stdout), "")?,
+        refused: Vec::new(),
+    })
+}
+
+/// From `Inst <name> [<installed>] (<version> …)` lines: `name installed → version` for packages it updates, and
+/// `name version` for those it adds, in apt's order.
+fn changes(stdout: &str) -> (Vec<String>, Vec<String>) {
+    let mut upgrades = Vec::new();
+    let mut installs = Vec::new();
+    for rest in stdout.lines().filter_map(|line| line.strip_prefix("Inst ")) {
+        let Some(name) = rest.split_whitespace().next() else {
+            continue;
+        };
+        let Some(version) = rest
+            .split_once('(')
+            .and_then(|(_, after)| after.split_whitespace().next())
+        else {
+            continue;
+        };
+        // The installed version is in brackets right after the name; the processor's brackets come later.
+        let old = rest[name.len()..]
+            .strip_prefix(" [")
+            .and_then(|after| after.split_once(']'))
+            .map(|(old, _)| old);
+        match old {
+            Some(old) => upgrades.push(format!("{name} {old} → {version}")),
+            None => installs.push(format!("{name} {version}")),
+        }
+    }
+    (upgrades, installs)
 }
 
 /// Whether `apt-get update` fetched every list, or why not. apt exits 0 when a repository cannot be reached, and says
@@ -528,6 +632,82 @@ mod tests {
         assert!(checked.updates.is_empty(), "against the earlier copy");
         assert_eq!(checked.data_from, Some(1_795_000_000));
         assert!(checked.warnings[0].ends_with("compared against the copy fetched earlier"));
+    }
+
+    #[test]
+    fn an_update_installs_each_package_at_its_checked_version_and_says_what_comes_with_it() {
+        let fixture = Fixture::new();
+        let libc = Update::of(&at_version("libc6", "2.41-12+deb13u4"), "2.41-12+deb13u5");
+        let i386 = Update::of(&at_version("libgcc-s1:i386", "14.2.0-19"), "14.2.0-20");
+        // `Inst` and `Conf` lines as apt 3 printed them on Debian 13; the added kernel and the removal written for the
+        // test.
+        let stdout = "Inst base-files [13.8+deb13u7] (13.8+deb13u8 Debian:13.8/stable [amd64])\n\
+                      Inst libc6 [2.41-12+deb13u4] (2.41-12+deb13u5 Debian:13.8/stable [amd64])\n\
+                      Inst linux-image-6.12.57 (6.12.57-1 Debian:13.8/stable [amd64])\n\
+                      Remv libfoo:amd64 [1.0-1]\n\
+                      Conf libc6 (2.41-12+deb13u5 Debian:13.8/stable [amd64])\n";
+        let runner = FakeRunner::new().respond(
+            "apt-get --simulate install --only-upgrade libc6=2.41-12+deb13u5 libgcc-s1:i386=14.2.0-20",
+            stdout,
+        );
+        let plan = Updater::plan(&Apt, &fixture.host(runner), &[], &[libc, i386]).unwrap();
+        assert_eq!(
+            plan.steps,
+            [Step::upgrade_packages(
+                "apt",
+                vec![
+                    UpgradeTo {
+                        package: "libc6".into(),
+                        version: "2.41-12+deb13u5".into()
+                    },
+                    UpgradeTo {
+                        package: "libgcc-s1:i386".into(),
+                        version: "14.2.0-20".into()
+                    },
+                ],
+                [
+                    "apt-get",
+                    "install",
+                    "--only-upgrade",
+                    "--yes",
+                    "libc6=2.41-12+deb13u5",
+                    "libgcc-s1:i386=14.2.0-20"
+                ]
+                .map(String::from)
+                .to_vec()
+            )]
+        );
+        let simulation = plan.simulation.unwrap();
+        assert_eq!(
+            simulation.upgrades,
+            [
+                "base-files 13.8+deb13u7 → 13.8+deb13u8",
+                "libc6 2.41-12+deb13u4 → 2.41-12+deb13u5"
+            ]
+        );
+        assert_eq!(simulation.installs, ["linux-image-6.12.57 6.12.57-1"]);
+        assert_eq!(simulation.removes, ["libfoo:amd64"]);
+        assert!(plan.cautions.is_empty());
+    }
+
+    #[test]
+    fn a_version_apt_no_longer_has_is_its_refusal() {
+        let fixture = Fixture::new();
+        let update = Update::of(&at_version("base-files", "13.8+deb13u7"), "9:9.9");
+        // What apt 3 printed on Debian 13 for a version its lists do not have.
+        let runner = FakeRunner::new().respond_with(
+            "apt-get --simulate install --only-upgrade base-files=9:9.9",
+            Output {
+                code: Some(100),
+                stdout: String::new(),
+                stderr: "E: Version '9:9.9' for 'base-files' was not found\n".into(),
+            },
+        );
+        let plan = Updater::plan(&Apt, &fixture.host(runner), &[], &[update]).unwrap();
+        assert_eq!(
+            plan.simulation.unwrap().refused,
+            ["Version '9:9.9' for 'base-files' was not found"]
+        );
     }
 
     #[test]

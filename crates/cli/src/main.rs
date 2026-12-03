@@ -18,7 +18,7 @@ use clap::{Parser, Subcommand};
 use housekeeper_core::history::ChangeOutcome;
 use housekeeper_core::{
     Availability, Cancel, Details, Event, Host, Housekeeper, Inspection, Leftover, Leftovers, Lookup, MEASURE_BUDGET,
-    Package, Recorded, RemovalPlan, Selection, SourceStatus,
+    Package, Recorded, RemovalPlan, Selection, SourceStatus, UpdateChoice,
 };
 use serde::Serialize;
 
@@ -150,6 +150,27 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// How updates would be installed, by the rules of each package manager: by name at the versions checked (apt,
+    /// dnf, zypper outside Tumbleweed), as one update of the whole system (Arch, Tumbleweed, image-based systems), as
+    /// you (Flatpak, Homebrew, npm) or by Housekeeper's root helper; what the package manager says it takes, and what
+    /// blocks it. Checks for updates first. This version only plans (`--dry-run`) and changes nothing. Exits 0 when
+    /// every plan could go ahead, 1 when one is blocked, 2 when a named item has no update or there is nothing to
+    /// update, 3 without `--dry-run`.
+    Update {
+        /// Items to update: `source:id` (from `housekeeper updates --json`), an id, or a name.
+        #[arg(value_name = "ID_OR_NAME", required_unless_present = "all", conflicts_with = "all")]
+        items: Vec<String>,
+        /// Every update of the sources whose tools can hold a package back (system packages, Flatpak, Snap,
+        /// Homebrew); npm packages only when named.
+        #[arg(long)]
+        all: bool,
+        /// Plan only: show the steps and what the package manager says they take, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print JSON instead of text: the check and the plans.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<ExitCode> {
@@ -195,6 +216,12 @@ fn main() -> Result<ExitCode> {
         ),
         Command::History { json } => history(&housekeeper, json, &mut out).map(|()| ExitCode::SUCCESS),
         Command::Updates { last, json } => updates(&housekeeper, last, json, &mut out).map(|()| ExitCode::SUCCESS),
+        Command::Update {
+            items,
+            all,
+            dry_run,
+            json,
+        } => update(&housekeeper, &items, all, dry_run, json, &mut out),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
@@ -239,6 +266,43 @@ fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Wri
         return Ok(());
     }
     Ok(updates::render(&check, last, out, &mut io::stderr().lock())?)
+}
+
+/// Plans the chosen updates and shows the plans. Exit codes as `update` documents.
+fn update(
+    housekeeper: &Housekeeper,
+    items: &[String],
+    all: bool,
+    dry_run: bool,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    if !dry_run {
+        eprintln!(
+            "Housekeeper does not install updates yet; `housekeeper update --dry-run` shows how they would be \
+             installed."
+        );
+        return Ok(ExitCode::from(3));
+    }
+    let choice = if all {
+        UpdateChoice::All
+    } else {
+        UpdateChoice::Only(items)
+    };
+    let review = housekeeper.plan_updates(&choice);
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &review)?;
+        writeln!(out)?;
+    } else {
+        updates::render_plans(&review, out, &mut io::stderr().lock())?;
+    }
+    Ok(if review.plans.is_empty() || !review.unmatched.is_empty() {
+        ExitCode::from(2)
+    } else if review.plans.iter().any(|planned| !planned.plan.blockers.is_empty()) {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 fn sources(housekeeper: &Housekeeper, json: bool, out: &mut impl Write) -> Result<()> {

@@ -7,7 +7,7 @@ use housekeeper_core::text::parse_human_size;
 use housekeeper_core::{
     Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, Dependants, FileInstaller, FilePackage, Host, InstallFile,
     InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source,
-    SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, Updater,
+    SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 
 use super::version_line;
@@ -229,6 +229,40 @@ impl Updater for FlatpakSource {
         // Cached summaries do not say how old they are.
         checked.data_from = all_fetched.then(unix_now);
         Ok(checked)
+    }
+
+    /// `flatpak update` of the chosen refs, one step per installation, as the user: flatpak's system helper asks for
+    /// authorisation itself for the system installation (D25).
+    fn plan(&self, _: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
+        let mut steps: Vec<(&str, Vec<String>)> = Vec::new();
+        for update in updates {
+            let Some((installation, flatpak_ref)) = update.id.split_once('/') else {
+                return Err(SourceError::parse(
+                    "flatpak package id",
+                    format!("no installation: {:?}", update.id),
+                ));
+            };
+            match steps.iter_mut().find(|(name, _)| *name == installation) {
+                Some((_, refs)) => refs.push(flatpak_ref.to_string()),
+                None => steps.push((installation, vec![flatpak_ref.to_string()])),
+            }
+        }
+        let steps = steps
+            .into_iter()
+            .map(|(installation, refs)| {
+                let argv = ["flatpak", "update", "--noninteractive"]
+                    .into_iter()
+                    .map(str::to_string)
+                    .chain([installation_flag(installation)])
+                    .chain(refs);
+                Step::run(Actor::User, argv)
+            })
+            .collect();
+        Ok(UpdatePlan::new(updates, steps))
+    }
+
+    fn in_update_all(&self) -> bool {
+        true
     }
 }
 
@@ -525,6 +559,25 @@ org.mozilla.firefox\tFirefox\tFast, Private & Safe Web Browser\t145.0\tstable\ta
                 "could not check the extra-disk installation: Unable to load summary from remote flathub: Could not \
                  resolve hostname",
             ]
+        );
+
+        let plan = Updater::plan(&FlatpakSource, &host, &installed, &checked.updates).unwrap();
+        let commands: Vec<String> = plan
+            .steps
+            .iter()
+            .map(|step| match &step.action {
+                housekeeper_core::Action::Run { argv } if step.by == Actor::User => argv.join(" "),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            [
+                "flatpak update --noninteractive --system app/org.godotengine.Godot/x86_64/stable \
+                 runtime/org.freedesktop.Platform.GL.default/x86_64/25.08",
+                "flatpak update --noninteractive --user app/com.github.tchx84.Flatseal/x86_64/stable",
+            ],
+            "one step per installation, as the user"
         );
     }
 

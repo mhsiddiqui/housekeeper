@@ -1,11 +1,14 @@
-//! `housekeeper updates`: what can be updated, from every source that can tell (D57).
+//! `housekeeper updates`: what can be updated, from every source that can tell (D57); and `housekeeper update
+//! --dry-run`: how chosen updates would be installed (D58).
 
 use std::io::{self, Write};
 
 use housekeeper_core::history::unix_now;
-use housekeeper_core::{CheckStatus, UpdateCheck};
+use housekeeper_core::{CheckStatus, UpdateCheck, UpdatePlan, UpdateReview};
 
 use crate::count;
+use crate::inspect::some;
+use crate::show::step_text;
 use crate::table::Table;
 
 /// The updates as a table on `out`, or a sentence when there are none; on `err`, how each source's check went, how
@@ -69,6 +72,80 @@ pub fn render(check: &UpdateCheck, stored: bool, out: &mut impl Write, err: &mut
         writeln!(err, "warning: {warning}")?;
     }
     Ok(())
+}
+
+/// Each source's plan: the updates it is for, its steps, what the package manager says it takes, then what to know and
+/// what blocks it. Problems with the check and the planning go to `err`. Ends by saying nothing was changed.
+pub fn render_plans(review: &UpdateReview, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+    for (n, planned) in review.plans.iter().enumerate() {
+        if n > 0 {
+            writeln!(out)?;
+        }
+        let plan = &planned.plan;
+        writeln!(out, "{}: {}", planned.info.label, count(plan.updates.len(), "update"))?;
+        let mut table = Table::new(["  NAME", "INSTALLED", "AVAILABLE", "NOTE"]);
+        for update in &plan.updates {
+            table.row([
+                format!("  {}", update.name),
+                update.installed.clone().unwrap_or_default(),
+                update.version.clone(),
+                if update.security { "security fix" } else { "" }.to_string(),
+            ]);
+        }
+        table.write(out)?;
+        for line in plan_lines(plan) {
+            writeln!(out, "  {line}")?;
+        }
+    }
+    for report in &review.check.sources {
+        let label = &report.info.label;
+        match &report.status {
+            CheckStatus::Ok { warnings, .. } => {
+                for warning in warnings {
+                    writeln!(err, "warning: {label}: {warning}")?;
+                }
+            }
+            CheckStatus::Failed { error } => writeln!(err, "warning: could not check {label}: {error}")?,
+        }
+    }
+    for warning in review.check.warnings.iter().chain(&review.warnings) {
+        writeln!(err, "warning: {warning}")?;
+    }
+    for item in &review.unmatched {
+        writeln!(err, "{item}: no update found")?;
+    }
+    if review.plans.is_empty() && review.unmatched.is_empty() {
+        writeln!(out, "No updates to plan.")?;
+    }
+    writeln!(out)?;
+    writeln!(out, "Nothing was changed: this is a dry run.")
+}
+
+/// The steps, then what the package manager says, then whether a restart is needed, what to know and what blocks it.
+fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
+    let mut lines: Vec<String> = plan.steps.iter().map(step_text).collect();
+    // A refusal is listed with the blockers.
+    if let Some(simulation) = plan.simulation.as_ref().filter(|s| s.refused.is_empty()) {
+        lines.push(format!("checked with {}:", simulation.by));
+        if simulation.upgrades.is_empty() && simulation.installs.is_empty() && simulation.removes.is_empty() {
+            lines.push("  nothing would change".into());
+        }
+        if !simulation.upgrades.is_empty() {
+            lines.push(format!("  updates {}", some(&simulation.upgrades, "package")));
+        }
+        if !simulation.installs.is_empty() {
+            lines.push(format!("  installs {}", some(&simulation.installs, "package")));
+        }
+        if !simulation.removes.is_empty() {
+            lines.push(format!("  removes {}", some(&simulation.removes, "package")));
+        }
+    }
+    if plan.restart {
+        lines.push("takes effect after a restart".into());
+    }
+    lines.extend(plan.cautions.iter().map(|caution| format!("note: {caution}")));
+    lines.extend(plan.blockers.iter().map(|blocker| format!("blocked: {blocker}")));
+    lines
 }
 
 /// `just now`, `5 minutes ago`, `1 hour ago`, `3 days ago`.
