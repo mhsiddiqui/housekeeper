@@ -5,11 +5,14 @@ import {
   downloadsToInstall,
   formatDateTime,
   isCancellable,
+  listText,
   newestTasksFirst,
+  removalsToAllow,
   taskStateText,
 } from "./changes";
 import type { DownloadTarget } from "./Install";
 import { StepList } from "./Plan";
+import type { UpdateTarget } from "./UpdateModal";
 import type { Task, TaskState } from "./types";
 
 function mark(state: TaskState): { glyph: string; tone: string } {
@@ -38,11 +41,13 @@ interface Props {
   onCancel: (id: number) => Promise<void>;
   /** Opens the install review of a file a finished update downloaded. */
   onInstallDownload: (target: DownloadTarget) => void;
+  /** Opens the review of an update again, allowing the removals the root helper named when it refused it. */
+  onUpdateAgain: (target: UpdateTarget) => void;
 }
 
 /** Every change since the app started, newest first. */
 export function Activity(props: Props) {
-  const { tasks, onCancel, onInstallDownload } = props;
+  const { tasks, onCancel, onInstallDownload, onUpdateAgain } = props;
   const [cancelling, setCancelling] = useState<Set<number>>(new Set());
   const [errors, setErrors] = useState<Map<number, string>>(new Map());
 
@@ -84,6 +89,7 @@ export function Activity(props: Props) {
           {newestTasksFirst(tasks).map((task) => {
             const { glyph, tone } = mark(task.state);
             const error = errors.get(task.id);
+            const retry = removalsToAllow(task, tasks);
             return (
               <div className="task" role="listitem" key={task.id}>
                 <span className={`st-ico tone-${tone}`} aria-hidden="true">
@@ -115,6 +121,22 @@ export function Activity(props: Props) {
                       </button>
                     </div>
                   ))}
+                  {retry && (
+                    <div className="callout warn with-action">
+                      <span className="grow">
+                        <b>The root helper stopped it:</b> the update would now also remove{" "}
+                        <span className="mono">{listText(retry.reported)}</span>, which its plan did not show. Nothing
+                        was installed.
+                      </span>
+                      <button
+                        type="button"
+                        className="btn small"
+                        onClick={() => onUpdateAgain({ items: retry.items, allowRemovals: retry.allowRemovals })}
+                      >
+                        Update again, allowing this…
+                      </button>
+                    </div>
+                  )}
                   {task.history_error && (
                     <div className="callout warn">
                       <b>It is missing from the history.</b> {task.history_error}

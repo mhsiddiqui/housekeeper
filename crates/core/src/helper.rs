@@ -134,13 +134,21 @@ pub enum HelperReply {
         stdout: String,
         stderr: String,
     },
-    /// Nothing was run: the request was not valid, or not true of this system.
-    Refused { reason: String },
+    /// Nothing was run: the request was not valid, or not true of this system. For an update, `would_remove` lists the
+    /// packages it would now also remove, which the reviewed plan did not show, when that is why.
+    Refused {
+        reason: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        would_remove: Vec<String>,
+    },
 }
 
 impl HelperReply {
     pub fn refused(reason: impl Into<String>) -> Self {
-        Self::Refused { reason: reason.into() }
+        Self::Refused {
+            reason: reason.into(),
+            would_remove: Vec::new(),
+        }
     }
 
     /// The helper's exit code: 0 done, 1 failed, 2 refused.
@@ -488,8 +496,8 @@ fn reviewed_update(
     }
     match upgrade.simulate(host, packages) {
         Some(Ok(simulation)) => {
-            if let Some(why) = unreviewed(&simulation, brings, removes) {
-                return HelperReply::refused(why);
+            if let Some(refusal) = unreviewed(&simulation, brings, removes) {
+                return refusal;
             }
         }
         Some(Err(e)) => {
@@ -500,14 +508,15 @@ fn reviewed_update(
     run_tool(host, tool, command)
 }
 
-/// Why `simulation`, the tool's answer as root, differs from what was reviewed: it refuses, removes a package not in
-/// `removes`, or installs a package or version not in `brings` (when given). `None` when it does not.
-fn unreviewed(simulation: &UpdateSimulation, brings: Option<&[UpgradeTo]>, removes: &[String]) -> Option<String> {
+/// The refusal when `simulation`, the tool's answer as root, differs from what was reviewed: it refuses, removes a
+/// package not in `removes` (named in the refusal's `would_remove`, so the user may allow them), or installs a package
+/// or version not in `brings` (when given). `None` when it does not.
+fn unreviewed(simulation: &UpdateSimulation, brings: Option<&[UpgradeTo]>, removes: &[String]) -> Option<HelperReply> {
     if !simulation.refused.is_empty() {
-        return Some(format!(
+        return Some(HelperReply::refused(format!(
             "the package manager refuses the update: {}",
             simulation.refused.join("; ")
-        ));
+        )));
     }
     let removed: Vec<String> = simulation
         .removes
@@ -516,10 +525,14 @@ fn unreviewed(simulation: &UpdateSimulation, brings: Option<&[UpgradeTo]>, remov
         .cloned()
         .collect();
     if !removed.is_empty() {
-        return Some(format!(
-            "the update would now also remove {}, which the plan did not show; check for updates again",
-            listed(&removed)
-        ));
+        return Some(HelperReply::Refused {
+            reason: format!(
+                "the update would now also remove {}, which the plan did not show; check for updates again, or allow \
+                 these removals",
+                listed(&removed)
+            ),
+            would_remove: removed,
+        });
     }
     let brought: Vec<String> = brings.map_or_else(Vec::new, |brings| {
         simulation
@@ -530,10 +543,10 @@ fn unreviewed(simulation: &UpdateSimulation, brings: Option<&[UpgradeTo]>, remov
             .collect()
     });
     if !brought.is_empty() {
-        return Some(format!(
+        return Some(HelperReply::refused(format!(
             "the update would now install {}, which the plan did not show; check for updates again",
             listed(&brought)
-        ));
+        )));
     }
     None
 }
@@ -917,7 +930,7 @@ mod tests {
 
     fn refusal(reply: HelperReply) -> String {
         match reply {
-            HelperReply::Refused { reason } => reason,
+            HelperReply::Refused { reason, .. } => reason,
             other => panic!("expected a refusal, got {other:?}"),
         }
     }
@@ -1172,8 +1185,16 @@ mod tests {
             .respond("db vim", "")
             .respond("tool refresh", "")
             .respond("tool simulate", simulated);
-        let reason = refusal(reply_of(runner, &upgrade(&[("vim", "2.0")], &[])));
+        let refused = reply_of(runner, &upgrade(&[("vim", "2.0")], &[]));
+        let HelperReply::Refused { reason, would_remove } = refused else {
+            panic!("expected a refusal, got {refused:?}");
+        };
         assert!(reason.contains("also remove modules-old"), "{reason}");
+        assert_eq!(
+            would_remove,
+            ["modules-old"],
+            "the removals are named for the user to allow"
+        );
     }
 
     #[test]
@@ -1199,9 +1220,25 @@ mod tests {
             "a set that shrank is still reviewed: {done:?}"
         );
 
-        // Tumbleweed's `zypper dup`, which no user could simulate: only removals are refused.
+        // Tumbleweed's `zypper dup`, which no user could simulate: only removals are refused, and a removal the user
+        // allowed after an earlier refusal is not.
         let done = asked(&upgrade_all(None, &[]), true);
         assert!(matches!(done, HelperReply::Done { .. }), "{done:?}");
+        let removing = "upgrade vim 1.0 2.0\nremove libcurl-mini4\n";
+        let runner = |upgrade_too: bool| {
+            let runner = FakeRunner::new()
+                .respond("tool refresh", "")
+                .respond("tool simulate", removing);
+            if upgrade_too {
+                runner.respond("tool upgrade-all", "")
+            } else {
+                runner
+            }
+        };
+        let refused = reply_of(runner(false), &upgrade_all(None, &[]));
+        assert!(matches!(&refused, HelperReply::Refused { would_remove, .. } if would_remove == &["libcurl-mini4"]));
+        let allowed = reply_of(runner(true), &upgrade_all(None, &["libcurl-mini4"]));
+        assert!(matches!(allowed, HelperReply::Done { .. }), "{allowed:?}");
     }
 
     #[test]

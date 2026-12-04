@@ -92,6 +92,9 @@ pub struct Task {
     pub history_error: Option<String>,
     /// Files an update downloads, to install through their own review once it is done (D61).
     pub installs: Vec<InstallAfter>,
+    /// The updates an update task carries out (`source:id`) and the removals it allowed, to plan them again.
+    pub updates: Vec<String>,
+    pub allowed_removals: Vec<String>,
 }
 
 /// A task's work, for the worker.
@@ -166,6 +169,22 @@ impl Changes {
                 Vec::new(),
             ),
         };
+        let (updates, allowed_removals) = match &reviewed {
+            Reviewed::Update(review) => (
+                review
+                    .plans
+                    .iter()
+                    .flat_map(|planned| &planned.plan.updates)
+                    .map(|update| format!("{}:{}", update.source, update.id))
+                    .collect(),
+                review
+                    .plans
+                    .iter()
+                    .flat_map(|planned| planned.plan.allowed_removals.iter().cloned())
+                    .collect(),
+            ),
+            _ => (Vec::new(), Vec::new()),
+        };
         let cancel = Cancel::default();
         let task = {
             let mut tasks = self.tasks();
@@ -179,6 +198,8 @@ impl Changes {
                 entry: None,
                 history_error: None,
                 installs,
+                updates,
+                allowed_removals,
             };
             tasks.push((task.clone(), cancel.clone()));
             task

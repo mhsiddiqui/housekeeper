@@ -156,9 +156,10 @@ enum Command {
     /// Homebrew, npm) or by Housekeeper's root helper. Checks for updates, shows each source's plan with what the
     /// package manager says it takes, asks, checks again, then updates one source after another; the root helper
     /// refreshes the system's repository data and refuses an update that would now remove or bring what the plan did
-    /// not show. Exits 0 when every update was installed (with `--dry-run`: could go ahead), 1 when a plan is
-    /// blocked, 2 when a named item has no update or there is nothing to update, 3 when nothing was changed (not
-    /// confirmed, or the updates changed since they were planned), 4 when a step failed.
+    /// not show; it names the packages it would remove, which `--allow-removal` lets the next try remove. Exits 0 when
+    /// every update was installed (with `--dry-run`: could go ahead), 1 when a plan is blocked, 2 when a named item has
+    /// no update or there is nothing to update, 3 when nothing was changed (not confirmed, or the updates changed since
+    /// they were planned), 4 when a step failed.
     Update {
         /// Items to update: `source:id` (from `housekeeper updates --json`), an id, or a name.
         #[arg(value_name = "ID_OR_NAME", required_unless_present = "all", conflicts_with = "all")]
@@ -176,6 +177,11 @@ enum Command {
         /// Print JSON instead of text: the check and the plans (with `--dry-run`), or each source's history entry.
         #[arg(long)]
         json: bool,
+        /// Let the update remove this package, as the root helper named it when it refused an earlier try because the
+        /// update would remove it (Tumbleweed's `zypper dup` replacing a package). Repeat for each; a protected
+        /// package is still refused.
+        #[arg(long, value_name = "PACKAGE")]
+        allow_removal: Vec<String>,
     },
     /// What is new in an update, from where its source keeps it: apt's changelog (`apt-get changelog`, which fetches
     /// it), dnf's advisories, the release notes in a Flatpak remote's catalog data. Shown as plain text. Uses the last
@@ -285,13 +291,19 @@ fn main() -> Result<ExitCode> {
             dry_run,
             yes,
             json,
+            allow_removal,
         } => {
             let choice = if all {
                 UpdateChoice::All
             } else {
                 UpdateChoice::Only(&items)
             };
-            let options = UpdateOptions { dry_run, yes, json };
+            let options = UpdateOptions {
+                dry_run,
+                yes,
+                json,
+                allow_removal,
+            };
             update(&housekeeper, &choice, &options, &mut out)
         }
         Command::Notes { query, json } => notes(&housekeeper, &query, json, &mut out),
@@ -496,6 +508,8 @@ struct UpdateOptions {
     dry_run: bool,
     yes: bool,
     json: bool,
+    /// Packages the update may remove, as the root helper named them before.
+    allow_removal: Vec<String>,
 }
 
 /// Plans the chosen updates and shows the plans; unless it is a dry run, asks, checks again (D37, D59), and updates
@@ -506,7 +520,7 @@ fn update(
     options: &UpdateOptions,
     out: &mut impl Write,
 ) -> Result<ExitCode> {
-    let review = housekeeper.plan_updates(choice);
+    let review = housekeeper.plan_updates_allowing(choice, &options.allow_removal);
     if options.json && options.dry_run {
         serde_json::to_writer_pretty(&mut *out, &review)?;
         writeln!(out)?;
@@ -556,8 +570,21 @@ fn update(
             eprintln!("warning: the history could not be written: {error}");
         }
         let downloaded = recorded.entry.outcome == ChangeOutcome::Done;
+        let would_remove: Vec<String> = recorded
+            .entry
+            .steps
+            .iter()
+            .flat_map(|record| record.would_remove.iter().cloned())
+            .collect();
         outcomes.push(recorded.entry.outcome);
         entries.push(recorded.entry);
+        if !would_remove.is_empty() {
+            eprintln!(
+                "housekeeper: the update of {label} would now also remove {}. To update anyway, removing them, run: {}",
+                would_remove.join(", "),
+                retry(choice, &options.allow_removal, &would_remove)
+            );
+        }
         if !downloaded {
             continue;
         }
@@ -578,6 +605,20 @@ fn update(
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// The `housekeeper update` command that tries `choice` again, allowing `allowed` and the removals `reported`.
+fn retry(choice: &UpdateChoice<'_>, allowed: &[String], reported: &[String]) -> String {
+    let mut argv = vec!["housekeeper".to_string(), "update".to_string()];
+    match choice {
+        UpdateChoice::All => argv.push("--all".into()),
+        UpdateChoice::Only(items) => argv.extend(items.iter().cloned()),
+    }
+    for package in allowed.iter().chain(reported) {
+        argv.push("--allow-removal".into());
+        argv.push(package.clone());
+    }
+    show::command_line(&argv)
 }
 
 /// Installs a new build an update downloaded in place of the copy it updates (D61): inspects it, shows its install

@@ -87,6 +87,10 @@ pub enum ChangeOutcome {
 pub struct StepRecord {
     pub step: Step,
     pub outcome: StepOutcome,
+    /// For an update step the root helper refused: the packages (`Package::id`s) it said the update would now also
+    /// remove, which the plan did not show. The user may allow them and update again (D59).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub would_remove: Vec<String>,
 }
 
 /// How one step went.
@@ -379,6 +383,7 @@ mod tests {
             steps: vec![StepRecord {
                 step: Step::remove_packages("apt", vec!["vim".into()], vec!["apt-get".into(), "remove".into()]),
                 outcome: StepOutcome::Done,
+                would_remove: Vec::new(),
             }],
             outcome,
         };

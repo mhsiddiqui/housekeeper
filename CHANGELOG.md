@@ -51,6 +51,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   same review as `housekeeper update` and then run each source's update in Activity. An AppImage's new build waits in
   Activity for its install review. An item's details offer "Hold at this version…" and "Release hold…" where its
   package manager keeps holds, and History shows each updated package's versions.
+- When the root helper stops an update because it would now remove packages the plan could not show (openSUSE
+  Tumbleweed's `zypper dup` replacing one package with another), Housekeeper names them and prints the command that
+  tries again allowing just those, `housekeeper update --allow-removal <package>`; the desktop app's Activity offers
+  "Update again, allowing this…". A protected package is never allowed.
 
 ### Changed
 - After an update is done, `housekeeper updates --last` and the desktop app no longer list it.

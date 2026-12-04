@@ -109,9 +109,12 @@ export function checkUpdates(): Promise<UpdateCheck> {
   return invoke<UpdateCheck>("check_updates");
 }
 
-/** Checks again and plans the updates of `items` (`source:id` keys), or every update "Update all" takes. Slow. */
-export function planUpdates(items: string[] | null): Promise<UpdatesReview> {
-  return invoke<UpdatesReview>("plan_updates", { items });
+/**
+ * Checks again and plans the updates of `items` (`source:id` keys), or every update "Update all" takes, allowing the
+ * plans the root helper carries out to remove `allowRemovals`, as it named them when it refused an earlier try. Slow.
+ */
+export function planUpdates(items: string[] | null, allowRemovals: string[]): Promise<UpdatesReview> {
+  return invoke<UpdatesReview>("plan_updates", { items, allowRemovals });
 }
 
 /** Queues the reviewed updates: one task per source. */

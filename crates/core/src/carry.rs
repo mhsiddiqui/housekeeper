@@ -19,7 +19,7 @@ use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Ste
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
 use crate::trash::{TrashError, trash};
-use crate::update_plan::{SourcePlan, UpdateSimulation, VersionChange};
+use crate::update_plan::{SourcePlan, UpdatePlan, VersionChange};
 
 /// Why a system without a root helper cannot carry out steps that need root.
 const NO_HELPER: &str = "this system has no way to reach Housekeeper's root helper";
@@ -207,7 +207,7 @@ impl Housekeeper {
             backend: backend(&plan.steps).unwrap_or(planned.info.id.as_str()).to_string(),
             steps: &plan.steps,
             sha256: None,
-            reviewed: plan.simulation.as_ref(),
+            reviewed: Some(plan),
             leftovers: &[],
         };
         let versions = match &plan.simulation {
@@ -303,8 +303,15 @@ impl Housekeeper {
     }
 
     /// Carries out one step. A package file is installed only with `sha256`, its checksum when it was inspected; an
-    /// update tells the root helper what `reviewed`, the plan's simulation, showed it taking.
-    fn run_step(&self, step: &Step, sha256: Option<&str>, reviewed: Option<&UpdateSimulation>) -> StepOutcome {
+    /// update tells the root helper what `reviewed`, its plan, showed it taking and the removals the user allowed.
+    /// What the helper says an update would now also remove goes into `would_remove`.
+    fn run_step(
+        &self,
+        step: &Step,
+        sha256: Option<&str>,
+        reviewed: Option<&UpdatePlan>,
+        would_remove: &mut Vec<String>,
+    ) -> StepOutcome {
         match (&step.by, &step.action) {
             (Actor::User, Action::Run { argv }) => {
                 let Some((program, args)) = argv.split_first() else {
@@ -358,20 +365,24 @@ impl Housekeeper {
                     reason: "the root helper does not move, copy or write files it is told to".into(),
                 }
             }
-            (_, Action::UpgradePackages { tool, packages, .. }) => self.ask_helper(HelperOperation::UpgradePackages {
-                tool: tool.clone(),
-                packages: packages.clone(),
-                removes: reviewed
-                    .map(|simulation| simulation.removes.clone())
-                    .unwrap_or_default(),
-            }),
-            (_, Action::UpgradeSystem { tool, .. }) => self.ask_helper(HelperOperation::UpgradeSystem {
-                tool: tool.clone(),
-                brings: reviewed.map(UpdateSimulation::brings),
-                removes: reviewed
-                    .map(|simulation| simulation.removes.clone())
-                    .unwrap_or_default(),
-            }),
+            (_, Action::UpgradePackages { tool, packages, .. }) => self.ask_helper_reporting(
+                HelperOperation::UpgradePackages {
+                    tool: tool.clone(),
+                    packages: packages.clone(),
+                    removes: reviewed.map(UpdatePlan::removals).unwrap_or_default(),
+                },
+                would_remove,
+            ),
+            (_, Action::UpgradeSystem { tool, .. }) => self.ask_helper_reporting(
+                HelperOperation::UpgradeSystem {
+                    tool: tool.clone(),
+                    brings: reviewed
+                        .and_then(|plan| plan.simulation.as_ref())
+                        .map(|simulation| simulation.brings()),
+                    removes: reviewed.map(UpdatePlan::removals).unwrap_or_default(),
+                },
+                would_remove,
+            ),
             (
                 _,
                 Action::HoldPackage {
@@ -479,6 +490,12 @@ impl Housekeeper {
     }
 
     fn ask_helper(&self, operation: HelperOperation) -> StepOutcome {
+        self.ask_helper_reporting(operation, &mut Vec::new())
+    }
+
+    /// [`ask_helper`](Self::ask_helper), keeping in `would_remove` the packages the helper says an update would now
+    /// also remove when it refuses one for that.
+    fn ask_helper_reporting(&self, operation: HelperOperation, would_remove: &mut Vec<String>) -> StepOutcome {
         let Some(helper) = self.platform.root_helper() else {
             return StepOutcome::Failed {
                 reason: NO_HELPER.into(),
@@ -493,9 +510,15 @@ impl Housekeeper {
             Ok(HelperReply::Failed { code, stderr, .. }) => StepOutcome::Failed {
                 reason: failure(code, &stderr),
             },
-            Ok(HelperReply::Refused { reason }) => StepOutcome::Failed {
-                reason: format!("the root helper refused: {reason}"),
-            },
+            Ok(HelperReply::Refused {
+                reason,
+                would_remove: reported,
+            }) => {
+                *would_remove = reported;
+                StepOutcome::Failed {
+                    reason: format!("the root helper refused: {reason}"),
+                }
+            }
             Err(reason) => StepOutcome::Failed { reason },
         }
     }
@@ -508,8 +531,8 @@ struct ChangeJob<'a> {
     steps: &'a [Step],
     /// The checksum an install's file had when it was inspected.
     sha256: Option<&'a str>,
-    /// What an update's plan said, as the package manager told, the update takes.
-    reviewed: Option<&'a UpdateSimulation>,
+    /// An update's plan: what the package manager said it takes, and the removals the user allowed.
+    reviewed: Option<&'a UpdatePlan>,
     leftovers: &'a [Leftover],
 }
 
@@ -524,17 +547,20 @@ impl Job for ChangeJob<'_> {
         let mut records = Vec::new();
         let mut failed = false;
         for step in self.steps {
+            let mut would_remove = Vec::new();
             let outcome = if failed {
                 StepOutcome::Skipped {
                     reason: "an earlier step failed".into(),
                 }
             } else {
-                self.housekeeper.run_step(step, self.sha256, self.reviewed)
+                self.housekeeper
+                    .run_step(step, self.sha256, self.reviewed, &mut would_remove)
             };
             failed |= matches!(outcome, StepOutcome::Failed { .. });
             records.push(StepRecord {
                 step: step.clone(),
                 outcome,
+                would_remove,
             });
         }
         for leftover in self.leftovers {
@@ -554,6 +580,7 @@ impl Job for ChangeJob<'_> {
             records.push(StepRecord {
                 step: Step::trash(Actor::User, &leftover.path),
                 outcome,
+                would_remove: Vec::new(),
             });
         }
         records
@@ -585,6 +612,7 @@ fn skipped(steps: &[Step], leftovers: &[Leftover], reason: &str) -> Vec<StepReco
         .map(|step| StepRecord {
             step,
             outcome: StepOutcome::Skipped { reason: reason.into() },
+            would_remove: Vec::new(),
         })
         .collect()
 }
@@ -890,17 +918,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_update_gives_the_helper_what_the_plan_showed_and_records_each_version() {
-        let fixture = Fixture::new();
+    /// `stub:tool`, whose update the stub's tool simulates as removing `old-plugin`.
+    fn updating() -> Stub {
         let tool = package("stub", "tool", None, &[]);
-        let simulation = UpdateSimulation {
+        let simulation = crate::update_plan::UpdateSimulation {
             by: "stub".into(),
             upgrades: vec![VersionChange::new("tool", Some("1.0".into()), "2.0")],
             removes: vec!["old-plugin".into()],
-            ..UpdateSimulation::default()
+            ..crate::update_plan::UpdateSimulation::default()
         };
-        let stub = Stub {
+        Stub {
             id: "stub",
             updates: Some(crate::update::Checked {
                 updates: vec![crate::update::Update::of(&tool, "2.0")],
@@ -910,9 +937,15 @@ mod tests {
             in_update_all: true,
             update_simulation: Some(simulation),
             ..Stub::default()
-        };
-        let (hk, helper) = housekeeper_removing(&fixture, vec![stub], FakeRunner::new(), done());
-        let review = hk.plan_updates(&crate::update_plan::UpdateChoice::All);
+        }
+    }
+
+    #[test]
+    fn an_update_gives_the_helper_what_the_plan_showed_and_records_each_version() {
+        let fixture = Fixture::new();
+        let (hk, helper) = housekeeper_removing(&fixture, vec![updating()], FakeRunner::new(), done());
+        let allowed = ["libcurl-mini4".to_string()];
+        let review = hk.plan_updates_allowing(&crate::update_plan::UpdateChoice::All, &allowed);
         assert_eq!(hk.updates_still_as_reviewed(&review), Ok(()));
 
         let updated = hk.update(&review.plans[0], &Cancel::default(), &|_| {});
@@ -929,9 +962,9 @@ mod tests {
                     package: "tool".into(),
                     version: "2.0".into()
                 }],
-                removes: vec!["old-plugin".into()],
+                removes: vec!["old-plugin".into(), "libcurl-mini4".into()],
             },
-            "the helper may remove only what the plan showed"
+            "the helper may remove only what the plan showed and what the user allowed"
         );
         assert_eq!(history(&fixture.host(FakeRunner::new())).unwrap(), [updated.entry]);
         let last = hk.last_update_check().unwrap();
@@ -944,6 +977,29 @@ mod tests {
             last.sources[0].status,
             crate::update::CheckStatus::Ok { updates: 0, .. }
         ));
+    }
+
+    #[test]
+    fn the_removals_the_helper_refuses_an_update_for_are_recorded_with_its_step() {
+        let fixture = Fixture::new();
+        let refused = HelperReply::Refused {
+            reason: "the update would now also remove libcurl-mini4".into(),
+            would_remove: vec!["libcurl-mini4".into()],
+        };
+        let (hk, _) = housekeeper_removing(&fixture, vec![updating()], FakeRunner::new(), refused);
+        let review = hk.plan_updates(&crate::update_plan::UpdateChoice::All);
+        let updated = hk.update(&review.plans[0], &Cancel::default(), &|_| {});
+        assert_eq!(updated.entry.outcome, ChangeOutcome::Failed);
+        assert_eq!(updated.entry.steps[0].would_remove, ["libcurl-mini4"]);
+        assert_eq!(
+            history(&fixture.host(FakeRunner::new())).unwrap()[0].steps[0].would_remove,
+            ["libcurl-mini4"],
+            "the history keeps them for the next try"
+        );
+        assert!(
+            hk.last_update_check().unwrap().updates.len() == 1,
+            "a failed update is still offered"
+        );
     }
 
     #[test]
@@ -966,7 +1022,9 @@ mod tests {
                 from: "its .zsync file".into(),
             })
         };
-        let run = |to: &str, url: &str, digest| hk.run_step(&Step::download(url, home(to), digest), None, None);
+        let run = |to: &str, url: &str, digest| {
+            hk.run_step(&Step::download(url, home(to), digest), None, None, &mut Vec::new())
+        };
         let read = |to: &str| fixture.host(FakeRunner::new()).read_optional(home(to)).unwrap();
 
         let sha1 = digest(DigestAlgorithm::Sha1, "F572D396FAE9206628714FB2CE00F72E94F2258F");

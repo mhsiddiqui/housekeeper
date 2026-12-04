@@ -232,6 +232,29 @@ export function downloadsToInstall(task: Task, tasks: Task[]): { after: InstallA
   return task.installs.map((after, index) => ({ after, index })).filter(({ after }) => !taken.has(after.file));
 }
 
+/**
+ * For an update the root helper refused because it would now also remove packages its plan did not show (D59): what
+ * it named, and the same updates to plan again allowing those and the removals allowed before. `null` otherwise, and
+ * once a later update of the same source is queued, running or done.
+ */
+export function removalsToAllow(
+  task: Task,
+  tasks: Task[],
+): { reported: string[]; items: string[]; allowRemovals: string[] } | null {
+  if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "failed") return null;
+  const retried = tasks.some(
+    (other) =>
+      other.id > task.id &&
+      other.change === "update" &&
+      other.item === task.item &&
+      (isActive(other) || (other.state.state === "finished" && other.state.outcome === "done")),
+  );
+  const reported = [...new Set((task.entry?.steps ?? []).flatMap((record) => record.would_remove ?? []))];
+  if (retried || reported.length === 0) return null;
+  const allowRemovals = [...task.allowed_removals, ...reported.filter((id) => !task.allowed_removals.includes(id))];
+  return { reported, items: task.updates, allowRemovals };
+}
+
 /** How far along a state is: queued, then on its way, then over. A state never goes back to an earlier stage. */
 function stage(state: TaskState): number {
   switch (state.state) {

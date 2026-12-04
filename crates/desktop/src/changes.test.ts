@@ -6,6 +6,7 @@ import {
   leftoverSize,
   mergeTask,
   newestEntriesFirst,
+  removalsToAllow,
   taskStateText,
 } from "./changes";
 import type { HistoryEntry, Leftover, Task, TaskState } from "./types";
@@ -21,6 +22,8 @@ function task(id: number, state: TaskState, queued_at = 1_700_000_000 + id): Tas
     entry: null,
     history_error: null,
     installs: [],
+    updates: [],
+    allowed_removals: [],
   };
 }
 
@@ -191,5 +194,41 @@ describe("downloads an update leaves for their install review", () => {
     expect(files([update, install({ state: "queued" })])).toEqual([[1, "/home/u/Downloads/B.AppImage"]]);
     expect(files([update, install(done)])).toEqual([[1, "/home/u/Downloads/B.AppImage"]]);
     expect(files([update, install({ state: "refused", reason: "it changed" })])).toHaveLength(2);
+  });
+});
+
+describe("updates the root helper refused for removals", () => {
+  const system = { by: "helper" as const, action: { kind: "upgrade-system" as const, tool: "zypper", argv: ["zypper", "dup"] } };
+  const refused = (wouldRemove: string[], outcome: "failed" | "done" = "failed"): Task => ({
+    ...task(1, { state: "finished", outcome }),
+    change: "update",
+    item: "rpm",
+    updates: ["rpm:curl", "rpm:vim"],
+    allowed_removals: ["libfoo"],
+    entry: {
+      at: 1,
+      change: "update",
+      item: "rpm",
+      title: "RPM packages",
+      steps: [{ step: system, outcome: { state: "failed", reason: "refused" }, would_remove: wouldRemove }],
+      outcome,
+    },
+  });
+
+  it("offers the same updates again, allowing what was allowed before and what the helper named", () => {
+    const task = refused(["libcurl-mini4", "libfoo"]);
+    expect(removalsToAllow(task, [task])).toEqual({
+      reported: ["libcurl-mini4", "libfoo"],
+      items: ["rpm:curl", "rpm:vim"],
+      allowRemovals: ["libfoo", "libcurl-mini4"],
+    });
+  });
+
+  it("offers nothing for an update that failed otherwise, one that is done, or one tried again", () => {
+    expect(removalsToAllow(refused([]), [])).toBeNull();
+    expect(removalsToAllow(refused(["libcurl-mini4"], "done"), [])).toBeNull();
+    const failed = refused(["libcurl-mini4"]);
+    const again: Task = { ...failed, id: 2, state: { state: "running" }, entry: null };
+    expect(removalsToAllow(failed, [failed, again])).toBeNull();
   });
 });

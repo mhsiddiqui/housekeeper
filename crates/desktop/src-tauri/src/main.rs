@@ -423,18 +423,23 @@ fn update_refusal(review: &UpdateReview) -> Option<String> {
     }
 }
 
-/// Checks for updates and plans `items` (`source:id` keys), or every update "Update all" takes when `None`, and keeps
-/// the plans for `update`.
+/// Checks for updates and plans `items` (`source:id` keys), or every update "Update all" takes when `None`, allowing
+/// the plans the root helper carries out to remove `allow_removals` (as the helper named them when it refused an
+/// earlier try, D59), and keeps the plans for `update`.
 #[tauri::command]
-async fn plan_updates(backend: State<'_, Handle>, items: Option<Vec<String>>) -> Result<UpdatesReview, String> {
+async fn plan_updates(
+    backend: State<'_, Handle>,
+    items: Option<Vec<String>>,
+    allow_removals: Vec<String>,
+) -> Result<UpdatesReview, String> {
     let backend = Arc::clone(&backend);
     blocking(move || {
         let housekeeper = backend.housekeeper()?;
         let review = {
             let _one_at_a_time = backend.checking.lock().unwrap_or_else(PoisonError::into_inner);
             match &items {
-                Some(items) => housekeeper.plan_updates(&UpdateChoice::Only(items)),
-                None => housekeeper.plan_updates(&UpdateChoice::All),
+                Some(items) => housekeeper.plan_updates_allowing(&UpdateChoice::Only(items), &allow_removals),
+                None => housekeeper.plan_updates_allowing(&UpdateChoice::All, &allow_removals),
             }
         };
         let steps: Vec<Step> = review
