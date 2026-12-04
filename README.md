@@ -371,6 +371,11 @@ Nothing was changed: this is a dry run.
   update brings, anything else), it stops and installs nothing; check again with `housekeeper update`. On Ubuntu, an
   update of the NVIDIA drivers may remove the old kernel's modules package: the plan shows it, and it goes only if you
   said yes to that plan.
+- **When the package manager tells only root what an update removes** (openSUSE Tumbleweed's `zypper dup`, which
+  often replaces one package with another, such as `libcurl-mini4` with `libcurl4`), the plan cannot show it. The root
+  helper then stops, names the packages, and Housekeeper prints the command that tries again allowing just those:
+  `housekeeper update --all --allow-removal libcurl-mini4-8.23.0-3.1.x86_64`. The desktop app's Activity offers
+  "Update again, allowing this…". A protected package is never allowed.
 - Each source's update appears in `housekeeper history`, with each package's version before and after.
 
 The exit status is 0 when every update was installed (with `--dry-run`, when every plan could go ahead), 1 when a plan
@@ -624,8 +629,8 @@ listed), removing safely (`housekeeper remove`: a root helper started through po
 for busy package managers, leftovers moved to the Trash, a history), installing downloaded files (`housekeeper
 inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
 and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); and updates and holds, from
-the command line and the desktop app. Next: updates the root helper refuses because they would now remove packages,
-environment and PATH, discovery, cleanup, and a tracked terminal for install scripts.
+the command line and the desktop app. Next: environment and PATH, discovery, cleanup, and a tracked terminal for install
+scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

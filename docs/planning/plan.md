@@ -81,7 +81,7 @@ source, without root and without changing anything.
 
 **v1 = Phases 1–6**: see every app, remove it the right way, install downloaded files.
 
-## Phase 7: Updates and holds 🚧
+## Phase 7: Updates and holds ✅
 Goal: `housekeeper updates` shows what can be updated, from every source, without root and without changing
 anything; `housekeeper update` carries out a reviewed update, following each distribution's rules; holds are the
 tools' own. Decided in change 0078 (D57–D61).
@@ -98,7 +98,7 @@ tools' own. Decided in change 0078 (D57–D61).
 | 7.8 ✅ | Update checks for apps from downloaded files: an AppImage's update information (`zsync`, `gh-releases-zsync`; a build is newer when its SHA-1 differs), or an update source the user sets (a GitHub repository and file name pattern, `housekeeper update-source`); split from 7.7 in change 0085 (D61, change 0086) |
 | 7.9 ✅ | Updating apps from downloaded files: the new release downloaded into the download folder, checked against the checksum its release publishes, then installed through the install-from-file review (5.x), replacing the old copy (D61, change 0087) |
 | 7.10 ✅ | Desktop app: Updates view (check, what's new, update one or all through Activity), holds in the item view, the last check shown at start; downloaded builds installed from Activity after their install review (change 0088) |
-| 7.11 ⬜ | Updates the root helper refuses because they now remove packages (Tumbleweed's `zypper dup`): the helper reports which, and the user can run the same update again allowing just those removals (`housekeeper update --allow-removal NAME`, and in Activity); chosen by the owner in change 0088 (D59) |
+| 7.11 ✅ | Updates the root helper refuses because they now remove packages (Tumbleweed's `zypper dup`): the helper reports which, and the user can run the same update again allowing just those removals (`housekeeper update --allow-removal NAME`, and in Activity); chosen by the owner in change 0088 (D59, change 0089) |
 
 ## Phase 8: Environment ⬜
 PATH entries, environment variables, aliases: read every shell startup file; edits go into a Housekeeper-managed

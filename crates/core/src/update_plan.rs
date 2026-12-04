@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::hold::read_holds;
 use crate::inventory::{Housekeeper, Selection};
 use crate::model::{Package, SourceInfo};
-use crate::remove::{Step, UpgradeTo};
+use crate::remove::{Action, Step, UpgradeTo};
 use crate::source::{ScanContext, SourceError};
 use crate::update::{Update, UpdateCheck};
 
@@ -35,6 +35,10 @@ pub struct UpdatePlan {
     /// installed package: an app from a downloaded file updates that way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub installs: Vec<InstallAfter>,
+    /// Packages (`Package::id`s, as the root helper named them) the user allowed the update to remove after the helper
+    /// refused it for them (D59): a tool that tells what an update takes only to root cannot show them in the plan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_removals: Vec<String>,
 }
 
 /// A downloaded file to install after an update's steps, in place of an installed package of the same source.
@@ -56,7 +60,24 @@ impl UpdatePlan {
             restart: false,
             simulation: None,
             installs: Vec::new(),
+            allowed_removals: Vec::new(),
         }
+    }
+
+    /// Every package the update may remove: what its simulation showed, then what the user allowed. The root helper
+    /// refuses an update that would remove anything else.
+    pub fn removals(&self) -> Vec<String> {
+        let mut removals = self
+            .simulation
+            .as_ref()
+            .map(|simulation| simulation.removes.clone())
+            .unwrap_or_default();
+        for allowed in &self.allowed_removals {
+            if !removals.contains(allowed) {
+                removals.push(allowed.clone());
+            }
+        }
+        removals
     }
 
     pub fn caution(mut self, caution: impl Into<String>) -> Self {
@@ -183,11 +204,18 @@ impl Housekeeper {
     /// blocks updating a package itself. A held package (D60) is left out of "all", like its tool does, and blocks the
     /// plan when named, until it is released.
     pub fn plan_updates(&self, choice: &UpdateChoice<'_>) -> UpdateReview {
-        self.plan_from(self.check_updates(), choice)
+        self.plan_updates_allowing(choice, &[])
     }
 
-    /// [`plan_updates`](Self::plan_updates) from `check`.
-    fn plan_from(&self, check: UpdateCheck, choice: &UpdateChoice<'_>) -> UpdateReview {
+    /// [`plan_updates`](Self::plan_updates), allowing each plan carried out by the root helper to remove the packages
+    /// `removals` names (`Package::id`s), which the helper reported when it refused the update before (D59). Removing
+    /// a protected package still blocks a plan.
+    pub fn plan_updates_allowing(&self, choice: &UpdateChoice<'_>, removals: &[String]) -> UpdateReview {
+        self.plan_from(self.check_updates(), choice, removals)
+    }
+
+    /// [`plan_updates_allowing`](Self::plan_updates_allowing) from `check`.
+    fn plan_from(&self, check: UpdateCheck, choice: &UpdateChoice<'_>, removals: &[String]) -> UpdateReview {
         let all = self.platform.sources();
         let mut unmatched = Vec::new();
         let chosen: Vec<&Update> = match choice {
@@ -278,6 +306,31 @@ impl Housekeeper {
                 let blockers = blockers(simulation, &installed);
                 plan.blockers.extend(blockers);
             }
+            let by_helper = plan.steps.iter().any(|step| {
+                matches!(
+                    step.action,
+                    Action::UpgradePackages { .. } | Action::UpgradeSystem { .. }
+                )
+            });
+            if by_helper && !removals.is_empty() {
+                plan.allowed_removals = removals.to_vec();
+                plan.cautions.push(format!(
+                    "you allowed the update to remove {}, as the root helper said it would",
+                    removals.join(", ")
+                ));
+                plan.blockers.extend(
+                    installed
+                        .iter()
+                        .filter(|package| removals.contains(&package.id))
+                        .filter_map(|package| {
+                            let why = package.protected.as_ref()?;
+                            Some(format!(
+                                "it would remove {}, which is protected: {why}",
+                                package.display_name()
+                            ))
+                        }),
+                );
+            }
             plans.push(SourcePlan { info, plan });
         }
         // Most tools leave a held package out of their own update lists, so a name without an update may be held.
@@ -305,9 +358,9 @@ impl Housekeeper {
         }
     }
 
-    /// Whether `reviewed` still describes the system (D37, D59): checking and planning the same updates again gives
-    /// the same plans, the package manager's answers included. Only the sources of its plans are checked again, and
-    /// that check is not stored. `Err` says what changed.
+    /// Whether `reviewed` still describes the system (D37, D59): checking and planning the same updates again, with
+    /// the same removals allowed, gives the same plans, the package manager's answers included. Only the sources of
+    /// its plans are checked again, and that check is not stored. `Err` says what changed.
     pub fn updates_still_as_reviewed(&self, reviewed: &UpdateReview) -> Result<(), String> {
         let keys: Vec<String> = reviewed
             .plans
@@ -315,8 +368,14 @@ impl Housekeeper {
             .flat_map(|planned| &planned.plan.updates)
             .map(|update| format!("{}:{}", update.source, update.id))
             .collect();
+        let mut allowed: Vec<String> = Vec::new();
+        for removal in reviewed.plans.iter().flat_map(|planned| &planned.plan.allowed_removals) {
+            if !allowed.contains(removal) {
+                allowed.push(removal.clone());
+            }
+        }
         let check = self.check_sources(|info| reviewed.plans.iter().any(|planned| planned.info.id == info.id));
-        let now = self.plan_from(check, &UpdateChoice::Only(&keys));
+        let now = self.plan_from(check, &UpdateChoice::Only(&keys), &allowed);
         if let Some(gone) = now.unmatched.first() {
             return Err(format!("{gone} has no update any more"));
         }
@@ -329,7 +388,11 @@ impl Housekeeper {
             if plan.updates != then.updates {
                 return Err(format!("the updates of {label} changed"));
             }
-            if plan.steps != then.steps || plan.simulation != then.simulation || plan.blockers != then.blockers {
+            if plan.steps != then.steps
+                || plan.simulation != then.simulation
+                || plan.blockers != then.blockers
+                || plan.allowed_removals != then.allowed_removals
+            {
                 return Err(format!(
                     "planning the updates of {label} again gives a different plan (what they take changed)"
                 ));
@@ -463,6 +526,38 @@ mod tests {
         );
         assert_eq!(hk.updaters().len(), 2);
         assert!(hk.updaters()[0].in_update_all && !hk.updaters()[1].in_update_all);
+    }
+
+    #[test]
+    fn removals_the_user_allows_reach_plans_through_the_helper_but_never_a_protected_package() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![stub("apt", &["curl", "libc6", "libcurl-mini4"], true, None)],
+        );
+        let allowed = ["libcurl-mini4".to_string()];
+        let review = hk.plan_updates_allowing(&UpdateChoice::All, &allowed);
+        let plan = &review.plans[0].plan;
+        assert_eq!(plan.allowed_removals, allowed);
+        assert_eq!(plan.removals(), allowed, "the helper is told it may remove them");
+        assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+        assert!(
+            plan.cautions
+                .iter()
+                .any(|caution| caution.contains("you allowed the update to remove libcurl-mini4"))
+        );
+        assert_eq!(
+            hk.updates_still_as_reviewed(&review),
+            Ok(()),
+            "checked again with the same removals"
+        );
+
+        let protected = hk.plan_updates_allowing(&UpdateChoice::All, &["libc6".to_string()]);
+        assert_eq!(
+            protected.plans[0].plan.blockers,
+            ["it would remove libc6, which is protected: dpkg marks it Essential"]
+        );
     }
 
     #[test]

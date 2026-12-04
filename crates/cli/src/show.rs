@@ -396,7 +396,7 @@ fn removal(plan: &RemovalPlan) -> Vec<String> {
 }
 
 /// `argv` as one line, quoting arguments that are empty or hold spaces or quotes so the line reads unambiguously.
-fn command_line(argv: &[String]) -> String {
+pub fn command_line(argv: &[String]) -> String {
     let quoted: Vec<String> = argv
         .iter()
         .map(|arg| {

@@ -124,7 +124,7 @@ impl Updater for Dnf {
         match simulate_upgrade(host, &packages) {
             Err(error) if error.reason().contains("superuser privileges") => Ok(plan.caution(
                 "this dnf works out what else the update takes only as root, so the root helper asks it before \
-                 changing anything and stops if it would remove a package",
+                 changing anything and stops if it would remove a package, naming it so you can allow it",
             )),
             simulation => Ok(plan.simulated(simulation)),
         }

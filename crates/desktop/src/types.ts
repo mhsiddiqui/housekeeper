@@ -305,7 +305,8 @@ export interface HistoryEntry {
   file?: string;
   /** For an update, each package's version before and the one it was reviewed to get. */
   versions?: VersionChange[];
-  steps: { step: Step; outcome: StepOutcome }[];
+  /** `would_remove`: what the root helper said an update step would now also remove, which its plan did not show. */
+  steps: { step: Step; outcome: StepOutcome; would_remove?: string[] }[];
   outcome: ChangeOutcome;
 }
 
@@ -335,6 +336,9 @@ export interface Task {
   history_error: string | null;
   /** Files an update downloads, each installed through its own review once the update is done (D61). */
   installs: InstallAfter[];
+  /** The updates an update task carries out (`source:id`) and the removals it allowed, to plan them again. */
+  updates: string[];
+  allowed_removals: string[];
 }
 
 // Updates and holds (chunk 7.10).
@@ -405,6 +409,8 @@ export interface UpdatePlan {
   restart?: boolean;
   simulation?: UpdateSimulation;
   installs?: InstallAfter[];
+  /** Packages the user allowed the update to remove after the root helper named them. */
+  allowed_removals?: string[];
 }
 
 export interface SourcePlan extends SourceInfo {

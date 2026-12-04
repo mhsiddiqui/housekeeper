@@ -42,7 +42,7 @@ import { Help } from "./Help";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
 import { NotesModal, Updates } from "./Updates";
-import { UpdateModal } from "./UpdateModal";
+import { UpdateModal, type UpdateTarget } from "./UpdateModal";
 import type { About, Launcher, Package, Scan, SourceInfo, SourceReport, Task, Update, UpdateCheck } from "./types";
 
 const store = browserStore();
@@ -76,7 +76,7 @@ export default function App() {
   const [iconTarget, setIconTarget] = useState<IconTarget | null>(null);
   const [holdTarget, setHoldTarget] = useState<HoldTarget | null>(null);
   // The updates under review: `items` null is "Update all".
-  const [updating, setUpdating] = useState<{ items: string[] | null } | null>(null);
+  const [updating, setUpdating] = useState<UpdateTarget | null>(null);
   const [notesOf, setNotesOf] = useState<Update | null>(null);
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null);
   // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download.
@@ -536,13 +536,19 @@ export default function App() {
                 error={updateError}
                 onCheck={() => void runUpdateCheck()}
                 updaters={about?.updaters ?? []}
-                onUpdate={(items) => setUpdating({ items })}
+                onUpdate={(items) => setUpdating({ items, allowRemovals: [] })}
                 onNotes={setNotesOf}
               />
             ) : view === "install" ? (
               <Install onQueued={queued} />
             ) : view === "activity" ? (
-              <Activity tasks={tasks} error={tasksError} onCancel={cancel} onInstallDownload={setDownloadTarget} />
+              <Activity
+                tasks={tasks}
+                error={tasksError}
+                onCancel={cancel}
+                onInstallDownload={setDownloadTarget}
+                onUpdateAgain={setUpdating}
+              />
             ) : view === "history" ? (
               <History version={historyVersion} />
             ) : view === "settings" ? (
@@ -637,7 +643,7 @@ export default function App() {
       )}
       {updating !== null && (
         <UpdateModal
-          items={updating.items}
+          target={updating}
           onCancel={() => setUpdating(null)}
           onQueued={updatesQueued}
           onChecked={setUpdateCheck}

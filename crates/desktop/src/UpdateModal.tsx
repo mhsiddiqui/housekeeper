@@ -6,9 +6,15 @@ import { PackageList, Simulated, StepList } from "./Plan";
 import { changeText, versionText } from "./updates";
 import type { SourcePlan, Task, UpdateCheck, UpdatesReview } from "./types";
 
-interface Props {
-  /** The updates to plan (`source:id` keys), or `null` for every update "Update all" takes. */
+/** Which updates to plan, and the removals the user allowed after the root helper named them. */
+export interface UpdateTarget {
+  /** `source:id` keys, or `null` for every update "Update all" takes. */
   items: string[] | null;
+  allowRemovals: string[];
+}
+
+interface Props {
+  target: UpdateTarget;
   onCancel: () => void;
   /** The updates were queued: one change per source. */
   onQueued: (tasks: Task[]) => void;
@@ -19,7 +25,8 @@ interface Props {
 type Phase = { kind: "planning" } | { kind: "failed"; error: string } | { kind: "review"; review: UpdatesReview };
 
 /** The update review (D58, D59): each source's plan by its own tool's rules, and Update to queue them all. */
-export function UpdateModal({ items, onCancel, onQueued, onChecked }: Props) {
+export function UpdateModal({ target, onCancel, onQueued, onChecked }: Props) {
+  const { items } = target;
   const [phase, setPhase] = useState<Phase>({ kind: "planning" });
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -27,7 +34,7 @@ export function UpdateModal({ items, onCancel, onQueued, onChecked }: Props) {
 
   useEffect(() => {
     let current = true;
-    planUpdates(items).then(
+    planUpdates(target.items, target.allowRemovals).then(
       (review) => {
         onChecked(review.check);
         if (current) setPhase({ kind: "review", review });
@@ -40,7 +47,7 @@ export function UpdateModal({ items, onCancel, onQueued, onChecked }: Props) {
       current = false;
     };
     // Planned once when it opens; `onChecked` is the caller's and may change while it is open.
-  }, [items]);
+  }, [target]);
 
   const review = phase.kind === "review" ? phase.review : null;
   const count = review ? review.plans.reduce((sum, planned) => sum + planned.plan.updates.length, 0) : 0;

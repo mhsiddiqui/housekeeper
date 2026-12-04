@@ -125,7 +125,7 @@ impl Updater for Zypper {
     /// the others by name, with `zypper update` (D58). zypper simulates only as root, so the plan has no simulation.
     fn plan(&self, host: &Host, _: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
         let as_root = "zypper works out what else the update takes only as root, so the root helper asks it before \
-                       changing anything and stops if it would remove a package";
+                       changing anything and stops if it would remove a package, naming it so you can allow it";
         if rolling(host)? {
             return Ok(
                 UpdatePlan::new(updates, vec![Step::upgrade_system("zypper", system_command())])
