@@ -1,9 +1,9 @@
 # 0089: Let the user allow the removals the root helper stops an update for
 
 - **Date:** 2026-12-04
-- **Branch / PR:** `feat/accept-update-removals`, #N
+- **Branch / PR:** `feat/accept-update-removals`, #79
 - **Plan chunks:** 7.11 (see [plan](../planning/plan.md))
-- **Commits:** `hash`, and the commit list
+- **Commits:** `35f1b72`, and the commit list
 
 ## What changed
 An update the root helper refuses because it would now remove packages its plan did not show can be run again,
