@@ -17,6 +17,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "history",
         "about",
         "icons",
+        "last_update_check",
+        "check_updates",
+        "plan_updates",
+        "update",
+        "release_notes",
+        "plan_hold",
+        "hold",
+        "inspect_download",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

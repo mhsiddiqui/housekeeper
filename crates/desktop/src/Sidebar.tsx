@@ -5,7 +5,7 @@ import { SourceDot } from "./parts";
 import type { Package, SourceInfo, SystemInfo } from "./types";
 
 /** The page's views; the Library is the one with the drawer. */
-export type View = "library" | "install" | "activity" | "history" | "settings" | "help";
+export type View = "library" | "updates" | "install" | "activity" | "history" | "settings" | "help";
 
 interface Props {
   system: SystemInfo | null;
@@ -21,9 +21,12 @@ interface Props {
   onView: (view: View) => void;
   /** Tasks not over yet, for Activity's badge. */
   activeTasks: number;
+  /** Updates the last check found, for Updates' badge; `null` before the first check. */
+  updates: number | null;
 }
 
-export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter, view, onView, activeTasks }: Props) {
+export function Sidebar(props: Props) {
+  const { system, shown, sources, sourceOf, filter, onFilter, view, onView, activeTasks, updates } = props;
   const library = view === "library";
   const counts = countBySource(shown);
   const sizes = sizeBySource(shown);
@@ -69,6 +72,17 @@ export function Sidebar({ system, shown, sources, sourceOf, filter, onFilter, vi
               </button>
             );
           })}
+        <NavItem
+          label="Updates"
+          current={view === "updates"}
+          onClick={() => onView("updates")}
+          badge={updates !== null && updates > 0 ? updates : undefined}
+          badgeText="available"
+        >
+          <path d="M12 20V8" />
+          <path d="M7 13l5-5 5 5" />
+          <path d="M4 4h16" />
+        </NavItem>
         <NavItem label="Install from file" current={view === "install"} onClick={() => onView("install")}>
           <path d="M12 3v12" />
           <path d="M7 10l5 5 5-5" />
@@ -129,6 +143,8 @@ function NavItem(props: {
   current: boolean;
   onClick: () => void;
   badge?: number;
+  /** What the badge counts, for screen readers: "not finished". */
+  badgeText?: string;
   children: ReactNode;
 }) {
   return (
@@ -145,7 +161,7 @@ function NavItem(props: {
       {props.badge !== undefined && (
         <span className="badge">
           {props.badge}
-          <span className="sr-only"> not finished</span>
+          <span className="sr-only"> {props.badgeText ?? "not finished"}</span>
         </span>
       )}
     </button>

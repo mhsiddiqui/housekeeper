@@ -7,7 +7,10 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
-use housekeeper_core::{Cancel, Details, Event, Housekeeper, IconReview, Inspection, Leftover, LockHolder};
+use housekeeper_core::{
+    Cancel, Details, Event, HoldReview, Housekeeper, IconReview, Inspection, InstallAfter, Leftover, LockHolder,
+    UpdateReview,
+};
 use serde::Serialize;
 
 /// How many reviews are kept; the oldest is forgotten first. A forgotten review has to be made again.
@@ -18,6 +21,9 @@ pub enum Reviewed {
     Removal(Box<Details>),
     Install(Box<Inspection>),
     Icon(Box<IconReview>),
+    /// Updates as planned; a task carries out one source's plan, so it is queued with that plan alone.
+    Update(Box<UpdateReview>),
+    Hold(Box<HoldReview>),
 }
 
 /// Reviews waiting to be carried out, by number.
@@ -84,6 +90,8 @@ pub struct Task {
     /// As written to the history, once it ran.
     pub entry: Option<HistoryEntry>,
     pub history_error: Option<String>,
+    /// Files an update downloads, to install through their own review once it is done (D61).
+    pub installs: Vec<InstallAfter>,
 }
 
 /// A task's work, for the worker.
@@ -122,18 +130,41 @@ impl Changes {
 
     /// Queues `reviewed` (with the leftover folders the user ticked, for a removal) and gives its task.
     pub fn queue(&self, reviewed: Reviewed, leftovers: Vec<Leftover>) -> Result<Task, String> {
-        let (change, item, title) = match &reviewed {
+        let (change, item, title, installs) = match &reviewed {
             Reviewed::Removal(details) => (
                 Change::Remove,
                 details.package.key(),
                 details.package.display_name().to_string(),
+                Vec::new(),
             ),
             Reviewed::Install(inspection) => (
                 Change::Install,
                 inspection.path.display().to_string(),
                 inspection.display_name(),
+                Vec::new(),
             ),
-            Reviewed::Icon(review) => (Change::Icon, review.item.clone(), review.title.clone()),
+            Reviewed::Icon(review) => (Change::Icon, review.item.clone(), review.title.clone(), Vec::new()),
+            Reviewed::Update(review) => {
+                let [planned] = review.plans.as_slice() else {
+                    return Err("an update task carries out one source's plan".into());
+                };
+                let title = match planned.plan.updates.as_slice() {
+                    [one] => one.name.clone(),
+                    many => format!("{} ({} updates)", planned.info.label, many.len()),
+                };
+                (
+                    Change::Update,
+                    planned.info.id.to_string(),
+                    title,
+                    planned.plan.installs.clone(),
+                )
+            }
+            Reviewed::Hold(review) => (
+                if review.hold { Change::Hold } else { Change::Unhold },
+                review.package.key(),
+                review.package.display_name().to_string(),
+                Vec::new(),
+            ),
         };
         let cancel = Cancel::default();
         let task = {
@@ -147,6 +178,7 @@ impl Changes {
                 state: TaskState::Queued,
                 entry: None,
                 history_error: None,
+                installs,
             };
             tasks.push((task.clone(), cancel.clone()));
             task
@@ -194,6 +226,26 @@ impl Changes {
         change(task);
         Some(task.clone())
     }
+
+    /// The source and the `index`th download of task `id`, an update that is done (D61), to review its install.
+    pub fn downloaded(&self, id: u64, index: usize) -> Result<(String, InstallAfter), String> {
+        let tasks = self.tasks();
+        let (task, _) = tasks
+            .iter()
+            .find(|(task, _)| task.id == id)
+            .ok_or_else(|| format!("there is no change numbered {id}"))?;
+        let done = TaskState::Finished {
+            outcome: ChangeOutcome::Done,
+        };
+        if task.change != Change::Update || task.state != done {
+            return Err(format!("{} is not a finished update", task.title));
+        }
+        let after = task
+            .installs
+            .get(index)
+            .ok_or_else(|| format!("{} downloaded no file {index}", task.title))?;
+        Ok((task.item.clone(), after.clone()))
+    }
 }
 
 /// Carries out the work on the line, one task at a time, until the line closes. `told` hears every task's new state.
@@ -213,6 +265,8 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             Reviewed::Removal(details) => housekeeper.still_as_reviewed(details),
             Reviewed::Install(inspection) => housekeeper.still_as_inspected(inspection),
             Reviewed::Icon(review) => housekeeper.icon_still_as_reviewed(review),
+            Reviewed::Update(review) => housekeeper.updates_still_as_reviewed(review),
+            Reviewed::Hold(review) => housekeeper.hold_still_as_reviewed(review),
         };
         if let Err(reason) = checked {
             tell(work.id, &|task| {
@@ -231,6 +285,18 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             Reviewed::Removal(details) => housekeeper.remove(details, &work.leftovers, &work.cancel, &events),
             Reviewed::Install(inspection) => housekeeper.install(inspection, &work.cancel, &events),
             Reviewed::Icon(review) => housekeeper.change_icon(review, &work.cancel, &events),
+            Reviewed::Update(review) => match review.plans.first() {
+                Some(planned) => housekeeper.update(planned, &work.cancel, &events),
+                None => {
+                    tell(work.id, &|task| {
+                        task.state = TaskState::Refused {
+                            reason: "there was no plan to carry out".into(),
+                        };
+                    });
+                    continue;
+                }
+            },
+            Reviewed::Hold(review) => housekeeper.hold(review, &work.cancel, &events),
         };
         tell(work.id, &|task| {
             task.state = TaskState::Finished {
@@ -298,5 +364,32 @@ mod tests {
         assert!(changes.cancel(over.id).is_err());
         assert!(changes.cancel(99).is_err());
         assert_eq!(changes.list().len(), 2);
+    }
+
+    #[test]
+    fn a_download_is_installed_only_after_its_update_is_done() {
+        let (changes, _line) = Changes::new();
+        let task = changes.queue(file("app.deb"), Vec::new()).unwrap();
+        changes.update(task.id, |task| {
+            task.change = Change::Update;
+            task.item = "appimage".into();
+            task.installs = vec![InstallAfter {
+                file: PathBuf::from("/home/user/Downloads/App-2.AppImage"),
+                replacing: "/home/user/Applications/App-1.AppImage".into(),
+            }];
+        });
+        assert!(
+            changes.downloaded(task.id, 0).is_err(),
+            "the download is not there before the update is done"
+        );
+        changes.update(task.id, |task| {
+            task.state = TaskState::Finished {
+                outcome: ChangeOutcome::Done,
+            }
+        });
+        let (source, after) = changes.downloaded(task.id, 0).unwrap();
+        assert_eq!(source, "appimage");
+        assert_eq!(after.file, PathBuf::from("/home/user/Downloads/App-2.AppImage"));
+        assert!(changes.downloaded(task.id, 1).is_err());
     }
 }

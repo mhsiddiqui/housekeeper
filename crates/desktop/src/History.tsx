@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { errorMessage, history } from "./api";
 import { CHANGE_DONE_TEXT, formatDateTime, newestEntriesFirst, OUTCOME_TEXT } from "./changes";
 import { StepList } from "./Plan";
+import { changeText } from "./updates";
 import type { ChangeOutcome, HistoryEntry } from "./types";
 
 const OUTCOME_TONE: Record<ChangeOutcome, string> = { done: "ok", failed: "err", "not-done": "" };
@@ -56,6 +57,9 @@ export function History({ version }: { version: number }) {
                   </div>
                   <div className="desc mono">{entry.item}</div>
                   {entry.file && <div className="desc mono">{entry.file}</div>}
+                  {entry.versions && entry.versions.length > 0 && (
+                    <div className="desc mono">{entry.versions.map(changeText).join(", ")}</div>
+                  )}
                 </div>
                 <span className={`pill ${OUTCOME_TONE[entry.outcome]}`}>{OUTCOME_TEXT[entry.outcome]}</span>
               </div>

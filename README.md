@@ -544,9 +544,9 @@ which keeps the groups it shows and their installs.
 ## Privacy and safety
 - **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `history` and `remove --dry-run` only read the
   system: package databases, metadata files and the package managers' query commands, each with a timeout.
-  `housekeeper remove` and `housekeeper install` are the commands that change the system, and in the desktop app also a
-  new icon for an app. They show the plan first, ask (unless `--yes`), check the plan again just before acting, and run
-  the steps the way the item's installer (or the file's format) intends.
+  `housekeeper remove`, `install`, `update`, `hold` and `unhold` are the commands that change the system, and in the
+  desktop app also a new icon for an app. They show the plan first, ask (unless `--yes`), check the plan again just
+  before acting, and run the steps the way the item's installer (or the file's format) intends.
 - **Root only when a step needs it.** Run Housekeeper as yourself. A step that needs root goes through its root
   helper, which `pkexec` starts after asking for an administrator's password, every time. The helper takes one
   request, removes only installed packages through the system's own package tool, installs only its own copy of a
@@ -604,7 +604,12 @@ tick), and "Install from file" takes a file you drop on the window or choose wit
 the computer, as `housekeeper inspect` and `install` would. "Change icon…" in an item's details gives the app's menu
 entry an image you choose (PNG or SVG): a copy of its entry with that icon goes into `~/.local/share/applications`,
 which menus read first, and "Restore original icon" moves that copy and the image to the Trash again; removing the
-app takes them too. Changes run one at a time; Activity follows them and History lists every change made so far.
+app takes them too. Updates shows the last update check at once and checks again only when you ask ("Check now"); you
+can read what is new in an update, then update chosen items, one, or all ("Update all" takes the package managers that
+keep holds, as `housekeeper update --all` does), after the same review `housekeeper update` shows. A new build of an
+AppImage is downloaded first; Activity then offers its install review, and installing it replaces the old copy. An
+item's details offer "Hold at this version…" or "Release hold…" where its package manager keeps holds. Changes run one
+at a time; Activity follows them and History lists every change made so far, with each updated package's versions.
 Steps that need root use the
 root helper that Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps
 fail and say so, and the app warns before you start one. On first start it says what it found on this computer and
@@ -618,8 +623,9 @@ duplicates), removal planning (the way each installer intended, simulated, prote
 listed), removing safely (`housekeeper remove`: a root helper started through polkit, an operation queue that waits
 for busy package managers, leftovers moved to the Trash, a history), installing downloaded files (`housekeeper
 inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
-and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1). Next: updates, environment
-and PATH, discovery, cleanup, and a tracked terminal for install scripts.
+and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); and updates and holds, from
+the command line and the desktop app. Next: updates the root helper refuses because they would now remove packages,
+environment and PATH, discovery, cleanup, and a tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

@@ -191,7 +191,8 @@ impl Housekeeper {
     /// version before and the one it was reviewed to get. Steps run in order and stop at the first that fails; the
     /// root helper's steps carry what the plan's simulation showed, so the helper refuses an update that now takes
     /// more. The change waits in the operation queue while its backend's lock is held; `cancel` stops it before it
-    /// starts. A blocked or empty plan is not carried out.
+    /// starts. A blocked or empty plan is not carried out. Once it is done, its updates leave the stored last check
+    /// (the files it downloads are installed through their own review, `UpdatePlan::installs`).
     pub fn update(&self, planned: &SourcePlan, cancel: &Cancel, events: &(dyn Fn(Event) + Sync)) -> Recorded {
         let plan = &planned.plan;
         let refusal = if !plan.blockers.is_empty() {
@@ -227,7 +228,11 @@ impl Housekeeper {
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
-        self.carry(entry, job, refusal, cancel, events)
+        let recorded = self.carry(entry, job, refusal, cancel, events);
+        if recorded.entry.outcome == ChangeOutcome::Done {
+            self.forget_updates(&plan.updates);
+        }
+        recorded
     }
 
     /// Holds or releases a package as `reviewed` plans (D60) and records the outcome in the history. Steps run in
@@ -929,6 +934,16 @@ mod tests {
             "the helper may remove only what the plan showed"
         );
         assert_eq!(history(&fixture.host(FakeRunner::new())).unwrap(), [updated.entry]);
+        let last = hk.last_update_check().unwrap();
+        assert!(
+            last.updates.is_empty(),
+            "a done update is no longer offered: {:?}",
+            last.updates
+        );
+        assert!(matches!(
+            last.sources[0].status,
+            crate::update::CheckStatus::Ok { updates: 0, .. }
+        ));
     }
 
     #[test]

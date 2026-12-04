@@ -68,7 +68,9 @@ export function SetupDialog({ about, aboutError, theme, onTheme, onDone }: Setup
           </>
         )}
         <h3 className="section-title">Privacy</h3>
-        <p className="fact-line">No network connections, no account, no telemetry.</p>
+        <p className="fact-line">
+          Online only when you check for or install updates. No account, no telemetry.
+        </p>
         <h3 className="section-title">Appearance</h3>
         <ThemeChoice name="setup-theme" value={theme} onChange={onTheme} />
       </div>

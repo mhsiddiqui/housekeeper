@@ -7,12 +7,16 @@ import type {
   About,
   FileReview,
   HistoryEntry,
+  HoldChangeReview,
   IconChangeReview,
+  NotesLookup,
   RemovalReview,
   Scan,
   SourceReport,
   StoredScan,
   Task,
+  UpdateCheck,
+  UpdatesReview,
 } from "./types";
 
 /** Tauri rejects with whatever the command returned as its error, usually a string. */
@@ -93,6 +97,46 @@ export function history(): Promise<HistoryEntry[]> {
 /** Calls `cb` with a task each time its state changes. */
 export function onTask(cb: (task: Task) => void): Promise<UnlistenFn> {
   return listen<Task>("task", (event) => cb(event.payload));
+}
+
+/** The last stored update check, or `null` before the first. Quick. */
+export function lastUpdateCheck(): Promise<UpdateCheck | null> {
+  return invoke<UpdateCheck | null>("last_update_check");
+}
+
+/** Asks every source for its updates, which the backend stores as the last check. Slow: it reaches the network. */
+export function checkUpdates(): Promise<UpdateCheck> {
+  return invoke<UpdateCheck>("check_updates");
+}
+
+/** Checks again and plans the updates of `items` (`source:id` keys), or every update "Update all" takes. Slow. */
+export function planUpdates(items: string[] | null): Promise<UpdatesReview> {
+  return invoke<UpdatesReview>("plan_updates", { items });
+}
+
+/** Queues the reviewed updates: one task per source. */
+export function update(review: number): Promise<Task[]> {
+  return invoke<Task[]>("update", { review });
+}
+
+/** What is new in the update of `key`, as plain text. May reach the network. */
+export function releaseNotes(key: string): Promise<NotesLookup> {
+  return invoke<NotesLookup>("release_notes", { key });
+}
+
+/** Plans holding the item `key` at its version (`hold`) or releasing it. */
+export function planHold(key: string, hold: boolean): Promise<HoldChangeReview> {
+  return invoke<HoldChangeReview>("plan_hold", { key, hold });
+}
+
+/** Queues the reviewed hold or release. */
+export function hold(review: number): Promise<Task> {
+  return invoke<Task>("hold", { review });
+}
+
+/** Reads the `index`th file the finished update `task` downloaded and plans installing it in place of the old copy. */
+export function inspectDownload(task: number, index: number): Promise<FileReview> {
+  return invoke<FileReview>("inspect_download", { task, index });
 }
 
 /** Housekeeper's version, this computer, its sources, the root helper and Housekeeper's own files. Quick. */

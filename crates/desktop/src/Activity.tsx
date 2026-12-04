@@ -1,6 +1,14 @@
 import { useState } from "react";
 import { errorMessage } from "./api";
-import { CHANGE_TEXT, formatDateTime, isCancellable, newestTasksFirst, taskStateText } from "./changes";
+import {
+  CHANGE_TEXT,
+  downloadsToInstall,
+  formatDateTime,
+  isCancellable,
+  newestTasksFirst,
+  taskStateText,
+} from "./changes";
+import type { DownloadTarget } from "./Install";
 import { StepList } from "./Plan";
 import type { Task, TaskState } from "./types";
 
@@ -23,9 +31,18 @@ function mark(state: TaskState): { glyph: string; tone: string } {
   }
 }
 
-/** Every change since the app started, newest first. `error`: the list could not be fetched at start. */
-export function Activity(props: { tasks: Task[]; error: string | null; onCancel: (id: number) => Promise<void> }) {
-  const { tasks, onCancel } = props;
+interface Props {
+  tasks: Task[];
+  /** The list could not be fetched at start. */
+  error: string | null;
+  onCancel: (id: number) => Promise<void>;
+  /** Opens the install review of a file a finished update downloaded. */
+  onInstallDownload: (target: DownloadTarget) => void;
+}
+
+/** Every change since the app started, newest first. */
+export function Activity(props: Props) {
+  const { tasks, onCancel, onInstallDownload } = props;
   const [cancelling, setCancelling] = useState<Set<number>>(new Set());
   const [errors, setErrors] = useState<Map<number, string>>(new Map());
 
@@ -52,7 +69,7 @@ export function Activity(props: { tasks: Task[]; error: string | null; onCancel:
   return (
     <>
       <h1>Activity</h1>
-      <p className="sub">The removals and installs you started, one at a time, newest first.</p>
+      <p className="sub">The changes you started, one at a time, newest first.</p>
       {props.error && (
         <div className="callout err" role="alert">
           <b>Changes made earlier in this session could not be listed.</b> {props.error}
@@ -60,7 +77,7 @@ export function Activity(props: { tasks: Task[]; error: string | null; onCancel:
       )}
       {tasks.length === 0 ? (
         <div className="list">
-          <div className="empty">Nothing yet. Removals and installs you start appear here.</div>
+          <div className="empty">Nothing yet. Removals, installs, updates and holds you start appear here.</div>
         </div>
       ) : (
         <div className="list" role="list" aria-label="Changes">
@@ -83,6 +100,21 @@ export function Activity(props: { tasks: Task[]; error: string | null; onCancel:
                   {task.state.state === "finished" && task.entry && (
                     <StepList steps={task.entry.steps} label={`Steps of ${task.title}`} />
                   )}
+                  {downloadsToInstall(task, tasks).map(({ after, index }) => (
+                    <div className="callout info with-action" key={after.file}>
+                      <span className="grow">
+                        <b>Downloaded.</b> <span className="mono">{after.file}</span> is installed in place of{" "}
+                        <span className="mono">{after.replacing}</span> once you review it.
+                      </span>
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        onClick={() => onInstallDownload({ task: task.id, index, file: after.file })}
+                      >
+                        Review install…
+                      </button>
+                    </div>
+                  ))}
                   {task.history_error && (
                     <div className="callout warn">
                       <b>It is missing from the history.</b> {task.history_error}

@@ -77,8 +77,9 @@ export function Help({ about, aboutError, onRetryAbout, onSetup }: Props) {
                 every time.
               </li>
               <li>
-                Housekeeper makes no network connections, has no account and sends no telemetry. Everything it reads
-                stays on this computer.
+                Housekeeper goes online only when you check for updates, read what is new, or install an update: its
+                package managers fetch their lists, and its own lookups use HTTPS only. It has no account and sends no
+                telemetry.
               </li>
             </ul>
             {about && (

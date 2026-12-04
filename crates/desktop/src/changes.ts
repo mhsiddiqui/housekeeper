@@ -7,6 +7,7 @@ import type {
   FilesSummary,
   Fit,
   HistoryEntry,
+  InstallAfter,
   Leftover,
   LeftoverKind,
   LockHolder,
@@ -211,6 +212,24 @@ export function activeCount(tasks: Task[]): number {
 /** Can still be cancelled: it has not started. */
 export function isCancellable(task: Task): boolean {
   return task.state.state === "queued" || task.state.state === "waiting";
+}
+
+/**
+ * The files a finished update downloaded that still wait for their install review, with their index on the task: one
+ * whose install is queued, running or done is no longer offered.
+ */
+export function downloadsToInstall(task: Task, tasks: Task[]): { after: InstallAfter; index: number }[] {
+  if (task.state.state !== "finished" || task.state.outcome !== "done") return [];
+  const taken = new Set(
+    tasks
+      .filter(
+        (other) =>
+          other.change === "install" &&
+          (isActive(other) || (other.state.state === "finished" && other.state.outcome === "done")),
+      )
+      .map((other) => other.item),
+  );
+  return task.installs.map((after, index) => ({ after, index })).filter(({ after }) => !taken.has(after.file));
 }
 
 /** How far along a state is: queued, then on its way, then over. A state never goes back to an earlier stage. */

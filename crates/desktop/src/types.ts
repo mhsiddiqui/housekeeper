@@ -108,6 +108,8 @@ export interface About {
   system: SystemInfo;
   /** Every source of this system, in order. */
   sources: { info: SourceInfo; availability: Availability }[];
+  /** What each source's updater can do, in platform order; sources without one are missing. */
+  updaters: UpdaterInfo[];
   /** `null`: steps that need root can run. Otherwise why they cannot. */
   root_helper: string | null;
   /** Where Housekeeper keeps its own files. */
@@ -301,7 +303,7 @@ export interface HistoryEntry {
   item: string;
   title: string;
   file?: string;
-  /** For an update made with the CLI, each package's version before and the one it was reviewed to get. */
+  /** For an update, each package's version before and the one it was reviewed to get. */
   versions?: VersionChange[];
   steps: { step: Step; outcome: StepOutcome }[];
   outcome: ChangeOutcome;
@@ -331,4 +333,117 @@ export interface Task {
   state: TaskState;
   entry: HistoryEntry | null;
   history_error: string | null;
+  /** Files an update downloads, each installed through its own review once the update is done (D61). */
+  installs: InstallAfter[];
+}
+
+// Updates and holds (chunk 7.10).
+
+/** What one source's updater can do. */
+export interface UpdaterInfo {
+  source: string;
+  /** "Update all" takes its updates; the others are updated only when chosen. */
+  in_update_all: boolean;
+  /** Its tool keeps holds Housekeeper can change. */
+  holds: boolean;
+  takes_update_source: boolean;
+}
+
+/** A newer version of an installed package. */
+export interface Update {
+  source: string;
+  /** The installed package's `id`. */
+  id: string;
+  name: string;
+  installed: string | null;
+  version: string;
+  origin?: string;
+  security?: boolean;
+}
+
+export type CheckStatus =
+  | { state: "ok"; updates: number; data_from?: number; warnings?: string[] }
+  | { state: "failed"; error: string };
+
+export interface CheckReport extends SourceInfo {
+  status: CheckStatus;
+  elapsed_ms: number;
+}
+
+export interface UpdateCheck {
+  schema: number;
+  /** Unix seconds. */
+  checked_at: number;
+  /** The sources that can tell, in platform order. */
+  sources: CheckReport[];
+  /** In source order, then by name. */
+  updates: Update[];
+  warnings?: string[];
+}
+
+/** What the package manager says an update takes, asked without root where it can. */
+export interface UpdateSimulation {
+  by: string;
+  upgrades?: VersionChange[];
+  installs?: VersionChange[];
+  /** Package ids. */
+  removes?: string[];
+  refused?: string[];
+}
+
+/** A file an update downloads, installed in place of the package `replacing` (its id) through its own review. */
+export interface InstallAfter {
+  file: string;
+  replacing: string;
+}
+
+export interface UpdatePlan {
+  updates: Update[];
+  steps: Step[];
+  blockers?: string[];
+  cautions?: string[];
+  restart?: boolean;
+  simulation?: UpdateSimulation;
+  installs?: InstallAfter[];
+}
+
+export interface SourcePlan extends SourceInfo {
+  plan: UpdatePlan;
+}
+
+/** Updates checked afresh and planned, for review; carried out by `update` with its number. */
+export interface UpdatesReview {
+  review: number;
+  /** The fresh check the plans come from, now the last check. */
+  check: UpdateCheck;
+  /** One per source, in platform order. */
+  plans: SourcePlan[];
+  /** Items asked for that have no update now. */
+  unmatched?: string[];
+  warnings?: string[];
+  refusal: string | null;
+  root_helper: string | null;
+}
+
+export interface ReleaseNotes {
+  /** Where they come from: "`apt-get changelog`". */
+  from: string;
+  /** Plain text, shown as it is. */
+  text: string;
+}
+
+export type NotesLookup =
+  | { found: "update"; update: Update; notes?: ReleaseNotes; error?: string }
+  | { found: "several"; updates: Update[] }
+  | { found: "none" };
+
+/** Holding an item at its version, or releasing it, for review; carried out by `hold` with its number. */
+export interface HoldChangeReview {
+  review: number;
+  package: Package;
+  /** `true` holds it, `false` releases it. */
+  hold: boolean;
+  plan: { steps: Step[]; blockers?: string[]; cautions?: string[] };
+  refusal: string | null;
+  root_helper: string | null;
 }

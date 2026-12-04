@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState } from "react";
+import { errorMessage, releaseNotes } from "./api";
+import { relativeTime } from "./library";
+import { Busy, CodeSpans, ListCallout, Modal, SourceBadge } from "./parts";
+import { reportText, stillOffered, updateAllKeys, updateKey, updatesBySource, versionText } from "./updates";
+import type { NotesLookup, Update, UpdateCheck, UpdaterInfo } from "./types";
+
+interface Props {
+  /** The last check, `null` before the first. */
+  check: UpdateCheck | null;
+  checking: boolean;
+  /** Why the last check could not be made or read. */
+  error: string | null;
+  onCheck: () => void;
+  updaters: UpdaterInfo[];
+  /** Opens the update review for these updates (`source:id`), or for everything "Update all" takes when `null`. */
+  onUpdate: (items: string[] | null) => void;
+  /** Opens what is new in `update`. */
+  onNotes: (update: Update) => void;
+}
+
+/** What can be updated, from the last check (D57), and the buttons that review and install updates. */
+export function Updates({ check, checking, error, onCheck, updaters, onUpdate, onNotes }: Props) {
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+
+  // A new check keeps only the chosen updates it still offers.
+  useEffect(() => {
+    if (check) setChosen((current) => stillOffered(current, check));
+  }, [check]);
+
+  const now = Math.floor(Date.now() / 1000);
+  const all = check ? updateAllKeys(check, updaters) : [];
+  const groups = check ? updatesBySource(check) : [];
+  const failed = check ? check.sources.filter((report) => report.status.state === "failed") : [];
+  const inAll = new Set(updaters.filter((updater) => updater.in_update_all).map((updater) => updater.source));
+  const toggle = (key: string) =>
+    setChosen((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+
+  return (
+    <>
+      <h1>Updates</h1>
+      <p className="sub">
+        {checking
+          ? "Checking every source for updates…"
+          : check
+            ? `Checked ${relativeTime(check.checked_at, now)}. Nothing is installed until you review it.`
+            : "Not checked yet. Checking asks each package manager what it could update; nothing is installed."}
+      </p>
+      <div className="toolbar">
+        <button type="button" className={`btn${check ? "" : " primary"}`} onClick={onCheck} disabled={checking}>
+          {checking ? "Checking…" : "Check now"}
+        </button>
+        <div className="grow" />
+        <button
+          type="button"
+          className="btn"
+          onClick={() => onUpdate([...chosen])}
+          disabled={checking || chosen.size === 0}
+        >
+          Update chosen ({chosen.size})…
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => onUpdate(null)}
+          disabled={checking || all.length === 0}
+          title="The updates of the package managers that keep holds; the others only when chosen"
+        >
+          Update all ({all.length})…
+        </button>
+      </div>
+      {error && (
+        <div className="callout err" role="alert">
+          <b>Updates could not be checked.</b> {error}
+        </div>
+      )}
+      {checking && !check && (
+        <div className="card">
+          <Busy title="Checking for updates…" detail="Package managers may download their lists of what is new." />
+        </div>
+      )}
+      {check && (
+        <>
+          <ListCallout tone="warn" title="Worth knowing" items={check.warnings ?? []} />
+          <ListCallout
+            tone="warn"
+            title="Some sources could not be checked"
+            items={failed.map((report) => `${report.label}: ${reportText(report, now)}`)}
+          />
+          {groups.length === 0 ? (
+            <div className="list">
+              <div className="empty">Everything is up to date.</div>
+            </div>
+          ) : (
+            groups.map(({ report, updates }) => (
+              <section className="update-group" key={report.id} aria-label={report.label}>
+                <div className="update-group-head">
+                  <SourceBadge source={report} />
+                  <span className="dim">{reportText(report, now)}</span>
+                  {!inAll.has(report.id) && <span className="pill">updated only when chosen</span>}
+                </div>
+                <div className="list" role="list">
+                  {updates.map((update) => {
+                    const key = updateKey(update);
+                    return (
+                      <div className="li" role="listitem" key={key}>
+                        <input
+                          type="checkbox"
+                          checked={chosen.has(key)}
+                          onChange={() => toggle(key)}
+                          aria-label={`Choose ${update.name}`}
+                        />
+                        <div className="grow">
+                          <span className="title">
+                            {update.name}{" "}
+                            {update.security && <span className="pill warn">security fix</span>}
+                          </span>
+                          <span className="desc mono">
+                            {versionText(update.installed, update.version)}
+                            {update.origin && ` · ${update.origin}`}
+                          </span>
+                        </div>
+                        <button type="button" className="btn small" onClick={() => onNotes(update)}>
+                          What's new
+                        </button>
+                        <button type="button" className="btn small" onClick={() => onUpdate([key])} disabled={checking}>
+                          Update…
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+type Notes = { kind: "reading" } | { kind: "failed"; error: string } | { kind: "found"; lookup: NotesLookup };
+
+/** What is new in one update, as the plain text its source keeps (D61); never read as markup. */
+export function NotesModal({ update, onClose }: { update: Update; onClose: () => void }) {
+  const [notes, setNotes] = useState<Notes>({ kind: "reading" });
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    let current = true;
+    releaseNotes(updateKey(update)).then(
+      (lookup) => {
+        if (current) setNotes({ kind: "found", lookup });
+      },
+      (error: unknown) => {
+        if (current) setNotes({ kind: "failed", error: errorMessage(error) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [update]);
+
+  const lookup = notes.kind === "found" ? notes.lookup : null;
+  return (
+    <Modal labelledBy="notes-title" onClose={onClose} wide initialFocus={closeRef}>
+      <div className="modal-head">
+        <div>
+          <h2 id="notes-title">What's new in {update.name}</h2>
+          <span className="dim mono">{versionText(update.installed, update.version)}</span>
+        </div>
+      </div>
+      <div className="modal-body">
+        {notes.kind === "reading" && <Busy title="Reading the release notes…" />}
+        {notes.kind === "failed" && (
+          <div className="callout err" role="alert">
+            <b>The release notes could not be read.</b> {notes.error}
+          </div>
+        )}
+        {lookup?.found === "update" &&
+          (lookup.notes ? (
+            <>
+              <p className="dim">
+                From <CodeSpans text={lookup.notes.from} />
+              </p>
+              <pre className="notes">{lookup.notes.text}</pre>
+            </>
+          ) : lookup.error ? (
+            <div className="callout err" role="alert">
+              <b>The release notes could not be read.</b> {lookup.error}
+            </div>
+          ) : (
+            <p className="muted">Its package manager keeps no release notes for it.</p>
+          ))}
+        {lookup && lookup.found !== "update" && (
+          <p className="muted">The last check no longer lists this update. Check again.</p>
+        )}
+      </div>
+      <div className="actions">
+        <button type="button" className="btn" ref={closeRef} onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </Modal>
+  );
+}

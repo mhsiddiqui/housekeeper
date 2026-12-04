@@ -171,15 +171,40 @@ fn file(host: &Host) -> PathBuf {
     host.cache_home().join("housekeeper").join("updates.json")
 }
 
+/// What the updater of one source can do, for front ends to offer only what it can.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdaterInfo {
+    pub source: SourceId,
+    /// "Update all" takes its updates (`Updater::in_update_all`, D58).
+    pub in_update_all: bool,
+    /// Its tool keeps holds Housekeeper can change (`Updater::holds`, D60).
+    pub holds: bool,
+    /// It takes an update source the user sets (`Updater::takes_update_source`, D61).
+    pub takes_update_source: bool,
+}
+
 impl Housekeeper {
     /// Asks every available source that can tell (`Source::updater`) which of its packages have updates, all at once.
     /// Each reads its packages, then checks them; one that fails or panics is reported, not fatal (D14). The result is
     /// stored as the last check ([`last_update_check`](Self::last_update_check)); a check that cannot be stored is a
     /// warning.
     pub fn check_updates(&self) -> UpdateCheck {
+        let mut check = self.check_sources(|_| true);
+        if let Err(e) = self.store_check(&check) {
+            check
+                .warnings
+                .push(format!("could not store this check for next time: {e}"));
+        }
+        check
+    }
+
+    /// Checks the available sources `wanted` picks, as [`check_updates`](Self::check_updates) does, without storing
+    /// the result.
+    pub(crate) fn check_sources(&self, wanted: impl Fn(&SourceInfo) -> bool) -> UpdateCheck {
         let all = self.platform.sources();
         let checkable: Vec<(&dyn Source, &dyn Updater)> = all
             .iter()
+            .filter(|source| wanted(&source.info()))
             .filter_map(|source| Some((source.as_ref(), source.updater()?)))
             .collect();
         let results: Vec<Option<(CheckReport, Vec<Update>)>> = thread::scope(|scope| {
@@ -212,14 +237,13 @@ impl Housekeeper {
             check.sources.push(report);
             check.updates.extend(updates);
         }
-        // Serializing cannot fail: every field is plain data with string keys.
-        let bytes = serde_json::to_vec(&check).unwrap_or_default();
-        if let Err(e) = self.host.write_atomic(file(&self.host), &bytes) {
-            check
-                .warnings
-                .push(format!("could not store this check for next time: {e}"));
-        }
         check
+    }
+
+    fn store_check(&self, check: &UpdateCheck) -> Result<(), SourceError> {
+        // Serializing cannot fail: every field is plain data with string keys.
+        let bytes = serde_json::to_vec(check).unwrap_or_default();
+        self.host.write_atomic(file(&self.host), &bytes)
     }
 
     /// The last update check, if one was stored and this version can read it. A missing, damaged or differently shaped
@@ -229,6 +253,44 @@ impl Housekeeper {
         serde_json::from_str::<UpdateCheck>(&text)
             .ok()
             .filter(|check| check.schema == UPDATES_SCHEMA)
+    }
+
+    /// Takes `done` (updates just installed) out of the stored last check, so it no longer offers them. Nothing
+    /// happens without a stored check; one that cannot be written again stays as it was.
+    pub(crate) fn forget_updates(&self, done: &[Update]) {
+        let Some(mut check) = self.last_update_check() else {
+            return;
+        };
+        let before = check.updates.len();
+        check
+            .updates
+            .retain(|update| !done.iter().any(|d| d.source == update.source && d.id == update.id));
+        if check.updates.len() == before {
+            return;
+        }
+        for report in &mut check.sources {
+            if let CheckStatus::Ok { updates, .. } = &mut report.status {
+                *updates = check.updates.iter().filter(|u| u.source == report.info.id).count();
+            }
+        }
+        let _ = self.store_check(&check);
+    }
+
+    /// What the updater of each source that has one can do, in platform order, whether or not the source is here.
+    pub fn updaters(&self) -> Vec<UpdaterInfo> {
+        self.platform
+            .sources()
+            .iter()
+            .filter_map(|source| {
+                let updater = source.updater()?;
+                Some(UpdaterInfo {
+                    source: source.info().id,
+                    in_update_all: updater.in_update_all(),
+                    holds: updater.holds().is_some(),
+                    takes_update_source: updater.takes_update_source(),
+                })
+            })
+            .collect()
     }
 }
 
