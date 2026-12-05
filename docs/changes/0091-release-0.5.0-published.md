@@ -3,7 +3,7 @@
 - **Date:** 2026-12-05
 - **Branch / PR:** `chore/aur-0.5.0-checksum`, #81
 - **Plan chunks:** none (release of the work prepared in [0090](0090-release-0.5.0.md))
-- **Commits:** `TBD`, and the commit list
+- **Commits:** `fb90695`, and the commit list
 
 ## What changed
 - **`packaging/aur/PKGBUILD`:** `sha256sums` now holds the checksum of the `v0.5.0` source tarball (`bc9c5409…cc14f3`)
@@ -33,5 +33,7 @@ The owner published [v0.5.0](https://github.com/mhsiddiqui/housekeeper/releases/
 
 ## Known limits and follow-ups
 - **Not on the AUR** until the maintainer has an AUR account ([0065](0065-release-0.4.0-published.md)).
+- **The `v0.5.0` tag is lightweight**, not annotated as [releasing](../development/releasing.md) describes; it points
+  at the merge of #80 (`25b2433`). It was left as published rather than moving a tag a release already uses.
 - **Signing:** packages are still not signed ([releasing](../development/releasing.md#not-yet-automated)).
 - **aarch64 assets** were tested by the Release workflow only, not after download.
