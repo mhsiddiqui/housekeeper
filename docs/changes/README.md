@@ -103,3 +103,4 @@ links back.
 | [0087](0087-update-downloaded-apps.md) | Update AppImages by downloading the new build and installing it in place of the old one | 7.9 | #77 |
 | [0088](0088-desktop-updates.md) | Updates and holds in the desktop app | 7.10 | #78 |
 | [0089](0089-allow-update-removals.md) | Let the user allow the removals the root helper stops an update for | 7.11 | #79 |
+| [0090](0090-release-0.5.0.md) | Prepare release 0.5.0 | Phase 7 | #80 |
