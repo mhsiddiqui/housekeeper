@@ -18,7 +18,7 @@ optdepends=('squashfs-tools: menu entries and icons for AppImages it installs')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/mhsiddiqui/housekeeper/archive/refs/tags/v$pkgver.tar.gz")
 # Filled in on release with updpkgsums, once the tag's tarball exists.
-sha256sums=('SKIP')
+sha256sums=('bc9c54098334d597325f74f01210b29ec2e6e96b3f27f69781c5fed707cc14f3')
 
 _app=io.github.mhsiddiqui.housekeeper
 
