@@ -3,8 +3,6 @@
 All notable changes to Housekeeper. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
-
 ## 0.5.0 (2026-12-05)
 
 Updates and holds: Housekeeper checks every source for updates, shows what is new, installs reviewed updates, and keeps

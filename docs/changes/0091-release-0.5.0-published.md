@@ -8,12 +8,15 @@
 ## What changed
 - **`packaging/aur/PKGBUILD`:** `sha256sums` now holds the checksum of the `v0.5.0` source tarball (`bc9c5409…cc14f3`)
   instead of `SKIP`. This is step 6 of [releasing](../development/releasing.md), up to the push.
+- **`CHANGELOG.md`:** removed the empty **Unreleased** heading now that 0.5.0 is published; 0.5.0 is the newest
+  section.
 - **Docs:** this record and its row in [changes](README.md).
 
 ## Why
 The owner published [v0.5.0](https://github.com/mhsiddiqui/housekeeper/releases/tag/v0.5.0) on 2026-12-05 at
-12:04 UTC; [0090](0090-release-0.5.0.md) prepared it. The annotated tag `v0.5.0` was created on the merge of #80
-(`25b2433`) and pushed before the release was drafted ([0052](0052-release-0.2.0-published.md)).
+12:04 UTC; [0090](0090-release-0.5.0.md) prepared it. The tag `v0.5.0` was created on the merge of #80 (`25b2433`)
+and pushed before the release was drafted ([0052](0052-release-0.2.0-published.md)). The owner asked to drop the empty
+**Unreleased** heading after the release; the next user-facing change adds it back with its entry.
 
 ## How it was verified
 - **The release:**
