@@ -3,7 +3,7 @@
 - **Date:** 2026-12-05
 - **Branch / PR:** `chore/release-0.5.0`, #80
 - **Plan chunks:** Phase 7 (7.1–7.11), see [plan](../planning/plan.md)
-- **Commits:** `TBD`, and the commit list
+- **Commits:** `d8032d5`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.5.0"` in the root `Cargo.toml` (under `[workspace.package]`) and in
