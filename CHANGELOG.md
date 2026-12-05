@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.5.0 (2026-12-05)
+
+Updates and holds: Housekeeper checks every source for updates, shows what is new, installs reviewed updates, and keeps
+packages at their version with their package manager's own hold, from the command line and the desktop app.
+
 ### Added
 - `housekeeper updates` lists what the distribution's package manager could update: the version installed, the one
   available, the repository it comes from, and whether it fixes a security problem (apt and dnf say). It asks apt,
