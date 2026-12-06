@@ -3,7 +3,7 @@
 - **Date:** 2026-12-06
 - **Branch / PR:** `feat/env-changes`, #85
 - **Plan chunks:** 8.3 (see [plan](../planning/plan.md))
-- **Commits:** filled in by the commit list
+- **Commits:** `9664653`, and the commit list
 
 ## What changed
 - **Core, `environment::change`** (new):
