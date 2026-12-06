@@ -6,5 +6,6 @@ roots = [{ var = "SDKMAN_DIR", default = ".sdkman" }]
 marker = "bin/sdkman-init.sh"
 
 [remove]
-# SDKMAN!'s documentation: remove ~/.sdkman. The lines it added to the shell startup files check that it exists.
+# SDKMAN!'s documentation: remove ~/.sdkman. Its install script adds a comment and two lines that name the folder.
 trash = ["."]
+lines = ['#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!']

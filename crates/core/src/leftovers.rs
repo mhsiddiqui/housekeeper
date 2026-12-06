@@ -1,12 +1,14 @@
 //! Leftovers: what an installed item leaves behind outside its own files: settings, caches and data in the folders the
 //! platform and the item's source keep per-user state in, and lines in shell startup files that load it (decisions
-//! D7, D36). Found here; a folder the user chose goes to the Trash only after it is checked again (D37, D43).
+//! D7, D36, D66). Found here; a folder the user chose goes to the Trash only after it is checked again (D37, D43), and
+//! a line comes out only while it still reads as it was found.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::environment::{LineUse, StartupText, Syntax};
 use crate::history::unix_now;
 use crate::host::{FileType, Host};
 use crate::inventory::Housekeeper;
@@ -107,13 +109,27 @@ impl LeftoverKind {
     }
 }
 
-/// A line in a shell startup file that mentions the item.
+/// A line in a shell startup file that names the item's own folder, or that its installer added (D36, D66).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShellLine {
     pub file: PathBuf,
     /// 1-based.
     pub line: usize,
     pub text: String,
+    /// What it does with the item, when that is all it does or its installer added it; `None` when it does more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only: Option<LineUse>,
+    /// Why it cannot be taken out on its own, so it stays; `None` when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stays: Option<String>,
+}
+
+impl ShellLine {
+    /// Whether a removal takes it out unless the user says otherwise (D66): it only points at the item, or its
+    /// installer added it, and it can come out on its own. A line that does more is the user's to choose.
+    pub fn preselected(&self) -> bool {
+        self.only.is_some() && self.stays.is_none()
+    }
 }
 
 /// A folder leftovers are looked for in.
@@ -155,8 +171,15 @@ fn roots(platform: &dyn Platform, host: &Host) -> Vec<Root> {
         .collect()
 }
 
-/// What `package` (one of `installed`) leaves behind on `platform`.
-pub(crate) fn find(platform: &dyn Platform, host: &Host, package: &Package, installed: &[Package]) -> Leftovers {
+/// What `package` (one of `installed`) leaves behind on `platform`. `installer_lines` are the lines its installer
+/// added to the user's startup files, as its removal plan names them (D66).
+pub(crate) fn find(
+    platform: &dyn Platform,
+    host: &Host,
+    package: &Package,
+    installed: &[Package],
+    installer_lines: &[String],
+) -> Leftovers {
     let own = names(package);
     let shared_folders = platform.shared_state_folders();
     let install_roots: Vec<PathBuf> = platform
@@ -209,7 +232,7 @@ pub(crate) fn find(platform: &dyn Platform, host: &Host, package: &Package, inst
     folders.sort_by(|a, b| a.path.cmp(&b.path));
     Leftovers {
         folders,
-        shell_lines: shell_lines(platform, host, package, installed, &install_roots),
+        shell_lines: shell_lines(platform, host, package, installed, &install_roots, installer_lines),
     }
 }
 
@@ -228,48 +251,93 @@ fn names(package: &Package) -> HashSet<String> {
         .collect()
 }
 
-/// Lines that mention the item's own install folder ([`own_folder`]) in the user's startup files.
+/// Lines of the user's startup files that mention the item's own install folder ([`own_folder`]) or that its
+/// installer added (`installer_lines`, compared without the spaces around and between words), each with what it does
+/// with the item and whether it can come out on its own. Lines in Housekeeper's own environment files are listed but
+/// stay: they change with `housekeeper env unset` and `path remove` (D63).
 fn shell_lines(
     platform: &dyn Platform,
     host: &Host,
     package: &Package,
     installed: &[Package],
     roots: &[PathBuf],
+    installer_lines: &[String],
 ) -> Vec<ShellLine> {
     let home = host.home();
-    let Some(location) = own_folder(home, package, installed, roots) else {
+    let folder = own_folder(home, package, installed, roots);
+    if folder.is_none() && installer_lines.is_empty() {
         return Vec::new();
-    };
-    let forms = written_forms(location, home);
-    let mut files: Vec<PathBuf> = Vec::new();
-    for file in platform
+    }
+    let forms = folder.map(|folder| written_forms(folder, home)).unwrap_or_default();
+    let installer: Vec<String> = installer_lines.iter().map(|line| squeezed(line)).collect();
+    let own: Vec<(PathBuf, Syntax)> = platform
+        .own_environment(host)
+        .map(|own| {
+            std::iter::once((own.shells, Syntax::Sh))
+                .chain(own.fish.map(|fish| (fish, Syntax::Fish)))
+                .chain(own.menu.map(|menu| (menu, Syntax::ExpandedAssignments)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let own_real: Vec<PathBuf> = own.iter().map(|(path, _)| host.canonical(path)).collect();
+    let mut files: Vec<(PathBuf, Syntax)> = Vec::new();
+    for (path, syntax) in platform
         .environment_files(host)
         .into_iter()
         .flat_map(|reader| reader.files)
-        .map(|file| file.path)
-        .filter(|path| path.starts_with(home))
+        .map(|file| (file.path, file.syntax))
+        .chain(own)
+        .filter(|(path, _)| path.starts_with(home))
     {
-        if !files.contains(&file) {
-            files.push(file);
+        if files.iter().all(|(known, _)| *known != path) {
+            files.push((path, syntax));
         }
     }
     let mut lines = Vec::new();
-    for file in files {
+    for (file, syntax) in files {
         let Ok(Some(text)) = host.read_optional(&file) else {
             continue;
         };
+        let is_own = own_real.contains(&host.canonical(&file));
+        // Read only when a line names the item.
+        let mut startup = None;
         for (n, line) in text.lines().enumerate() {
-            if forms.iter().any(|form| mentions(line, form)) {
-                lines.push(ShellLine {
-                    file: file.clone(),
-                    line: n + 1,
-                    text: line.trim().to_string(),
-                });
+            let added = installer.contains(&squeezed(line));
+            if !added && !forms.iter().any(|form| mentions(line, form)) {
+                continue;
             }
+            let number = n + 1;
+            let (only, stays) = if is_own {
+                (None, Some(OWN_LINE.to_string()))
+            } else {
+                let startup = startup.get_or_insert_with(|| StartupText::new(&text, syntax));
+                let only = if added {
+                    Some(LineUse::Installer)
+                } else {
+                    folder.and_then(|folder| startup.use_of(number, folder, home))
+                };
+                (only, startup.tied(number).map(str::to_string))
+            };
+            lines.push(ShellLine {
+                file: file.clone(),
+                line: number,
+                text: line.trim().to_string(),
+                only,
+                stays,
+            });
         }
     }
     lines
 }
+
+/// `line` without the spaces around it, and with one space for each run of spaces inside it.
+fn squeezed(line: &str) -> String {
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Why a line in Housekeeper's own environment files stays when an item goes.
+const OWN_LINE: &str = "Housekeeper wrote it from what you set with it: `housekeeper env unset`, `alias unset` or `path \
+                        remove` takes it out";
 
 /// The item's own install folder, for an item installed in a folder of its own in the home folder (a script-installed
 /// tool, a hand install): startup-file lines that name it are the item's (D36). A folder inside a source's install
@@ -402,6 +470,7 @@ fn size(host: &Host, dir: &Path, budget: usize) -> (u64, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remove::{Actor, RemovalPlan, Step, Tier};
     use crate::show::Lookup;
     use crate::stub::{Stub, housekeeper, package};
     use crate::testing::{FakeRunner, Fixture, HOME};
@@ -527,20 +596,30 @@ mod tests {
     }
 
     #[test]
-    fn shell_lines_mention_the_items_own_folder_and_not_a_shared_one() {
+    fn shell_lines_name_the_items_own_folder_or_its_installer_and_say_which_come_out_with_it() {
         let fixture = Fixture::new();
-        fixture.file(
-            &home(".bashrc"),
-            "alias ll='ls -l'\n\
-             export NVM_DIR=\"$HOME/.nvm\"\n\
-             [ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"\n\
-             source ~/.nvmrc-helper\n\
-             export PATH=/home/user/.nvm/bin:$PATH\n\
-             export PATH=\"$HOME/.cargo/bin:$PATH\"\n\
-             cp -r /mnt/backup/home/user/.nvm /tmp\n",
-        );
+        fixture
+            .file(
+                &home(".bashrc"),
+                "alias ll='ls -l'\n\
+                 export NVM_DIR=\"$HOME/.nvm\"\n\
+                 [ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\"   # This loads nvm\n\
+                 source ~/.nvmrc-helper\n\
+                 export PATH=/home/user/.nvm/bin:$PATH\n\
+                 export PATH=\"$HOME/.cargo/bin:$PATH\"\n\
+                 cp -r /mnt/backup/home/user/.nvm /tmp\n\
+                 if [ -d ~/.nvm ]; then\n\
+                 \x20 alias n=~/.nvm/nvm-exec\n\
+                 fi\n",
+            )
+            .file(
+                &home(".config/housekeeper/env.sh"),
+                "export PATH=\"$HOME/.nvm/versions/bin:$PATH\"\n",
+            );
         let nvm = home(".nvm");
         let cargo_bin = home(".cargo/bin");
+        let mut plan = RemovalPlan::new(Tier::Recipe, vec![Step::trash(Actor::User, &nvm)]);
+        plan.lines = vec!["[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\" # This loads nvm".into()];
         let hk = housekeeper(
             &fixture,
             "/usr/bin",
@@ -548,6 +627,7 @@ mod tests {
                 Stub {
                     id: "manual",
                     packages: vec![package("manual", "nvm", Some(&nvm), &[])],
+                    plan: Some(plan),
                     ..Stub::default()
                 },
                 Stub {
@@ -559,16 +639,23 @@ mod tests {
             ],
         );
 
-        let lines: Vec<(usize, String)> = leftovers(&hk, "manual:nvm")
+        let lines: Vec<(usize, Option<LineUse>, bool, bool)> = leftovers(&hk, "manual:nvm")
             .shell_lines
             .into_iter()
-            .map(|l| (l.line, l.text))
+            .map(|line| (line.line, line.only.clone(), line.stays.is_some(), line.preselected()))
             .collect();
+        let variable = Some(LineUse::Variable { name: "NVM_DIR".into() });
         assert_eq!(
             lines,
             [
-                (2, "export NVM_DIR=\"$HOME/.nvm\"".to_string()),
-                (5, "export PATH=/home/user/.nvm/bin:$PATH".to_string())
+                (2, variable, false, true),
+                (3, Some(LineUse::Installer), false, true),
+                (5, Some(LineUse::Path), false, true),
+                // Inside an `if`: taking either out alone would break the file.
+                (8, None, true, false),
+                (9, None, true, false),
+                // Housekeeper's own file changes only through `housekeeper path remove`.
+                (1, None, true, false),
             ]
         );
         assert!(

@@ -6,5 +6,10 @@ roots = [{ var = "NVM_DIR", default = ".nvm" }]
 marker = "nvm.sh"
 
 [remove]
-# nvm's README: remove "$NVM_DIR". The lines it added to the shell startup files check that nvm.sh exists first.
+# nvm's README: remove "$NVM_DIR". The lines its install script adds load nvm.sh and its completion from $NVM_DIR
+# (the one setting NVM_DIR names the folder itself).
 trash = ["."]
+lines = [
+    '[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm',
+    '[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion',
+]

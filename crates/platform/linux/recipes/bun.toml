@@ -8,6 +8,9 @@ marker = "bin/bun"
 [remove]
 # Bun's documentation: remove ~/.bun (or $BUN_INSTALL).
 trash = ["."]
+# The lines its install script adds to ~/.bashrc, .zshrc or fish's config.fish after `# bun`; the one setting
+# BUN_INSTALL names the folder itself.
+lines = ['# bun', 'export PATH="$BUN_INSTALL/bin:$PATH"', 'set --export PATH $BUN_INSTALL/bin $PATH']
 
 [update]
 # `bun --version` prints `1.4.5`; releases are tagged `bun-v1.4.5`. `bun upgrade` replaces the binary.

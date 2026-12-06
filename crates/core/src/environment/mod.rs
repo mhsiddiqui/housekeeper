@@ -10,10 +10,13 @@
 
 mod change;
 mod keyvalue;
+mod lines;
 mod path;
 mod script;
 
 pub use change::{EnvChange, EnvReview, LineChange, OwnFiles, Reach};
+pub use lines::LineUse;
+pub(crate) use lines::StartupText;
 pub use path::{PathFolder, Session, SessionFolder, SessionVariable, ShellPath, Uncertain, Uncertainty};
 
 use std::collections::{HashMap, HashSet};

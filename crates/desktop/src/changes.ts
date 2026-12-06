@@ -11,6 +11,7 @@ import type {
   Leftover,
   LeftoverKind,
   LockHolder,
+  ShellLine,
   Step,
   StepOutcome,
   Task,
@@ -117,6 +118,23 @@ export const LEFTOVER_KIND_TEXT: Record<LeftoverKind, string> = {
   data: "Data",
   state: "History and state",
 };
+
+/** What a startup-file line does with the item, or why it stays, as the removal review notes it (D66). */
+export function lineText(line: ShellLine): string {
+  if (line.stays) return `Stays: ${line.stays}`;
+  switch (line.only?.kind) {
+    case "path":
+      return "Puts its folder on PATH";
+    case "variable":
+      return `Sets ${line.only.name} to its folder`;
+    case "source":
+      return "Loads a file of its";
+    case "installer":
+      return "Its installer added it";
+    case undefined:
+      return "Does more than point at it";
+  }
+}
 
 /** `2.1 MB`, or `at least 2.1 MB` when only part of the folder was measured. */
 export function leftoverSize(folder: Leftover): string {

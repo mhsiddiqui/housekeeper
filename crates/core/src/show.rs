@@ -184,7 +184,14 @@ impl Housekeeper {
             }
         };
 
-        let leftovers = leftovers::find(self.platform.as_ref(), &self.host, &package, &scan.packages);
+        let installer_lines = removal.as_ref().map_or(&[][..], |plan| plan.lines.as_slice());
+        let leftovers = leftovers::find(
+            self.platform.as_ref(),
+            &self.host,
+            &package,
+            &scan.packages,
+            installer_lines,
+        );
         Lookup::Found(Box::new(Details {
             package,
             source: info,

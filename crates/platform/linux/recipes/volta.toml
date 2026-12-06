@@ -8,3 +8,5 @@ marker = "bin/volta"
 [remove]
 # Volta's documentation: remove ~/.volta.
 trash = ["."]
+# `volta setup` adds these to the shell's profile; the one setting VOLTA_HOME names the folder itself.
+lines = ['export PATH="$VOLTA_HOME/bin:$PATH"']

@@ -140,6 +140,14 @@ housekeeper undo --yes > /tmp/undo.txt 2>&1 || { cat /tmp/undo.txt >&2; fail "ho
 [ "$(cat "$HOME/.bashrc" 2>/dev/null || echo none)" = "$bashrc" ] && [ ! -e "$HOME/.config/housekeeper/env.sh" ] \
   || { cat /tmp/undo.txt >&2; fail "housekeeper undo did not put ~/.bashrc back and take env.sh away"; }
 
+# A script-installed tool goes the way its recipe says, and the lines its installer added to ~/.bashrc go with it.
+mkdir -p "$HOME/.bun/bin" && printf '#!/bin/sh\necho 1.0.0\n' > "$HOME/.bun/bin/bun" && chmod +x "$HOME/.bun/bin/bun"
+printf '\n# bun\nexport BUN_INSTALL="$HOME/.bun"\nexport PATH="$BUN_INSTALL/bin:$PATH"\n' >> "$HOME/.bashrc"
+housekeeper remove --yes manual:installer/bun > /tmp/remove-bun.txt 2>&1 \
+  || { cat /tmp/remove-bun.txt >&2; fail "housekeeper remove of a script-installed tool failed"; }
+[ ! -e "$HOME/.bun" ] && ! grep -q 'BUN_INSTALL\|# bun' "$HOME/.bashrc" \
+  || { cat /tmp/remove-bun.txt "$HOME/.bashrc" >&2; fail "removing Bun left its folder or the lines it added"; }
+
 if [ "$installed" = yes ]; then
   # The package just installed is this system's own format, read with the format's tool (dpkg-deb, rpm, bsdtar),
   # built for this processor. Its install plan goes through the package tool and knows this version is installed

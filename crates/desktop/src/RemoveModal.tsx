@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, planRemoval, remove } from "./api";
-import { filesText, LEFTOVER_KIND_TEXT, leftoverSize, listText, TIER_TEXT } from "./changes";
+import { filesText, LEFTOVER_KIND_TEXT, leftoverSize, lineText, listText, TIER_TEXT } from "./changes";
 import { displayName, packageIcon, packageKey } from "./library";
 import { Busy, ListCallout, Modal, RootHelperWarning, SourceBadge, Tile } from "./parts";
 import { PackageList, Simulated, StepList } from "./Plan";
@@ -25,6 +25,7 @@ type Phase = { kind: "planning" } | { kind: "failed"; error: string } | { kind: 
 export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Props) {
   const [phase, setPhase] = useState<Phase>({ kind: "planning" });
   const [ticked, setTicked] = useState<Set<number>>(new Set());
+  const [tickedLines, setTickedLines] = useState<Set<number>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -36,6 +37,7 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
         if (!current) return;
         setPhase({ kind: "review", review });
         setTicked(new Set(review.preselected));
+        setTickedLines(new Set(review.preselected_lines));
       },
       (error: unknown) => {
         if (current) setPhase({ kind: "failed", error: errorMessage(error) });
@@ -56,7 +58,9 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
     setSubmitting(true);
     setSubmitError(null);
     try {
-      onQueued(await remove(review.review, [...ticked].sort((a, b) => a - b)));
+      const folders = [...ticked].sort((a, b) => a - b);
+      const lines = [...tickedLines].sort((a, b) => a - b);
+      onQueued(await remove(review.review, folders, lines));
     } catch (error) {
       setSubmitError(errorMessage(error));
       setSubmitting(false);
@@ -89,14 +93,9 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
           <ReviewBody
             review={review}
             ticked={ticked}
-            onTick={(index, on) =>
-              setTicked((previous) => {
-                const next = new Set(previous);
-                if (on) next.add(index);
-                else next.delete(index);
-                return next;
-              })
-            }
+            onTick={(index, on) => setTicked((previous) => toggled(previous, index, on))}
+            tickedLines={tickedLines}
+            onTickLine={(index, on) => setTickedLines((previous) => toggled(previous, index, on))}
             disabled={submitting}
           />
         )}
@@ -126,14 +125,24 @@ export function RemoveModal({ itemKey, pkg, sourceOf, onCancel, onQueued }: Prop
   );
 }
 
+/** `set` with `index` in it or not. */
+function toggled(set: Set<number>, index: number, on: boolean): Set<number> {
+  const next = new Set(set);
+  if (on) next.add(index);
+  else next.delete(index);
+  return next;
+}
+
 interface BodyProps {
   review: RemovalReview;
   ticked: Set<number>;
   onTick: (index: number, on: boolean) => void;
+  tickedLines: Set<number>;
+  onTickLine: (index: number, on: boolean) => void;
   disabled: boolean;
 }
 
-function ReviewBody({ review, ticked, onTick, disabled }: BodyProps) {
+function ReviewBody({ review, ticked, onTick, tickedLines, onTickLine, disabled }: BodyProps) {
   const plan = review.removal;
   const neededBy = review.needed_by ?? [];
   const { folders, shell_lines: shellLines } = review.leftovers;
@@ -212,17 +221,25 @@ function ReviewBody({ review, ticked, onTick, disabled }: BodyProps) {
       {shellLines.length > 0 && (
         <>
           <div className="section-title">Lines in shell startup files</div>
-          <div className="dim note">These lines stay; edit them yourself.</div>
-          <div className="cmd">
-            {shellLines.map((line) => (
-              <div key={`${line.file}:${line.line}`}>
-                <span className="dim">
-                  {line.file}:{line.line}
-                </span>{" "}
-                {line.text}
-              </div>
-            ))}
+          <div className="dim note">
+            Ticked lines come out with it, each file copied first to Housekeeper's backups; the others stay.
           </div>
+          {shellLines.map((line, index) => (
+            <label className="check" key={`${line.file}:${line.line}`}>
+              <input
+                type="checkbox"
+                checked={tickedLines.has(index)}
+                disabled={disabled || line.stays !== undefined}
+                onChange={(event) => onTickLine(index, event.target.checked)}
+              />
+              <span>
+                <span className="mono">{line.text}</span>
+                <small>
+                  {line.file}:{line.line}; {lineText(line)}
+                </small>
+              </span>
+            </label>
+          ))}
         </>
       )}
       <ListCallout tone="warn" title="Worth knowing" items={review.warnings} />

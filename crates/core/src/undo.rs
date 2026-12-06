@@ -55,10 +55,10 @@ impl Housekeeper {
                     .checked_sub(1)
                     .filter(|index| *index < entries.len())
                     .ok_or_else(|| format!("the history has no change {number} (`housekeeper history` lists them)"))?;
-                if !kept_copies(&entries[index]) {
+                let entry = &entries[index];
+                if !matches!(entry.change, Change::Environment | Change::Undo) || !kept_copies(entry) {
                     return Err(format!(
-                        "change {number} kept no copies of what it changed, so it cannot be undone: changes to the \
-                         environment can, and undoing one can"
+                        "change {number} cannot be undone: changes to the environment can, and undoing one can"
                     ));
                 }
                 index

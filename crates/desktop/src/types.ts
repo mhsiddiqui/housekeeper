@@ -191,12 +191,22 @@ export interface Leftover {
   unseen_copies: boolean;
 }
 
-/** A line in a shell startup file; listed, never edited. */
+/** A line in a shell startup file that names an item's folder or that its installer added (D66). */
 export interface ShellLine {
   file: string;
   line: number;
   text: string;
+  /** What it does with the item when that is all it does, or that its installer added it; absent when it does more. */
+  only?: LineUse;
+  /** Why it cannot come out on its own, so it stays. */
+  stays?: string;
 }
+
+export type LineUse =
+  | { kind: "path" }
+  | { kind: "variable"; name: string }
+  | { kind: "source" }
+  | { kind: "installer" };
 
 export interface FilesSummary {
   from: { kind: "recorded" } | { kind: "location"; path: string };
@@ -221,6 +231,8 @@ export interface RemovalReview {
   leftovers: { folders: Leftover[]; shell_lines: ShellLine[] };
   /** Indexes of the folders ticked by default (D38). */
   preselected: number[];
+  /** Indexes of the startup-file lines ticked by default (D66). */
+  preselected_lines: number[];
   warnings: string[];
   /** Set when a step runs through the root helper and the helper cannot be reached: why. */
   root_helper: string | null;
