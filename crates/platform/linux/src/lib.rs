@@ -9,6 +9,7 @@ mod desktop;
 pub mod distro;
 mod elevate;
 mod elf;
+mod environment;
 mod files;
 mod formats;
 mod icons;
@@ -33,7 +34,7 @@ use std::sync::Arc;
 use housekeeper_core::{
     Host, IconChoice, IconPlan, Launcher, LeftoverKind, Metainfo, PackageHold, PackageInstall, PackageLock,
     PackageRemoval, PackageUpgrade, Platform, Recognised, RootHelper, ScanContext, Source, SourceError, SourceKind,
-    SystemInfo, path_dirs,
+    StartupFiles, SystemInfo, path_dirs,
 };
 
 use crate::distro::Distro;
@@ -200,25 +201,10 @@ impl Platform for LinuxPlatform {
         SHARED_STATE_FOLDERS
     }
 
-    /// bash's, zsh's (in `$ZDOTDIR` when set), the login shell's and fish's startup files.
-    fn shell_files(&self, host: &Host) -> Vec<PathBuf> {
-        let home = host.home();
-        let zdotdir = host
-            .var("ZDOTDIR")
-            .filter(|dir| dir.starts_with('/'))
-            .map_or_else(|| home.to_path_buf(), PathBuf::from);
-        [".bashrc", ".bash_profile", ".bash_login", ".profile"]
-            .iter()
-            .map(|file| home.join(file))
-            .chain(
-                [".zshenv", ".zprofile", ".zshrc", ".zlogin"]
-                    .iter()
-                    .map(|file| zdotdir.join(file)),
-            )
-            .chain(std::iter::once(
-                host.dir_from_var("XDG_CONFIG_HOME", ".config").join("fish/config.fish"),
-            ))
-            .collect()
+    /// bash's, zsh's and fish's when installed, a login `sh`'s, and the graphical session's: pam_env's
+    /// `/etc/environment` and systemd's `environment.d` (D62).
+    fn environment_files(&self, host: &Host) -> Vec<StartupFiles> {
+        environment::startup_files(host)
     }
 
     /// The formats every source declares, other distributions' native ones included (D45).

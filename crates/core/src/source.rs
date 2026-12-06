@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::command::RunError;
+use crate::environment::ToolFolder;
 use crate::helper::{PackageHold, PackageInstall, PackageRemoval, PackageUpgrade};
 use crate::host::Host;
 use crate::install::FileInstaller;
@@ -99,6 +100,13 @@ pub trait Source: Send + Sync {
     /// Removing an item leaves its subfolder behind, so it is one of the item's leftovers; other sources' items are
     /// never matched against these folders (D36).
     fn leftover_roots(&self, _host: &Host) -> Vec<(PathBuf, LeftoverKind)> {
+        Vec::new()
+    }
+
+    /// Folders the tools this source finds by name keep themselves in, installed or not (a recipe's install folder,
+    /// `~/.rustup`, and the folder its programs go, `~/.cargo`), with the ID each tool's item has when installed: a
+    /// startup-file line that names one was added by that tool (D62).
+    fn tool_folders(&self, _host: &Host) -> Vec<ToolFolder> {
         Vec::new()
     }
 }

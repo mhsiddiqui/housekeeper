@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::environment::StartupFiles;
 use crate::helper::{PackageHold, PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
 use crate::host::Host;
 use crate::icon::{IconChoice, IconPlan};
@@ -104,8 +105,10 @@ pub trait Platform: Send + Sync {
         &[]
     }
 
-    /// The user's shell startup files (logical paths), whose lines can load an installed tool.
-    fn shell_files(&self, _host: &Host) -> Vec<PathBuf> {
+    /// The startup files each shell and the graphical session read, in the order each reads them, with the syntax
+    /// each is written in (D62): only for shells installed here. A file a startup file loads is not listed; the
+    /// reader follows it.
+    fn environment_files(&self, _host: &Host) -> Vec<StartupFiles> {
         Vec::new()
     }
 

@@ -1,5 +1,6 @@
 //! `housekeeper`: every installed app, however it got here.
 
+mod env;
 mod filter;
 mod history;
 mod inspect;
@@ -223,6 +224,20 @@ enum Command {
         #[arg(long)]
         clear: bool,
     },
+    /// Every environment variable, `PATH` change and alias your shells and the apps started from the menu get from
+    /// their startup files: where each is set, which shells or apps read it, and the installed app or known tool that
+    /// added it. The files are read, never run: what only running a line would tell is shown as written (computed),
+    /// and a line that runs only under a condition is marked so. Values of variables whose names look like secrets
+    /// (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) are never shown. Exits 0, or with a name, 2 when no file
+    /// sets it.
+    Env {
+        /// Only what sets this variable or alias (`PATH`: every change to `PATH`).
+        #[arg(value_name = "NAME")]
+        name: Option<String>,
+        /// Print JSON instead of tables (schema version in the `schema` field).
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// What `hold` and `unhold` take.
@@ -245,6 +260,7 @@ struct HoldArgs {
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
     let host = Host::local();
+    let home = host.home().to_path_buf();
     let housekeeper = Housekeeper::new(housekeeper_platform::detect(&host)?, host);
     let mut out = io::stdout().lock();
     let result = match cli.command {
@@ -322,6 +338,7 @@ fn main() -> Result<ExitCode> {
             clear,
             &mut out,
         ),
+        Command::Env { name, json } => env(&housekeeper, name.as_deref(), json, &home, &mut out),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
@@ -466,6 +483,37 @@ fn history(housekeeper: &Housekeeper, json: bool, out: &mut impl Write) -> Resul
     } else {
         Ok(history::render(&entries, out)?)
     }
+}
+
+/// What the startup files set, all of it or what sets `name`. Exit codes as `env` documents.
+fn env(
+    housekeeper: &Housekeeper,
+    name: Option<&str>,
+    json: bool,
+    home: &std::path::Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let mut environment = housekeeper.environment();
+    if let Some(name) = name {
+        environment.settings.retain(|setting| env::sets(setting, name));
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &environment)?;
+        writeln!(out)?;
+    } else if !environment.settings.is_empty() || name.is_none() {
+        env::render(&environment, home, out)?;
+    }
+    let mut err = io::stderr().lock();
+    for warning in &environment.warnings {
+        writeln!(err, "warning: {warning}")?;
+    }
+    Ok(match name {
+        Some(name) if environment.settings.is_empty() => {
+            writeln!(err, "housekeeper: no startup file sets `{name}`")?;
+            ExitCode::from(2)
+        }
+        _ => ExitCode::SUCCESS,
+    })
 }
 
 fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Write) -> Result<()> {

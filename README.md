@@ -98,6 +98,8 @@ housekeeper list --search godot                # name, title or summary contains
 housekeeper list --duplicates                  # apps installed more than once, grouped
 housekeeper list --json                        # the whole scan as JSON
 housekeeper who vim                            # which source and package a command or file comes from
+housekeeper env                                # every variable, PATH change and alias your shells and apps get, and where
+housekeeper env JAVA_HOME                      # only what sets this one (`PATH`: every change to PATH)
 housekeeper show code                          # everything about one item: files, what needs it, how it is removed
 housekeeper remove --dry-run code              # how it would be removed and what it would leave behind; changes nothing
 housekeeper remove code                        # remove it that way, after asking (root steps ask for a password)
@@ -452,6 +454,28 @@ others are shown as `Hidden:` behind the one that runs. `--json` prints the same
 It exits with 0 when an owner is found, 1 when the file exists but nothing on the machine accounts for it (copied
 by hand or by a script, outside the folders Housekeeper reads), and 2 when there is no such command or file.
 
+### Environment variables, PATH and aliases
+`housekeeper env` reads the startup files of your shells (bash, zsh, sh and fish) and of the apps started from the
+menu (`/etc/environment` and `environment.d`), in the order each reads them, and lists every variable, `PATH` change
+and alias they set: the file and line, the line that loads that file (`. "$HOME/.cargo/env"`), which shells or apps
+read it, and the installed app or known tool that added it.
+
+```text
+$ housekeeper env PATH
+PATH
+CHANGE                     FOR               SET IN                               NOTE         ADDED BY
+~/.cargo/bin at the front  bash, sh (login)  ~/.cargo/env:9 (from ~/.profile:27)  conditional  rustup
+~/.bun/bin at the front    bash              ~/.bashrc:207 (from ~/.profile:15)                Bun
+/snap/bin at the end       menu apps         /usr/lib/environment.d/990-snapd.conf:1
+```
+
+The files are read, never run. A value that only running the line would tell (`$(…)`, a variable no file sets) is
+shown as written and marked `computed`; a line inside `if`, `case`, a loop or a function, or after `&&`, is marked
+`conditional`; `eval "$(tool init)"` and the like are listed under the commands that may set more. Values of variables
+whose names look like secrets (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) are never shown, nor are the lines
+that set them, in the tables or in `--json`. `housekeeper env NAME` shows only what sets that variable or alias, and
+exits with 2 when nothing does.
+
 ### What is this file?
 `housekeeper inspect` takes a file you downloaded and says what it is, what is inside, whether it is made for this
 system and how it would be installed, before anything installs it. It knows `.deb`, `.rpm`, Arch packages
@@ -547,8 +571,9 @@ which keeps the groups it shows and their installs.
   `/opt` and `/usr/local/bin` it owns; those entries are left out rather than listed twice.
 
 ## Privacy and safety
-- **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `history` and `remove --dry-run` only read the
-  system: package databases, metadata files and the package managers' query commands, each with a timeout.
+- **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `env`, `history` and `remove --dry-run` only
+  read the system: package databases, metadata files, startup files and the package managers' query commands, each
+  with a timeout.
   `housekeeper remove`, `install`, `update`, `hold` and `unhold` are the commands that change the system, and in the
   desktop app also a new icon for an app. They show the plan first, ask (unless `--yes`), check the plan again just
   before acting, and run the steps the way the item's installer (or the file's format) intends.
@@ -628,9 +653,10 @@ duplicates), removal planning (the way each installer intended, simulated, prote
 listed), removing safely (`housekeeper remove`: a root helper started through polkit, an operation queue that waits
 for busy package managers, leftovers moved to the Trash, a history), installing downloaded files (`housekeeper
 inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
-and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); and updates and holds, from
-the command line and the desktop app. Next: environment and PATH, discovery, cleanup, and a tracked terminal for install
-scripts.
+and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); updates and holds, from
+the command line and the desktop app; and every variable, PATH change and alias the startup files set (`housekeeper
+env`). Next: the rest of the environment (each shell's PATH, changes, suggested fixes), discovery, cleanup, and a
+tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:
