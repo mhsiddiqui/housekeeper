@@ -145,6 +145,7 @@ pub(super) fn parse(text: &str, dialect: Dialect) -> Parsed {
         let this = Chain {
             conditional: chain.conditional || in_pipe,
             guards: chain.guards.clone(),
+            tested: chain.tested.clone().filter(|_| !in_pipe),
         };
         parser.command(&command, &this);
         chain = match separator {
@@ -159,11 +160,15 @@ pub(super) fn parse(text: &str, dialect: Dialect) -> Parsed {
                 Chain {
                     conditional: true,
                     guards,
+                    tested: (op == Op::And && !chain.conditional && dialect == Dialect::Sh)
+                        .then(|| file_test(&command))
+                        .flatten(),
                 }
             }
             Some(Op::Pipe) => Chain {
                 conditional: true,
                 guards: chain.guards,
+                tested: None,
             },
             _ => Chain::default(),
         };
@@ -734,11 +739,30 @@ fn guard_of(dialect: Dialect, command: &[(Token, usize)]) -> Option<Guard> {
     shell.map(|shell| Guard { shell, holds: !negated })
 }
 
+/// The file a test for a file names: `[ -f FILE ]`, `[[ -r FILE ]]`, `test -s FILE`.
+fn file_test(command: &[(Token, usize)]) -> Option<Word> {
+    let words = words(command);
+    let texts: Vec<Option<String>> = words.iter().map(|word| literal(word)).collect();
+    let (flag, file) = match (texts.as_slice(), words.as_slice()) {
+        ([Some(open), Some(flag), _, Some(close)], [_, _, file, _])
+            if (open == "[" && close == "]") || (open == "[[" && close == "]]") =>
+        {
+            (flag, file)
+        }
+        ([Some(test), Some(flag), _], [_, _, file]) if test == "test" => (flag, file),
+        _ => return None,
+    };
+    matches!(flag.as_str(), "-e" | "-f" | "-r" | "-s").then(|| (*file).clone())
+}
+
 #[derive(Debug, Default, Clone)]
 struct Chain {
     /// After `&&` or `||`, or in a pipeline.
     conditional: bool,
     guards: Vec<Guard>,
+    /// The file a test for it names, when the chain is that test and `&&`: loading that file right after runs
+    /// whenever there is a file to read (`[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"`).
+    tested: Option<Word>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -940,7 +964,7 @@ impl Parser {
         let Some((_, line)) = tokens.first() else {
             return;
         };
-        let conditional = chain.conditional || self.stack.iter().any(|block| block.kind != Kind::Group);
+        let in_block = self.stack.iter().any(|block| block.kind != Kind::Group);
         let in_function = self.stack.iter().any(|block| block.kind == Kind::Function);
         let guards: Vec<Guard> = self
             .stack
@@ -953,9 +977,11 @@ impl Parser {
             Dialect::Fish => fish_actions(tokens),
         };
         for action in actions {
+            // Loading the file a test before `&&` named: it runs whenever that file is there to be read.
+            let tested = matches!(&action, Action::Source(file) if chain.tested.as_ref() == Some(file));
             self.parsed.push(Statement {
                 line: *line,
-                conditional,
+                conditional: in_block || (chain.conditional && !tested),
                 in_function,
                 guards: guards.clone(),
                 action,
@@ -1374,20 +1400,35 @@ mod tests {
     }
 
     #[test]
-    fn lines_under_a_condition_in_a_function_or_after_and_are_conditional() {
+    fn lines_under_a_condition_in_a_function_or_after_and_are_conditional_but_loading_a_file_found_there_is_not() {
         let found = statements(
             "if [ -d \"$HOME/bin\" ] ; then\n    PATH=\"$HOME/bin:$PATH\"\nfi\n\
              [ -s \"$NVM_DIR/nvm.sh\" ] && \\. \"$NVM_DIR/nvm.sh\"  # This loads nvm\n\
              case \":${PATH}:\" in\n    *:\"$HOME/.cargo/bin\":*)\n        ;;\n    *)\n        export PATH=\"$HOME/.cargo/bin:$PATH\"\n        ;;\nesac\n\
              _add() {\n    export PATH=\"$PATH:$1\"\n}\n\
-             export AFTER=1\n",
+             export AFTER=1\n\
+             [ -f ~/.a ] && . ~/.b\n\
+             true && [ -f ~/.a ] && . ~/.a\n\
+             test -r ~/.a && . ~/.a\n",
             Dialect::Sh,
         );
         let summary: Vec<(usize, bool)> = found
             .iter()
             .map(|(line, conditional, _)| (*line, *conditional))
             .collect();
-        assert_eq!(summary, [(2, true), (4, true), (9, true), (13, true), (15, false)]);
+        assert_eq!(
+            summary,
+            [
+                (2, true),
+                (4, false),
+                (9, true),
+                (13, true),
+                (15, false),
+                (16, true),
+                (17, true),
+                (18, false)
+            ]
+        );
         assert_eq!(
             found[1].2,
             Action::Source(vec![var("NVM_DIR"), quoted("/nvm.sh")]),

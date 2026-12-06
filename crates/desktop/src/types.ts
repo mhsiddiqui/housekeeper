@@ -132,7 +132,14 @@ export type Action =
   | { kind: "upgrade-packages"; tool: string; packages: UpgradeTo[]; argv: string[] }
   | { kind: "upgrade-system"; tool: string; argv: string[] }
   | { kind: "hold-package"; tool: string; package: string; hold: boolean; argv: string[] }
-  | { kind: "download"; url: string; to: string; digest?: FileDigest };
+  | { kind: "download"; url: string; to: string; digest?: FileDigest }
+  /** Writes one of Housekeeper's files whole, while it has checksum `sha256` (none: while it is not there; D63). */
+  | { kind: "replace-file"; path: string; contents: string; sha256?: string }
+  /** Replaces line `line` with `with`, or takes it out when there is no `with`, while it reads `text` (D63). */
+  | { kind: "edit-line"; path: string; line: number; text: string; with?: string }
+  | { kind: "append-text"; path: string; text: string }
+  /** Puts back the copy a change kept, or removes the file when there was none (D63). */
+  | { kind: "restore-file"; path: string; copy?: string; sha256?: string };
 
 /** A checksum a file's publisher gives, to check a download against (D61). */
 export interface FileDigest {
@@ -293,7 +300,7 @@ export interface LockHolder {
 
 export type StepOutcome = { state: "done" } | { state: "failed"; reason: string } | { state: "skipped"; reason: string };
 
-export type Change = "remove" | "install" | "icon" | "update" | "hold" | "unhold";
+export type Change = "remove" | "install" | "icon" | "update" | "hold" | "unhold" | "environment" | "undo";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {
@@ -305,9 +312,23 @@ export interface HistoryEntry {
   file?: string;
   /** For an update, each package's version before and the one it was reviewed to get. */
   versions?: VersionChange[];
-  /** `would_remove`: what the root helper said an update step would now also remove, which its plan did not show. */
-  steps: { step: Step; outcome: StepOutcome; would_remove?: string[] }[];
+  /** For an undo, when the change it undoes ended. */
+  undoes?: number;
+  /**
+   * `would_remove`: what the root helper said an update step would now also remove, which its plan did not show.
+   * `backup`: the copy of a file a step kept before changing it, which undoing the change puts back.
+   */
+  steps: { step: Step; outcome: StepOutcome; would_remove?: string[]; backup?: Backup }[];
   outcome: ChangeOutcome;
+}
+
+/** The copy of a file a step kept before changing it (D63). */
+export interface Backup {
+  file: string;
+  /** None when there was no file. */
+  copy?: string;
+  /** The file's SHA-256 after the step; none when the step left no file. */
+  sha256?: string;
 }
 
 export type TaskState =

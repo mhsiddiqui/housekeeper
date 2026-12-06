@@ -49,6 +49,9 @@ pub struct HistoryEntry {
     /// (D59).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<VersionChange>,
+    /// For an undo, when the change it undoes ended (that entry's `at`; its `item` is the same).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<i64>,
     /// Each step of the plan and how it went, in order.
     pub steps: Vec<StepRecord>,
     pub outcome: ChangeOutcome,
@@ -68,6 +71,10 @@ pub enum Change {
     Hold,
     /// A package's hold released (D60).
     Unhold,
+    /// A variable, an alias or `PATH` changed in the startup files (D63).
+    Environment,
+    /// An earlier change undone by putting back the copies of the files it changed (D63).
+    Undo,
 }
 
 /// How a whole change ended.
@@ -91,6 +98,21 @@ pub struct StepRecord {
     /// remove, which the plan did not show. The user may allow them and update again (D59).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub would_remove: Vec<String>,
+    /// For a step that changed a file: the copy kept first, which undoing the change puts back (D63).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<Backup>,
+}
+
+/// The copy of a file a step kept before changing it (D63).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Backup {
+    pub file: PathBuf,
+    /// The copy, readable by the user alone; `None` when there was no file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<PathBuf>,
+    /// The file's SHA-256 checksum after the step; `None` when the step left no file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 /// How one step went.
@@ -136,6 +158,11 @@ fn history_file(host: &Host) -> PathBuf {
 
 fn seen_file(host: &Host) -> PathBuf {
     folder(host).join("seen.jsonl")
+}
+
+/// Where the copies of files are kept before a step changes them (D63).
+pub(crate) fn backups_folder(host: &Host) -> PathBuf {
+    folder(host).join("backups")
 }
 
 /// Adds `entry` to the end of the history.
@@ -380,10 +407,12 @@ mod tests {
             title: "Vim".into(),
             file: None,
             versions: Vec::new(),
+            undoes: None,
             steps: vec![StepRecord {
                 step: Step::remove_packages("apt", vec!["vim".into()], vec!["apt-get".into(), "remove".into()]),
                 outcome: StepOutcome::Done,
                 would_remove: Vec::new(),
+                backup: None,
             }],
             outcome,
         };

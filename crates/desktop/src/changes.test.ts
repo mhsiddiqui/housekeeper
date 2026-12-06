@@ -9,7 +9,7 @@ import {
   removalsToAllow,
   taskStateText,
 } from "./changes";
-import type { HistoryEntry, Leftover, Task, TaskState } from "./types";
+import type { HistoryEntry, Leftover, Step, Task, TaskState } from "./types";
 
 function task(id: number, state: TaskState, queued_at = 1_700_000_000 + id): Task {
   return {
@@ -67,6 +67,22 @@ describe("steps in words", () => {
       text: "dnf installs /d/x.rpm",
       command: "dnf install /d/x.rpm",
     });
+  });
+
+  it("tells a line taken out from a line changed, and a file put back from one removed", () => {
+    const step = (action: Step["action"]) => describeStep({ by: "user", action }).text;
+    expect(step({ kind: "edit-line", path: "/h/.bashrc", line: 4, text: "export A=1" })).toBe(
+      "Take line 4 out of /h/.bashrc",
+    );
+    expect(step({ kind: "edit-line", path: "/h/.bashrc", line: 4, text: "export A=1", with: "export A='2'" })).toBe(
+      "Change line 4 of /h/.bashrc",
+    );
+    expect(step({ kind: "restore-file", path: "/h/.bashrc", copy: "/s/1-.bashrc", sha256: "ab" })).toBe(
+      "Put back /h/.bashrc from /s/1-.bashrc",
+    );
+    expect(step({ kind: "restore-file", path: "/h/env.sh", sha256: "ab" })).toBe(
+      "Remove /h/env.sh, which was not there before",
+    );
   });
 });
 

@@ -1,15 +1,19 @@
-//! Carrying out a reviewed change (decisions D37, D41, D44, D47, D56, D59): a removal (plan 4.5), an install from a
-//! file (5.5), a new icon for an app's menu entry, or one source's updates (7.4). The plan's steps run in order as one
-//! job of the operation queue, as the user or through the root helper; a removal then moves the leftovers the user
-//! chose to the Trash; one history entry records how it went.
+//! Carrying out a reviewed change (decisions D37, D41, D44, D47, D56, D59, D63): a removal (plan 4.5), an install from
+//! a file (5.5), a new icon for an app's menu entry, one source's updates (7.4), a change to the environment (8.3) or
+//! undoing one. The plan's steps run in order as one job of the operation queue, as the user or through the root
+//! helper; a removal then moves the leftovers the user chose to the Trash; one history entry records how it went.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::command::Cmd;
+use crate::environment::EnvReview;
 use crate::helper::{HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, STEP_TIMEOUT};
-use crate::history::{Change, ChangeOutcome, HistoryEntry, StepOutcome, StepRecord, record, unix_now};
+use crate::history::{
+    Backup, Change, ChangeOutcome, HistoryEntry, StepOutcome, StepRecord, backups_folder, record, unix_now,
+};
 use crate::hold::HoldReview;
+use crate::host::sha256_of;
 use crate::icon::{IconChoice, IconReview};
 use crate::inspect::Inspection;
 use crate::inventory::Housekeeper;
@@ -19,6 +23,7 @@ use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Ste
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
 use crate::trash::{TrashError, trash};
+use crate::undo::UndoReview;
 use crate::update_plan::{SourcePlan, UpdatePlan, VersionChange};
 
 /// Why a system without a root helper cannot carry out steps that need root.
@@ -125,6 +130,7 @@ impl Housekeeper {
             title: package.display_name().to_string(),
             file: None,
             versions: Vec::new(),
+            undoes: None,
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -154,6 +160,7 @@ impl Housekeeper {
             title: reviewed.display_name(),
             file: Some(reviewed.path.clone()),
             versions: Vec::new(),
+            undoes: None,
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -181,6 +188,7 @@ impl Housekeeper {
                 IconChoice::Original => None,
             },
             versions: Vec::new(),
+            undoes: None,
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -225,6 +233,7 @@ impl Housekeeper {
             title: planned.info.label.to_string(),
             file: None,
             versions,
+            undoes: None,
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
@@ -256,10 +265,76 @@ impl Housekeeper {
             title: package.display_name().to_string(),
             file: None,
             versions: Vec::new(),
+            undoes: None,
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
         self.carry(entry, job, reviewed.refusal(), cancel, events)
+    }
+
+    /// Carries out `reviewed`'s change to the environment (D63) and records it in the history with the copies of the
+    /// files its steps kept. Steps run in order, as the user, and stop at the first that fails. A blocked or empty plan
+    /// is not carried out.
+    pub fn change_environment(
+        &self,
+        reviewed: &EnvReview,
+        cancel: &Cancel,
+        events: &(dyn Fn(Event) + Sync),
+    ) -> Recorded {
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Environment,
+            item: reviewed.change.item(),
+            title: reviewed.change.title(),
+            file: None,
+            versions: Vec::new(),
+            undoes: None,
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(
+            entry,
+            self.user_job(&reviewed.steps),
+            reviewed.refusal(),
+            cancel,
+            events,
+        )
+    }
+
+    /// Undoes the change `reviewed` names by putting back the copies its steps kept (D63), and records that in the
+    /// history, itself with copies, so it can be undone too. Steps run in order, as the user, and stop at the first
+    /// that fails. A blocked or empty plan is not carried out.
+    pub fn undo(&self, reviewed: &UndoReview, cancel: &Cancel, events: &(dyn Fn(Event) + Sync)) -> Recorded {
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Undo,
+            item: reviewed.entry.item.clone(),
+            title: reviewed.entry.title.clone(),
+            file: None,
+            versions: Vec::new(),
+            undoes: Some(reviewed.entry.at),
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(
+            entry,
+            self.user_job(&reviewed.steps),
+            reviewed.refusal(),
+            cancel,
+            events,
+        )
+    }
+
+    /// A job of steps that change the user's files, which no package manager's lock holds back.
+    fn user_job<'a>(&'a self, steps: &'a [Step]) -> ChangeJob<'a> {
+        ChangeJob {
+            housekeeper: self,
+            backend: "files".to_string(),
+            steps,
+            sha256: None,
+            reviewed: None,
+            leftovers: &[],
+        }
     }
 
     /// Runs `job` through the operation queue, unless `refusal` says why not, and records how it went in `entry`,
@@ -304,13 +379,15 @@ impl Housekeeper {
 
     /// Carries out one step. A package file is installed only with `sha256`, its checksum when it was inspected; an
     /// update tells the root helper what `reviewed`, its plan, showed it taking and the removals the user allowed.
-    /// What the helper says an update would now also remove goes into `would_remove`.
+    /// What the helper says an update would now also remove goes into `would_remove`; the copy a step that changes a
+    /// file keeps goes into `backup`.
     fn run_step(
         &self,
         step: &Step,
         sha256: Option<&str>,
         reviewed: Option<&UpdatePlan>,
         would_remove: &mut Vec<String>,
+        backup: &mut Option<Backup>,
     ) -> StepOutcome {
         match (&step.by, &step.action) {
             (Actor::User, Action::Run { argv }) => {
@@ -357,14 +434,34 @@ impl Housekeeper {
                     Err(e) => StepOutcome::Failed { reason: e.to_string() },
                 }
             }
+            (
+                Actor::User,
+                action @ (Action::ReplaceFile { .. }
+                | Action::EditLine { .. }
+                | Action::AppendText { .. }
+                | Action::RestoreFile { .. }),
+            ) => match self.change_file(action) {
+                Ok(kept) => {
+                    *backup = Some(kept);
+                    StepOutcome::Done
+                }
+                Err(reason) => StepOutcome::Failed { reason },
+            },
             (Actor::Helper, Action::Run { .. }) => StepOutcome::Failed {
                 reason: "the root helper does not run commands it is given".into(),
             },
-            (Actor::Helper, Action::Move { .. } | Action::WriteFile { .. } | Action::CopyFile { .. }) => {
-                StepOutcome::Failed {
-                    reason: "the root helper does not move, copy or write files it is told to".into(),
-                }
-            }
+            (
+                Actor::Helper,
+                Action::Move { .. }
+                | Action::WriteFile { .. }
+                | Action::CopyFile { .. }
+                | Action::ReplaceFile { .. }
+                | Action::EditLine { .. }
+                | Action::AppendText { .. }
+                | Action::RestoreFile { .. },
+            ) => StepOutcome::Failed {
+                reason: "the root helper does not move, copy or write files it is told to".into(),
+            },
             (_, Action::UpgradePackages { tool, packages, .. }) => self.ask_helper_reporting(
                 HelperOperation::UpgradePackages {
                     tool: tool.clone(),
@@ -398,6 +495,110 @@ impl Housekeeper {
                 reason: "the root helper does not download files".into(),
             },
         }
+    }
+
+    /// Carries out a step that changes a file of the user's (D63): checks the file is as the plan saw it, keeps a copy
+    /// of it (readable by the user alone), then writes it whole. `Err` says why it was not changed.
+    fn change_file(&self, action: &Action) -> Result<Backup, String> {
+        let changed = |path: &Path| format!("{} changed since the plan was made", path.display());
+        match action {
+            Action::ReplaceFile { path, contents, sha256 } => {
+                let now = self.text_of(path)?;
+                if now.as_deref().map(|text| sha256_of(text.as_bytes())) != *sha256 {
+                    return Err(changed(path));
+                }
+                self.write_kept(path, now.as_deref(), Some(contents))
+            }
+            Action::EditLine { path, line, text, with } => {
+                let now = self.text_of(path)?.ok_or_else(|| changed(path))?;
+                let mut lines: Vec<&str> = now.split_inclusive('\n').collect();
+                let index = line
+                    .checked_sub(1)
+                    .filter(|index| lines.get(*index).is_some_and(|found| found.trim() == text))
+                    .ok_or_else(|| format!("line {line} of {} no longer reads `{text}`", path.display()))?;
+                let replaced;
+                match with {
+                    Some(with) => {
+                        let old = lines[index];
+                        replaced = format!("{with}{}", &old[old.trim_end_matches(['\r', '\n']).len()..]);
+                        lines[index] = &replaced;
+                    }
+                    None => {
+                        lines.remove(index);
+                    }
+                }
+                self.write_kept(path, Some(&now), Some(&lines.concat()))
+            }
+            Action::AppendText { path, text } => {
+                let now = self.text_of(path)?;
+                let new = format!("{}{text}", now.as_deref().unwrap_or_default());
+                self.write_kept(path, now.as_deref(), Some(&new))
+            }
+            Action::RestoreFile { path, copy, sha256 } => {
+                let now = self.text_of(path)?;
+                if now.as_deref().map(|text| sha256_of(text.as_bytes())) != *sha256 {
+                    return Err(changed(path));
+                }
+                let old = match copy {
+                    Some(copy) => Some(self.host.read_to_string(copy).map_err(|e| e.to_string())?),
+                    None => None,
+                };
+                self.write_kept(path, now.as_deref(), old.as_deref())
+            }
+            _ => Err("the step does not change a file".into()),
+        }
+    }
+
+    fn text_of(&self, path: &Path) -> Result<Option<String>, String> {
+        self.host.read_optional(path).map_err(|e| e.to_string())
+    }
+
+    /// Keeps a copy of the file at `path`, which holds `now` (`None`: nothing is there), then makes it hold `new`, or
+    /// removes it when `new` is `None`.
+    fn write_kept(&self, path: &Path, now: Option<&str>, new: Option<&str>) -> Result<Backup, String> {
+        let copy = match now {
+            Some(text) => Some(self.keep_copy(path, text)?),
+            None => None,
+        };
+        match (now, new) {
+            (_, Some(new)) => self.host.rewrite(path, new.as_bytes()),
+            (Some(_), None) => self.host.remove_file(path),
+            (None, None) => Ok(()),
+        }
+        .map_err(|e| e.to_string())?;
+        Ok(Backup {
+            file: path.to_path_buf(),
+            copy,
+            sha256: new.map(|new| sha256_of(new.as_bytes())),
+        })
+    }
+
+    /// Writes `text`, what the file at `path` holds, to a new file in the backups folder, readable by the user alone.
+    fn keep_copy(&self, path: &Path, text: &str) -> Result<PathBuf, String> {
+        let folder = backups_folder(&self.host);
+        let name = path
+            .file_name()
+            .map_or_else(|| "file".into(), |name| name.to_string_lossy().into_owned());
+        let at = unix_now();
+        for n in 1..=100 {
+            let copy = folder.join(if n == 1 {
+                format!("{at}-{name}")
+            } else {
+                format!("{at}-{n}-{name}")
+            });
+            if self
+                .host
+                .create_private(&copy, text.as_bytes())
+                .map_err(|e| e.to_string())?
+            {
+                return Ok(copy);
+            }
+        }
+        Err(format!(
+            "there is no free name for a copy of {} in {}",
+            path.display(),
+            folder.display()
+        ))
     }
 
     /// Downloads `url` into a new file at `to` and checks it against `digest`; a download that does not match is
@@ -548,19 +749,21 @@ impl Job for ChangeJob<'_> {
         let mut failed = false;
         for step in self.steps {
             let mut would_remove = Vec::new();
+            let mut backup = None;
             let outcome = if failed {
                 StepOutcome::Skipped {
                     reason: "an earlier step failed".into(),
                 }
             } else {
                 self.housekeeper
-                    .run_step(step, self.sha256, self.reviewed, &mut would_remove)
+                    .run_step(step, self.sha256, self.reviewed, &mut would_remove, &mut backup)
             };
             failed |= matches!(outcome, StepOutcome::Failed { .. });
             records.push(StepRecord {
                 step: step.clone(),
                 outcome,
                 would_remove,
+                backup,
             });
         }
         for leftover in self.leftovers {
@@ -581,6 +784,7 @@ impl Job for ChangeJob<'_> {
                 step: Step::trash(Actor::User, &leftover.path),
                 outcome,
                 would_remove: Vec::new(),
+                backup: None,
             });
         }
         records
@@ -613,6 +817,7 @@ fn skipped(steps: &[Step], leftovers: &[Leftover], reason: &str) -> Vec<StepReco
             step,
             outcome: StepOutcome::Skipped { reason: reason.into() },
             would_remove: Vec::new(),
+            backup: None,
         })
         .collect()
 }
@@ -1023,7 +1228,13 @@ mod tests {
             })
         };
         let run = |to: &str, url: &str, digest| {
-            hk.run_step(&Step::download(url, home(to), digest), None, None, &mut Vec::new())
+            hk.run_step(
+                &Step::download(url, home(to), digest),
+                None,
+                None,
+                &mut Vec::new(),
+                &mut None,
+            )
         };
         let read = |to: &str| fixture.host(FakeRunner::new()).read_optional(home(to)).unwrap();
 

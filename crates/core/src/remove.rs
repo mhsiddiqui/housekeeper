@@ -381,4 +381,33 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         digest: Option<FileDigest>,
     },
+    /// Writes a file of Housekeeper's whole (D63): only while the file has the SHA-256 checksum `sha256` (`None`:
+    /// while there is none), keeping a copy of it first.
+    ReplaceFile {
+        path: PathBuf,
+        contents: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+    },
+    /// Replaces line `line` (1-based) of a file with `with`, or removes it when `with` is `None` (D63): only while the
+    /// line, trimmed, is still `text`, keeping a copy of the file first.
+    EditLine {
+        path: PathBuf,
+        line: usize,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with: Option<String>,
+    },
+    /// Adds `text` at the end of a file, creating it, keeping a copy of it first (D63).
+    AppendText { path: PathBuf, text: String },
+    /// Puts back `copy`, the copy of a file a change kept, or removes the file when `copy` is `None` (there was none):
+    /// only while the file has the SHA-256 checksum `sha256` the change left it with (`None`: while there is none),
+    /// keeping a copy of it first (D63).
+    RestoreFile {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        copy: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+    },
 }

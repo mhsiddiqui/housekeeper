@@ -102,6 +102,10 @@ housekeeper env                                # every variable, PATH change and
 housekeeper env JAVA_HOME                      # only what sets this one, and what this session and menu apps have
 housekeeper path                               # this session's PATH beside the one its shell's files work out
 housekeeper which python3                      # its aliases, the program that runs, the copies behind it, who installed each
+housekeeper env set JAVA_HOME /opt/jdk         # set it for your shells and menu apps, after showing the lines it writes
+housekeeper alias set ll 'ls -l'               # an alias for your shells (an abbreviation in fish)
+housekeeper path add ~/tools/bin --end         # put a folder on PATH (also `path move`, `path remove`)
+housekeeper undo                               # put back the files the latest of these changes changed
 housekeeper show code                          # everything about one item: files, what needs it, how it is removed
 housekeeper remove --dry-run code              # how it would be removed and what it would leave behind; changes nothing
 housekeeper remove code                        # remove it that way, after asking (root steps ask for a password)
@@ -420,11 +424,15 @@ as you.
 - **Homebrew** pins formulae only, not casks.
 
 ### What Housekeeper keeps
-Housekeeper keeps two files in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in
+Housekeeper keeps its records in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in
 `~/.cache/housekeeper` (or `$XDG_CACHE_HOME/housekeeper`), and nothing leaves the computer:
 
 - `history.jsonl`: every change it carried out or tried, with each step and how it went. `housekeeper history` lists
-  them (`--json` prints them whole).
+  them (`--json` prints them whole), numbered as `housekeeper undo` takes them.
+- `backups/`: a copy of every file a change to your environment changed, made just before (readable only by you).
+  `housekeeper undo` puts them back; deleting one means the change it was made for can no longer be undone.
+- `environment.json`: the variables, aliases and `PATH` folders you set with Housekeeper, from which it writes its
+  own startup files, with what each of those files held when it last wrote it.
 - `seen.jsonl`: every item a scan found (its ID, name, AppStream and menu-entry IDs) with when it was first and last
   seen. Each `list` or `show` refreshes it. An item that is no longer installed stays with its last date, so that the
   folders it left behind can still be named after it was removed some other way; one not seen for a year is dropped.
@@ -504,6 +512,40 @@ PATH of this session (the terminal Housekeeper runs in)
 `housekeeper which NAME` says what runs for a command: its aliases in your shells' startup files, then the program on
 the `PATH` that runs, the copies behind it, and who installed each, as `housekeeper who` says. It exits with 2 when no
 alias and no program has that name.
+
+#### Changing them
+`housekeeper env set NAME VALUE` sets a variable, `env unset NAME` takes it away; `alias set NAME COMMAND` and
+`alias unset NAME` do the same for an alias (an abbreviation in fish); `path add FOLDER` puts a folder at the front of
+`PATH` (`--end` at the end), `path move FOLDER --front|--end` moves it there and out of your other lines, and `path
+remove FOLDER` takes it off. Each shows the lines it would write, change or take out, file by file, asks, checks
+again, then changes the files as you:
+
+```text
+$ housekeeper env set EDITOR nvim
+Set EDITOR to nvim
+
+~/.bashrc:42
+  - export EDITOR=vim
+  + export EDITOR='nvim'
+
+Plan:       as you: change line 42 of /home/ana/.bashrc
+            each step keeps a copy of its file first, which `housekeeper undo` puts back
+            note: shells started from now on get it; those open now keep what they have
+```
+
+A line of yours that sets the variable, alias or folder plainly (on a line of its own, not under a condition, its
+value written out) is changed where it is. Anything new goes into Housekeeper's own files, which it writes whole:
+`~/.config/housekeeper/env.sh` for bash and zsh, loaded by one line it adds once to `~/.bashrc` and `.zshrc`; fish's
+`~/.config/fish/conf.d/housekeeper.fish`; and `~/.config/environment.d/60-housekeeper.conf` for the apps started from
+the menu, which read it at your next login. `--for shells`, `--for menu` or `--for everywhere` (the default for
+something new) says who gets it. If you edit Housekeeper's files by hand, it stops writing them until you move your
+lines to your own files. Files outside your home folder (`/etc/environment`, `/etc/profile.d`) are never changed, and
+variables whose names look like secrets are not written.
+
+Every file is copied to `~/.local/state/housekeeper/backups` just before it changes. `housekeeper undo` undoes the
+latest change to the environment by putting those copies back; `housekeeper undo N` undoes change `N` of
+`housekeeper history` (undoing an undo puts the change back). It refuses when a file changed since, since putting the
+copy back would lose that.
 
 ### What is this file?
 `housekeeper inspect` takes a file you downloaded and says what it is, what is inside, whether it is made for this
@@ -603,9 +645,10 @@ which keeps the groups it shows and their installs.
 - **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `env`, `path`, `which`, `history` and
   `remove --dry-run` only read the system: package databases, metadata files, startup files and the package managers'
   and session manager's query commands, each with a timeout.
-  `housekeeper remove`, `install`, `update`, `hold` and `unhold` are the commands that change the system, and in the
-  desktop app also a new icon for an app. They show the plan first, ask (unless `--yes`), check the plan again just
-  before acting, and run the steps the way the item's installer (or the file's format) intends.
+  `housekeeper remove`, `install`, `update`, `hold` and `unhold` are the commands that change the system;
+  `env set` and `unset`, `alias set` and `unset`, `path add`, `move` and `remove`, and `undo` change your startup
+  files; and in the desktop app also a new icon for an app. They show the plan first, ask (unless `--yes`), check the
+  plan again just before acting, and run the steps the way the item's installer (or the file's format) intends.
 - **Root only when a step needs it.** Run Housekeeper as yourself. A step that needs root goes through its root
   helper, which `pkexec` starts after asking for an administrator's password, every time. The helper takes one
   request, removes only installed packages through the system's own package tool, installs only its own copy of a
@@ -617,7 +660,9 @@ which keeps the groups it shows and their installs.
   `~/.cache/housekeeper` (the last scan); and, while it installs a package file, the root helper's copy of it in
   `/var/cache/housekeeper`, removed afterwards. Besides these, it writes what a plan you reviewed says: an AppImage's
   menu entry and icon, or a copy of an app's menu entry with the icon you chose in `~/.local/share/applications`, and
-  that image in `~/.local/share/icons/housekeeper`.
+  that image in `~/.local/share/icons/housekeeper`; for a change to your environment, its own startup files and the
+  lines of yours the plan showed, each file copied first (undoing a change removes a file it created, after copying
+  it too).
 - **Nothing leaves the machine.** Housekeeper makes no network connections, and has no account and no telemetry.
 
 ## Supported distributions
@@ -684,8 +729,9 @@ for busy package managers, leftovers moved to the Trash, a history), installing 
 inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
 and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); updates and holds, from
 the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
-shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`). Next: the rest of the environment
-(changes, suggested fixes), discovery, cleanup, and a tracked terminal for install scripts.
+shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), and changing them with a copy of every
+file and undo (`env set`, `alias set`, `path add`, `undo`). Next: the rest of the environment (an app's lines removed
+with it, suggested fixes), discovery, cleanup, and a tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

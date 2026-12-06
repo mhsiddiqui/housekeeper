@@ -31,6 +31,7 @@ mod stub;
 pub mod testing;
 pub mod text;
 pub mod trash;
+pub mod undo;
 pub mod update;
 pub mod update_plan;
 pub mod update_source;
@@ -41,9 +42,9 @@ pub use cache::StoredScan;
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use environment::{
-    AddedBy, ENVIRONMENT_SCHEMA, Environment, Location, PathFolder, ReadFile, Reader, Session, SessionFolder,
-    SessionVariable, Sets, Setting, ShellPath, StartupFile, StartupFiles, Syntax, ToolFolder, Uncertain, Uncertainty,
-    Which, is_secret,
+    AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, LineChange, Location, OwnFiles, PathFolder, Reach,
+    ReadFile, Reader, Session, SessionFolder, SessionVariable, Sets, Setting, ShellPath, StartupFile, StartupFiles,
+    Syntax, ToolFolder, Uncertain, Uncertainty, Which, is_secret,
 };
 pub use group::{AppGroup, Shared};
 pub use helper::{
@@ -69,6 +70,7 @@ pub use remove::{
 };
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
+pub use undo::UndoReview;
 pub use update::{
     CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,
     UpdaterInfo,

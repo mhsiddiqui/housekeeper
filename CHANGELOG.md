@@ -20,10 +20,23 @@ the project uses [Semantic Versioning](https://semver.org/).
   `--shell` picks a login shell, another shell, or the apps started from the menu.
 - `housekeeper which <command>` shows what runs for a command: its aliases, the program on the `PATH` that runs, the
   copies hidden behind it, and who installed each.
+- `housekeeper env set NAME VALUE` and `env unset NAME`, `housekeeper alias set NAME COMMAND` and `alias unset NAME`,
+  and `housekeeper path add|move|remove FOLDER` change your environment after showing the lines they would write,
+  change or take out, file by file. A line of yours that sets the variable, alias or folder plainly is changed in
+  place; anything new goes into Housekeeper's own files: `~/.config/housekeeper/env.sh` for bash and zsh (loaded by
+  one line added once to `~/.bashrc` and `.zshrc`), fish's `conf.d/housekeeper.fish`, and
+  `~/.config/environment.d/60-housekeeper.conf` for the apps started from the menu (`--for shells|menu|everywhere`).
+  Every file is copied to `~/.local/state/housekeeper/backups` (readable only by you) before it changes, nothing
+  outside your home folder is written, and variables whose names look like secrets are not written.
+- `housekeeper undo` undoes the latest change to the environment by putting back the copies of the files it changed,
+  or the change numbered in `housekeeper history`; it refuses when a file changed since.
 
 ### Changed
 - The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and
   `~/.config/environment.d`.
+- `housekeeper history` numbers each change, as `housekeeper undo` takes them.
+- A line that loads a file right after testing that it is there (`[ -f ~/.fzf.bash ] && . ~/.fzf.bash`) no longer
+  makes what that file sets conditional in `housekeeper env` and `path`.
 
 ## 0.5.0 (2026-12-05)
 

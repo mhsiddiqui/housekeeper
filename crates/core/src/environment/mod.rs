@@ -8,10 +8,12 @@
 //! secrets are never shown (D65). Each shell's `PATH` is worked out from the changes in the order it meets them, and
 //! the running session's environment is read beside it (D64).
 
+mod change;
 mod keyvalue;
 mod path;
 mod script;
 
+pub use change::{EnvChange, EnvReview, LineChange, OwnFiles, Reach};
 pub use path::{PathFolder, Session, SessionFolder, SessionVariable, ShellPath, Uncertain, Uncertainty};
 
 use std::collections::{HashMap, HashSet};
@@ -180,10 +182,11 @@ pub struct AddedBy {
     pub folder: PathBuf,
 }
 
-/// A startup file that was read, and who reads it.
+/// A startup file that was read, how it is written, and who reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadFile {
     pub path: PathBuf,
+    pub syntax: Syntax,
     pub seen_by: Vec<Reader>,
 }
 
@@ -334,6 +337,16 @@ pub(crate) fn read(host: &Host, login: &[PathBuf], readers: &[StartupFiles]) -> 
     }
 }
 
+/// What `text`, written in `syntax`, sets.
+fn parse_as(text: &str, syntax: Syntax) -> Parsed {
+    match syntax {
+        Syntax::Sh => script::parse(text, Dialect::Sh),
+        Syntax::Fish => script::parse(text, Dialect::Fish),
+        Syntax::Assignments => keyvalue::parse(text, false),
+        Syntax::ExpandedAssignments => keyvalue::parse(text, true),
+    }
+}
+
 /// A file as it was read: what it sets, and its lines.
 struct Loaded {
     parsed: Parsed,
@@ -381,12 +394,7 @@ impl Walker<'_> {
         }
         let loaded = match self.host.read_optional(path) {
             Ok(Some(text)) => {
-                let parsed = match syntax {
-                    Syntax::Sh => script::parse(&text, Dialect::Sh),
-                    Syntax::Fish => script::parse(&text, Dialect::Fish),
-                    Syntax::Assignments => keyvalue::parse(&text, false),
-                    Syntax::ExpandedAssignments => keyvalue::parse(&text, true),
-                };
+                let parsed = parse_as(&text, syntax);
                 let lines = text.lines().map(|line| line.trim().to_string()).collect();
                 Some(Rc::new(Loaded { parsed, lines }))
             }
@@ -414,6 +422,7 @@ impl Walker<'_> {
             Some(_) => {}
             None => self.files.push(ReadFile {
                 path: path.clone(),
+                syntax,
                 seen_by: vec![visit.reader],
             }),
         }
