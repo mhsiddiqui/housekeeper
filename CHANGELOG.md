@@ -3,6 +3,21 @@
 All notable changes to Housekeeper. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 the project uses [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- `housekeeper env` lists every environment variable, `PATH` change and alias your shells (bash, zsh, sh, fish) and
+  the apps started from the menu get from their startup files: where each is set (file and line, and the line that
+  loads that file), which shells or apps read it, and the installed app or known tool that added it (nvm, rustup,
+  Bun…). The files are read, never run: what only running a line would tell is shown as written, marked computed,
+  and a line that runs only under a condition is marked conditional. Values of variables whose names look like
+  secrets (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) are never shown. `housekeeper env NAME` shows what
+  sets one variable or alias (`PATH`: every change to `PATH`); `--json` prints it all.
+
+### Changed
+- The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and
+  `~/.config/environment.d`.
+
 ## 0.5.0 (2026-12-05)
 
 Updates and holds: Housekeeper checks every source for updates, shows what is new, installs reviewed updates, and keeps

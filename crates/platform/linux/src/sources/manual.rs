@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use housekeeper_core::{
     Availability, Checked, Entry, FileInstaller, FilePackage, FileType, Host, InstallFile, InstallPlan, InstallReason,
     Package, PackageKind, RemovalPlan, Remover, ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind,
-    Update, UpdatePlan, Updater,
+    ToolFolder, Update, UpdatePlan, Updater,
 };
 
 use crate::files::{is_appimage, is_appimage_head, looks_like_version, resolve_symlinks, scope_of};
@@ -223,6 +223,21 @@ impl Source for ManualSource {
 
     fn updater(&self) -> Option<&dyn Updater> {
         Some(self)
+    }
+
+    /// Each recipe's folders, under the ID its tool's item has once installed.
+    fn tool_folders(&self, host: &Host) -> Vec<ToolFolder> {
+        recipes()
+            .iter()
+            .flatten()
+            .flat_map(|recipe| {
+                recipe.folders(host).into_iter().map(|folder| ToolFolder {
+                    folder,
+                    title: recipe.title.clone(),
+                    id: format!("{INSTALLER_PREFIX}{}", recipe.key),
+                })
+            })
+            .collect()
     }
 }
 

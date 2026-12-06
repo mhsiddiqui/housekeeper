@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::environment::{Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
 use crate::helper::{HelperReply, HelperRequest, RootHelper};
 use crate::hold::{HoldPlan, Holds};
 use crate::host::Host;
@@ -59,6 +60,8 @@ pub struct Stub {
     pub held: Option<Vec<(&'static str, &'static str)>>,
     /// Its updater takes an update source the user sets.
     pub takes_update_source: bool,
+    /// `(folder, title, id)` of the tools it knows by name.
+    pub tools: Vec<(String, &'static str, &'static str)>,
 }
 
 impl Source for Stub {
@@ -104,6 +107,16 @@ impl Source for Stub {
         self.state_roots
             .iter()
             .map(|dir| (PathBuf::from(dir), LeftoverKind::Data))
+            .collect()
+    }
+    fn tool_folders(&self, _: &Host) -> Vec<ToolFolder> {
+        self.tools
+            .iter()
+            .map(|(folder, title, id)| ToolFolder {
+                folder: PathBuf::from(folder),
+                title: (*title).into(),
+                id: (*id).into(),
+            })
             .collect()
     }
 }
@@ -251,6 +264,7 @@ struct TestPlatform {
     launchers: Vec<Launcher>,
     metainfo: Vec<Metainfo>,
     helper: Option<Arc<FakeHelper>>,
+    startup: Vec<StartupFiles>,
 }
 
 impl Platform for TestPlatform {
@@ -279,8 +293,8 @@ impl Platform for TestPlatform {
     fn shared_state_folders(&self) -> &'static [&'static str] {
         &["fonts"]
     }
-    fn shell_files(&self, _: &Host) -> Vec<PathBuf> {
-        vec![Path::new(HOME).join(".bashrc")]
+    fn environment_files(&self, _: &Host) -> Vec<StartupFiles> {
+        self.startup.clone()
     }
     fn root_helper(&self) -> Option<&dyn RootHelper> {
         self.helper.as_deref().map(|helper| helper as &dyn RootHelper)
@@ -337,7 +351,31 @@ pub fn housekeeper_with(
         launchers,
         metainfo,
         None,
+        bashrc(),
     )
+}
+
+/// For the environment: each reader's startup files.
+pub fn housekeeper_reading(fixture: &Fixture, sources: Vec<Stub>, startup: Vec<StartupFiles>) -> Housekeeper {
+    build(
+        fixture.host_with_vars(FakeRunner::new(), &[("PATH", "/usr/bin")]),
+        sources,
+        Vec::new(),
+        Vec::new(),
+        None,
+        startup,
+    )
+}
+
+/// An interactive bash reading `~/.bashrc`.
+fn bashrc() -> Vec<StartupFiles> {
+    vec![StartupFiles {
+        reader: Reader::BashInteractive,
+        files: vec![StartupFile {
+            path: Path::new(HOME).join(".bashrc"),
+            syntax: Syntax::Sh,
+        }],
+    }]
 }
 
 /// For removals: commands answered by `runner`, and a root helper that answers every request with `reply`.
@@ -352,7 +390,14 @@ pub fn housekeeper_removing(
         asked: Mutex::new(Vec::new()),
     });
     let host = fixture.host_with_vars(runner, &[("PATH", "/usr/bin")]);
-    let housekeeper = build(host, sources, Vec::new(), Vec::new(), Some(Arc::clone(&helper)));
+    let housekeeper = build(
+        host,
+        sources,
+        Vec::new(),
+        Vec::new(),
+        Some(Arc::clone(&helper)),
+        bashrc(),
+    );
     (housekeeper, helper)
 }
 
@@ -364,6 +409,7 @@ pub fn housekeeper_downloading(fixture: &Fixture, web: FakeWeb) -> Housekeeper {
         Vec::new(),
         Vec::new(),
         None,
+        bashrc(),
     )
 }
 
@@ -373,6 +419,7 @@ fn build(
     launchers: Vec<Launcher>,
     metainfo: Vec<Metainfo>,
     helper: Option<Arc<FakeHelper>>,
+    startup: Vec<StartupFiles>,
 ) -> Housekeeper {
     let system = SystemInfo {
         os: "linux".into(),
@@ -391,6 +438,7 @@ fn build(
             launchers,
             metainfo,
             helper,
+            startup,
         }),
         host,
     )

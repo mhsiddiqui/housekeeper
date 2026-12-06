@@ -228,9 +228,7 @@ fn names(package: &Package) -> HashSet<String> {
         .collect()
 }
 
-/// Lines that mention the item's own install folder, for items installed in a folder of their own in the home folder
-/// (a script-installed tool, a hand install). A folder inside a source's install root (an npm package under nvm, a
-/// cargo binary in `~/.cargo/bin`) or shared with another item belongs to the source, so its lines are not the item's.
+/// Lines that mention the item's own install folder ([`own_folder`]) in the user's startup files.
 fn shell_lines(
     platform: &dyn Platform,
     host: &Host,
@@ -239,28 +237,24 @@ fn shell_lines(
     roots: &[PathBuf],
 ) -> Vec<ShellLine> {
     let home = host.home();
-    let Some(location) = package.location.as_deref() else {
+    let Some(location) = own_folder(home, package, installed, roots) else {
         return Vec::new();
     };
-    let Ok(relative) = location.strip_prefix(home) else {
-        return Vec::new();
-    };
-    let shared = roots.iter().any(|root| root != location && location.starts_with(root))
-        || installed
-            .iter()
-            .any(|other| other.key() != package.key() && other.location.as_deref() == Some(location));
-    if relative.as_os_str().is_empty() || shared {
-        return Vec::new();
+    let forms = written_forms(location, home);
+    let mut files: Vec<PathBuf> = Vec::new();
+    for file in platform
+        .environment_files(host)
+        .into_iter()
+        .flat_map(|reader| reader.files)
+        .map(|file| file.path)
+        .filter(|path| path.starts_with(home))
+    {
+        if !files.contains(&file) {
+            files.push(file);
+        }
     }
-    let relative = relative.to_string_lossy();
-    let forms = [
-        location.to_string_lossy().into_owned(),
-        format!("$HOME/{relative}"),
-        format!("${{HOME}}/{relative}"),
-        format!("~/{relative}"),
-    ];
     let mut lines = Vec::new();
-    for file in platform.shell_files(host) {
+    for file in files {
         let Ok(Some(text)) = host.read_optional(&file) else {
             continue;
         };
@@ -277,9 +271,44 @@ fn shell_lines(
     lines
 }
 
+/// The item's own install folder, for an item installed in a folder of its own in the home folder (a script-installed
+/// tool, a hand install): startup-file lines that name it are the item's (D36). A folder inside a source's install
+/// root (an npm package under nvm, a cargo binary in `~/.cargo/bin`) or shared with another item belongs to the
+/// source, so its lines are not the item's.
+pub(crate) fn own_folder<'a>(
+    home: &Path,
+    package: &'a Package,
+    installed: &[Package],
+    install_roots: &[PathBuf],
+) -> Option<&'a Path> {
+    let location = package.location.as_deref()?;
+    let relative = location.strip_prefix(home).ok()?;
+    let shared = install_roots
+        .iter()
+        .any(|root| root != location && location.starts_with(root))
+        || installed.iter().any(|other| {
+            other.location.as_deref() == Some(location) && (other.source != package.source || other.id != package.id)
+        });
+    (!relative.as_os_str().is_empty() && !shared).then_some(location)
+}
+
+/// How a line may write `folder`: as it is, and inside the home folder also from `$HOME`, `${HOME}` and `~`.
+pub(crate) fn written_forms(folder: &Path, home: &Path) -> Vec<String> {
+    let mut forms = vec![folder.to_string_lossy().into_owned()];
+    if let Ok(relative) = folder.strip_prefix(home) {
+        let relative = relative.to_string_lossy();
+        forms.extend([
+            format!("$HOME/{relative}"),
+            format!("${{HOME}}/{relative}"),
+            format!("~/{relative}"),
+        ]);
+    }
+    forms
+}
+
 /// `line` names `path` itself or something inside it, not a longer name that starts or ends the same (`~/.nvmrc`,
 /// `/mnt/backup/home/u/.nvm`).
-fn mentions(line: &str, path: &str) -> bool {
+pub(crate) fn mentions(line: &str, path: &str) -> bool {
     let part_of_name = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
     line.match_indices(path).any(|(at, _)| {
         let before = line[..at].chars().next_back();

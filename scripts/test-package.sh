@@ -93,6 +93,11 @@ if [ "$installed" = yes ]; then
     || { cat /tmp/updates.json >&2; fail "the $native update check did not answer"; }
 fi
 
+# The environment is read from this release's own startup files, which it never runs.
+housekeeper env --json > /tmp/env.json || fail "housekeeper env failed"
+grep -q '"path": "/etc/profile"' /tmp/env.json \
+  || { head -50 /tmp/env.json >&2; fail "housekeeper env did not read /etc/profile"; }
+
 # The scan keeps its record of items seen in the user's state folder; nothing has been changed yet.
 grep -q '"key":"'"$native"':' "${XDG_STATE_HOME:-$HOME/.local/state}/housekeeper/seen.jsonl" \
   || fail "the scan did not record the $native packages it saw"

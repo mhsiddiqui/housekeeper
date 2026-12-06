@@ -5,6 +5,7 @@
 pub mod cache;
 pub mod carry;
 pub mod command;
+pub mod environment;
 pub mod group;
 pub mod helper;
 pub mod history;
@@ -39,6 +40,10 @@ pub mod who;
 pub use cache::StoredScan;
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
+pub use environment::{
+    AddedBy, ENVIRONMENT_SCHEMA, Environment, Location, ReadFile, Reader, Sets, Setting, StartupFile, StartupFiles,
+    Syntax, ToolFolder, is_secret,
+};
 pub use group::{AppGroup, Shared};
 pub use helper::{
     HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageHold, PackageInstall, PackageRemoval,

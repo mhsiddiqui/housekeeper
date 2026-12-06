@@ -138,6 +138,16 @@ impl Recipe {
         })
     }
 
+    /// Every folder the tool may keep itself in, installed or not: each candidate install folder and the folder its
+    /// programs go (`~/.rustup` and `~/.cargo` for rustup).
+    pub fn folders(&self, host: &Host) -> Vec<PathBuf> {
+        self.roots
+            .iter()
+            .chain(&self.marker_root)
+            .map(|root| root.path(host))
+            .collect()
+    }
+
     /// How the install in `root` is removed. Without a `[remove]` section nothing records how, so it is unknown.
     pub fn plan(&self, host: &Host, root: &Path) -> RemovalPlan {
         let home = host.home();
