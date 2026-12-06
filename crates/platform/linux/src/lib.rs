@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use housekeeper_core::{
-    Host, IconChoice, IconPlan, Launcher, LeftoverKind, Metainfo, PackageHold, PackageInstall, PackageLock,
+    Host, IconChoice, IconPlan, Launcher, LeftoverKind, Metainfo, OwnFiles, PackageHold, PackageInstall, PackageLock,
     PackageRemoval, PackageUpgrade, Platform, Recognised, RootHelper, ScanContext, Source, SourceError, SourceKind,
     StartupFiles, SystemInfo, path_dirs,
 };
@@ -215,6 +215,12 @@ impl Platform for LinuxPlatform {
     /// The user's systemd service manager's environment (`systemctl --user show-environment`, D62).
     fn menu_environment(&self, host: &Host) -> Option<Result<Vec<(String, String)>, SourceError>> {
         environment::menu_environment(host)
+    }
+
+    /// `~/.config/housekeeper/env.sh`, which `~/.bashrc` and zsh's `.zshrc` load; fish's `conf.d` file; and systemd's
+    /// `environment.d` file for the apps started from the menu (D63).
+    fn own_environment(&self, host: &Host) -> Option<OwnFiles> {
+        Some(environment::own_files(host))
     }
 
     /// The formats every source declares, other distributions' native ones included (D45).

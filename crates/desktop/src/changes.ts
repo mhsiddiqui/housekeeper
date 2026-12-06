@@ -63,6 +63,28 @@ export function describeStep(step: Step): StepText {
         : "";
       return { who, text: `Download ${action.url} to ${action.to}${checked}`, command: null };
     }
+    case "replace-file":
+      return { who, text: `Write ${action.path} whole`, command: null };
+    case "edit-line":
+      return {
+        who,
+        text:
+          action.with === undefined
+            ? `Take line ${action.line} out of ${action.path}`
+            : `Change line ${action.line} of ${action.path}`,
+        command: null,
+      };
+    case "append-text":
+      return { who, text: `Add lines at the end of ${action.path}`, command: null };
+    case "restore-file":
+      return {
+        who,
+        text:
+          action.copy === undefined
+            ? `Remove ${action.path}, which was not there before`
+            : `Put back ${action.path} from ${action.copy}`,
+        command: null,
+      };
   }
 }
 
@@ -139,6 +161,8 @@ export const CHANGE_TEXT: Record<Change, string> = {
   update: "Update",
   hold: "Hold",
   unhold: "Unhold",
+  environment: "Environment",
+  undo: "Undo",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -149,6 +173,8 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   update: "Updated",
   hold: "Held",
   unhold: "Released",
+  environment: "Environment changed",
+  undo: "Undone",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -159,6 +185,8 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   update: "Updating",
   hold: "Holding",
   unhold: "Releasing",
+  environment: "Changing the environment:",
+  undo: "Undoing",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

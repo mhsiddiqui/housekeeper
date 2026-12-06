@@ -156,7 +156,18 @@ impl Host {
     /// Replaces the file at `path` with `contents` in one step (a temporary file beside it, then a rename), creating
     /// its folder. A reader sees the old file or the new one, never half of one.
     pub fn write_atomic(&self, path: impl AsRef<Path>, contents: &[u8]) -> Result<(), SourceError> {
+        self.replace(path.as_ref(), contents, None)
+    }
+
+    /// Replaces the file at `path` with `contents` in one step like [`write_atomic`](Self::write_atomic), keeping the
+    /// permissions the file had: for a file of the user's that a reviewed step changes (D63).
+    pub fn rewrite(&self, path: impl AsRef<Path>, contents: &[u8]) -> Result<(), SourceError> {
         let path = path.as_ref();
+        let permissions = fs::metadata(self.real_path(path)).ok().map(|meta| meta.permissions());
+        self.replace(path, contents, permissions)
+    }
+
+    fn replace(&self, path: &Path, contents: &[u8], permissions: Option<fs::Permissions>) -> Result<(), SourceError> {
         let real = self.real_path(path);
         let err = |e| SourceError::io(path, e);
         if let Some(dir) = real.parent() {
@@ -164,8 +175,11 @@ impl Host {
         }
         let mut temporary = real.clone().into_os_string();
         temporary.push(format!(".tmp-{}", std::process::id()));
-        fs::write(&temporary, contents).map_err(err)?;
-        fs::rename(&temporary, &real).map_err(|e| {
+        let written = fs::write(&temporary, contents).and_then(|()| match permissions {
+            Some(permissions) => fs::set_permissions(&temporary, permissions),
+            None => Ok(()),
+        });
+        written.and_then(|()| fs::rename(&temporary, &real)).map_err(|e| {
             let _ = fs::remove_file(&temporary);
             err(e)
         })
@@ -190,13 +204,30 @@ impl Host {
     /// Creates the file at `path` with `contents` only if nothing is there yet (`false` when something is), creating
     /// its folder. Claiming a name this way cannot overwrite anything.
     pub fn create_new(&self, path: impl AsRef<Path>, contents: &[u8]) -> Result<bool, SourceError> {
-        let path = path.as_ref();
+        self.create(path.as_ref(), contents, false)
+    }
+
+    /// Like [`create_new`](Self::create_new), with a file only its owner can read and write (mode 600 on Unix): a
+    /// copy of a file kept before a step changes it (D63).
+    pub fn create_private(&self, path: impl AsRef<Path>, contents: &[u8]) -> Result<bool, SourceError> {
+        self.create(path.as_ref(), contents, true)
+    }
+
+    fn create(&self, path: &Path, contents: &[u8], private: bool) -> Result<bool, SourceError> {
         let real = self.real_path(path);
         let err = |e| SourceError::io(path, e);
         if let Some(dir) = real.parent() {
             fs::create_dir_all(dir).map_err(err)?;
         }
-        match fs::OpenOptions::new().write(true).create_new(true).open(&real) {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if private {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        }
+        #[cfg(not(unix))]
+        let _ = private;
+        match options.open(&real) {
             Ok(mut file) => file.write_all(contents).map(|()| true).map_err(err),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
             Err(e) => Err(err(e)),
@@ -431,6 +462,11 @@ fn file_type_of(meta: &fs::Metadata) -> FileType {
     } else {
         FileType::Other
     }
+}
+
+/// The SHA-256 checksum of `bytes`, in lowercase hexadecimal as `sha256sum` prints it.
+pub(crate) fn sha256_of(bytes: &[u8]) -> String {
+    copy_hashing::<Sha256>(bytes, io::sink()).unwrap_or_default()
 }
 
 /// Copies everything `from` reads to `to`, and returns its checksum by `D` in lowercase hexadecimal.

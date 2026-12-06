@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use housekeeper_core::{Cmd, FileType, Host, Reader, SourceError, StartupFile, StartupFiles, Syntax};
+use housekeeper_core::{Cmd, FileType, Host, OwnFiles, Reader, SourceError, StartupFile, StartupFiles, Syntax};
 
 /// The shadow suite's `login` when `/etc/login.defs` names no `ENV_PATH`.
 const LOGIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
@@ -143,10 +143,7 @@ pub(crate) fn startup_files(host: &Host) -> Vec<StartupFiles> {
         });
     }
     if host.has_program("zsh") {
-        let user = host
-            .var("ZDOTDIR")
-            .filter(|dir| dir.starts_with('/'))
-            .map_or_else(|| home.to_path_buf(), PathBuf::from);
+        let user = zsh_folder(host);
         // Debian keeps zsh's own files in `/etc/zsh`, other distributions in `/etc`.
         let pair = |name: &str| {
             let system = Path::new("/etc/zsh").join(name);
@@ -208,6 +205,37 @@ pub(crate) fn startup_files(host: &Host) -> Vec<StartupFiles> {
             .collect(),
     });
     readers
+}
+
+/// zsh's own files' folder: `$ZDOTDIR`, else the home folder.
+fn zsh_folder(host: &Host) -> PathBuf {
+    host.var("ZDOTDIR")
+        .filter(|dir| dir.starts_with('/'))
+        .map_or_else(|| host.home().to_path_buf(), PathBuf::from)
+}
+
+/// Housekeeper's own environment files (D63): `env.sh` in its folder of `$XDG_CONFIG_HOME`, loaded by `~/.bashrc`
+/// and zsh's `.zshrc` when those shells are installed; `conf.d/housekeeper.fish` when fish is; and
+/// `environment.d/60-housekeeper.conf` when systemd's user manager reads it for the apps started from the menu.
+pub(crate) fn own_files(host: &Host) -> OwnFiles {
+    let config = host.dir_from_var("XDG_CONFIG_HOME", ".config");
+    let mut loaders = Vec::new();
+    if host.has_program("bash") {
+        loaders.push(host.home().join(".bashrc"));
+    }
+    if host.has_program("zsh") {
+        loaders.push(zsh_folder(host).join(".zshrc"));
+    }
+    OwnFiles {
+        shells: config.join("housekeeper").join("env.sh"),
+        fish: host
+            .has_program("fish")
+            .then(|| config.join("fish").join("conf.d").join("housekeeper.fish")),
+        menu: host
+            .has_program("systemctl")
+            .then(|| config.join("environment.d").join("60-housekeeper.conf")),
+        loaders,
+    }
 }
 
 /// The files named `*<suffix>` in `dir`, by name.

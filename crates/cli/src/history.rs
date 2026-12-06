@@ -7,14 +7,15 @@ use housekeeper_core::text::utc_timestamp;
 
 use crate::table::Table;
 
-/// One line per change, oldest first, or a sentence when there is none.
+/// One line per change, oldest first and numbered as `housekeeper undo` takes them, or a sentence when there is none.
 pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> {
     if entries.is_empty() {
         return writeln!(out, "Housekeeper has not changed anything on this computer yet.");
     }
-    let mut table = Table::new(["WHEN (UTC)", "CHANGE", "ITEM", "ID", "OUTCOME"]);
-    for entry in entries {
+    let mut table = Table::new(["#", "WHEN (UTC)", "CHANGE", "ITEM", "ID", "OUTCOME"]);
+    for (index, entry) in entries.iter().enumerate() {
         table.row([
+            (index + 1).to_string(),
             // `2026-11-26 14:03`.
             utc_timestamp(entry.at)[..16].replace('T', " "),
             match entry.change {
@@ -24,6 +25,8 @@ pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> 
                 Change::Update => "update".to_string(),
                 Change::Hold => "hold".to_string(),
                 Change::Unhold => "unhold".to_string(),
+                Change::Environment => "environment".to_string(),
+                Change::Undo => "undo".to_string(),
             },
             match entry.versions.len() {
                 0 => entry.title.clone(),

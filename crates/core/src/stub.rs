@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::environment::{Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
+use crate::environment::{OwnFiles, Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
 use crate::helper::{HelperReply, HelperRequest, RootHelper};
 use crate::hold::{HoldPlan, Holds};
 use crate::host::Host;
@@ -298,6 +298,16 @@ impl Platform for TestPlatform {
     }
     fn root_helper(&self) -> Option<&dyn RootHelper> {
         self.helper.as_deref().map(|helper| helper as &dyn RootHelper)
+    }
+    /// Housekeeper's files under `~/.config`, loaded by `~/.bashrc`.
+    fn own_environment(&self, _: &Host) -> Option<OwnFiles> {
+        let config = Path::new(HOME).join(".config");
+        Some(OwnFiles {
+            shells: config.join("housekeeper/env.sh"),
+            fish: None,
+            menu: Some(config.join("environment.d/60-housekeeper.conf")),
+            loaders: vec![Path::new(HOME).join(".bashrc")],
+        })
     }
     /// A file named `<name>.pkg` holds the package `<name>` 1.0, which the first source lists once installed.
     fn recognise_file(&self, _: &Host, path: &Path) -> Result<Option<Recognised>, SourceError> {

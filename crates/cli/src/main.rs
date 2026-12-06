@@ -1,5 +1,6 @@
 //! `housekeeper`: every installed app, however it got here.
 
+mod change;
 mod env;
 mod filter;
 mod history;
@@ -19,9 +20,9 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
-    Availability, Cancel, Details, ENVIRONMENT_SCHEMA, Event, Host, Housekeeper, Inspection, InstallAfter, Leftover,
-    Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reader, Recorded, RemovalPlan, Selection, SessionFolder,
-    ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
+    Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, Event, Host, Housekeeper, Inspection, InstallAfter,
+    Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded, RemovalPlan, Selection,
+    SessionFolder, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
 };
 use serde::Serialize;
 
@@ -230,8 +231,11 @@ enum Command {
     /// added it. The files are read, never run: what only running a line would tell is shown as written (computed),
     /// and a line that runs only under a condition is marked so. Values of variables whose names look like secrets
     /// (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) are never shown. Exits 0, or with a name, 2 when no file
-    /// sets it.
+    /// sets it. `env set` and `env unset` change a variable.
+    #[command(args_conflicts_with_subcommands = true)]
     Env {
+        #[command(subcommand)]
+        change: Option<EnvCommand>,
         /// Only what sets this variable or alias (`PATH`: every change to `PATH`).
         #[arg(value_name = "NAME")]
         name: Option<String>,
@@ -239,12 +243,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Set or unset an alias of your shells (an abbreviation in fish), as `env set` and `env unset` do a variable.
+    Alias {
+        #[command(subcommand)]
+        change: AliasCommand,
+    },
     /// Each shell's `PATH` worked out from its startup files in the order it reads them (the line that adds each
     /// folder, and the lines that may change it in ways only running them would tell), beside the running one: which
     /// line adds each folder, folders listed twice (only the first counts), missing ones, and ones no startup file
     /// adds. Shows the shell this session runs in unless `--shell` names another. Reads the files, never runs them.
-    /// Exits 0, or 2 when the shell named is not read here.
+    /// Exits 0, or 2 when the shell named is not read here. `path add`, `path move` and `path remove` change it.
+    #[command(args_conflicts_with_subcommands = true)]
     Path {
+        #[command(subcommand)]
+        change: Option<PathCommand>,
         /// The shell to work out: a login one (`bash-login`, `zsh-login`, `sh`), one in a terminal (`bash`, `zsh`),
         /// `fish`, or `menu` for the apps started from the menu.
         #[arg(long, value_enum, value_name = "SHELL")]
@@ -263,6 +275,145 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Undo a change to the environment: put back the copies of the files it changed, kept in
+    /// `$XDG_STATE_HOME/housekeeper/backups`. Without a number, the latest one not undone yet. Refused when a file
+    /// changed since. Shows the plan, asks, checks again, then puts the files back. Exits 0 when done (with
+    /// `--dry-run`: after showing the plan), 2 when there is no such change or it cannot be undone, 3 when nothing was
+    /// changed (blocked, declined, changed since it was planned), 4 when a step failed.
+    Undo {
+        /// The change's number in `housekeeper history`; undoing an undo puts the change back.
+        #[arg(value_name = "NUMBER")]
+        number: Option<usize>,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
+/// `housekeeper env set` and `env unset`.
+#[derive(Subcommand)]
+enum EnvCommand {
+    /// Set a variable. A line of yours that sets it plainly gets the new value in place; otherwise Housekeeper's own
+    /// files set it: `~/.config/housekeeper/env.sh` for bash and zsh (a line added once to `~/.bashrc` and `.zshrc`
+    /// loads it), fish's `conf.d/housekeeper.fish`, and `~/.config/environment.d/60-housekeeper.conf` for the apps
+    /// started from the menu. Shows the lines it changes, asks, checks again, then changes the files as you, each
+    /// copied first so `housekeeper undo` can put it back. Files outside your home folder are never changed, and
+    /// variables whose names look like secrets are not written. Exits 0 when done (with `--dry-run`: after showing the
+    /// plan), 3 when nothing was changed (blocked, nothing to change, declined, changed since it was planned), 4 when
+    /// a step failed.
+    Set {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[arg(value_name = "VALUE")]
+        value: String,
+        /// Who gets it from Housekeeper's own files: `everywhere` (the shells and the apps started from the menu, the
+        /// default when no line of yours sets it), `shells` or `menu`.
+        #[arg(long = "for", value_enum, value_name = "WHO")]
+        reach: Option<ReachArg>,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Unset a variable: take it out of Housekeeper's files and the lines of yours that set it plainly. Exit codes as
+    /// for `env set`.
+    Unset {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
+/// `housekeeper alias set` and `alias unset`.
+#[derive(Subcommand)]
+enum AliasCommand {
+    /// Set an alias for your shells, as `env set` sets a variable. Exit codes as for `env set`.
+    Set {
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// The command it stands for, quoted as one argument: `'ls -l'`.
+        #[arg(value_name = "COMMAND")]
+        value: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Unset an alias. Exit codes as for `env set`.
+    Unset {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
+/// `housekeeper path add`, `move` and `remove`.
+#[derive(Subcommand)]
+enum PathCommand {
+    /// Put a folder on `PATH`, at the front unless `--end`. A line of yours that puts only that folder there is moved
+    /// in place; otherwise Housekeeper's own files do it, as `env set` describes. Exit codes as for `env set`.
+    Add {
+        #[arg(value_name = "FOLDER")]
+        folder: PathBuf,
+        /// At the end, so a command found in an earlier folder wins.
+        #[arg(long)]
+        end: bool,
+        /// Who gets it from Housekeeper's own files: `everywhere`, `shells` or `menu`.
+        #[arg(long = "for", value_enum, value_name = "WHO")]
+        reach: Option<ReachArg>,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Move a folder on `PATH` to the front or the end, taking it out of the other lines of yours that put it there.
+    /// Exit codes as for `env set`.
+    #[command(group(clap::ArgGroup::new("place").required(true).args(["front", "end"])))]
+    Move {
+        #[arg(value_name = "FOLDER")]
+        folder: PathBuf,
+        #[arg(long)]
+        front: bool,
+        #[arg(long)]
+        end: bool,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Take a folder off `PATH`: out of Housekeeper's files and the lines of yours that put it there. Exit codes as
+    /// for `env set`.
+    Remove {
+        #[arg(value_name = "FOLDER")]
+        folder: PathBuf,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
+/// What every change to the startup files takes.
+#[derive(clap::Args)]
+struct ChangeArgs {
+    /// Plan only: show the lines it would change, and change nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Go ahead without asking first.
+    #[arg(long, short = 'y')]
+    yes: bool,
+    /// Print JSON instead of text: the plan with `--dry-run`, otherwise what was done (as the history keeps it).
+    #[arg(long)]
+    json: bool,
+}
+
+/// Who `--for` gives an entry of Housekeeper's to.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ReachArg {
+    Everywhere,
+    Shells,
+    Menu,
+}
+
+impl ReachArg {
+    fn reach(self) -> Reach {
+        match self {
+            Self::Everywhere => Reach::Everywhere,
+            Self::Shells => Reach::Shells,
+            Self::Menu => Reach::Menu,
+        }
+    }
 }
 
 /// A shell `housekeeper path --shell` names.
@@ -389,15 +540,178 @@ fn main() -> Result<ExitCode> {
             clear,
             &mut out,
         ),
-        Command::Env { name, json } => env(&housekeeper, name.as_deref(), json, &home, &mut out),
-        Command::Path { shell, json } => path(&housekeeper, shell, json, &home, &mut out),
+        Command::Env {
+            change: Some(change), ..
+        } => {
+            let (change, args) = match change {
+                EnvCommand::Set {
+                    name,
+                    value,
+                    reach,
+                    args,
+                } => (
+                    EnvChange::SetVariable {
+                        name,
+                        value,
+                        reach: reach.map(ReachArg::reach),
+                    },
+                    args,
+                ),
+                EnvCommand::Unset { name, args } => (EnvChange::UnsetVariable { name }, args),
+            };
+            change_environment(&housekeeper, change, &args, &home, &mut out)
+        }
+        Command::Env {
+            change: None,
+            name,
+            json,
+        } => env(&housekeeper, name.as_deref(), json, &home, &mut out),
+        Command::Alias { change } => {
+            let (change, args) = match change {
+                AliasCommand::Set { name, value, args } => (EnvChange::SetAlias { name, value }, args),
+                AliasCommand::Unset { name, args } => (EnvChange::UnsetAlias { name }, args),
+            };
+            change_environment(&housekeeper, change, &args, &home, &mut out)
+        }
+        Command::Path {
+            change: Some(change), ..
+        } => {
+            let (change, args) = match change {
+                PathCommand::Add {
+                    folder,
+                    end,
+                    reach,
+                    args,
+                } => (
+                    EnvChange::AddPath {
+                        folder: absolute(&folder)?,
+                        end,
+                        moves: false,
+                        reach: reach.map(ReachArg::reach),
+                    },
+                    args,
+                ),
+                PathCommand::Move { folder, end, args, .. } => (
+                    EnvChange::AddPath {
+                        folder: absolute(&folder)?,
+                        end,
+                        moves: true,
+                        reach: None,
+                    },
+                    args,
+                ),
+                PathCommand::Remove { folder, args } => (
+                    EnvChange::RemovePath {
+                        folder: absolute(&folder)?,
+                    },
+                    args,
+                ),
+            };
+            change_environment(&housekeeper, change, &args, &home, &mut out)
+        }
+        Command::Path {
+            change: None,
+            shell,
+            json,
+        } => path(&housekeeper, shell, json, &home, &mut out),
         Command::Which { command, json } => which(&housekeeper, &command, json, &home, &mut out),
+        Command::Undo { number, args } => undo(&housekeeper, number, &args, &mut out),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
         Err(error) if is_broken_pipe(&error) => Ok(ExitCode::SUCCESS),
         other => other,
     }
+}
+
+/// `folder` as an absolute path, a relative one taken from where the command runs, without `.` parts or a trailing
+/// `/`.
+fn absolute(folder: &Path) -> io::Result<PathBuf> {
+    let folder = if folder.is_absolute() {
+        folder.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(folder)
+    };
+    Ok(folder.components().collect())
+}
+
+/// Plans `change` to the startup files, shows it, asks, checks again (D37), and makes it. Exit codes as `env set`
+/// documents.
+fn change_environment(
+    housekeeper: &Housekeeper,
+    change: EnvChange,
+    args: &ChangeArgs,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let review = housekeeper.plan_environment_change(change);
+    if args.json && args.dry_run {
+        serde_json::to_writer_pretty(&mut *out, &review)?;
+        writeln!(out)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !args.json {
+        change::render_review(&review, args.dry_run, home, out)?;
+    }
+    if args.dry_run {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let not_done = ExitCode::from(3);
+    if let Some(why) = review.refusal() {
+        eprintln!("housekeeper: {why}. Nothing was changed.");
+        return Ok(not_done);
+    }
+    if !args.yes && !confirm("change the startup files", "Change the startup files?")? {
+        return Ok(not_done);
+    }
+    if let Err(change) = housekeeper.environment_still_as_reviewed(&review) {
+        eprintln!("housekeeper: the startup files changed since the plan was made ({change}). Nothing was changed.");
+        return Ok(not_done);
+    }
+    let recorded = housekeeper.change_environment(
+        &review,
+        &Cancel::default(),
+        &progress("Changing the startup files".into()),
+    );
+    finish(&recorded, args.json, out)
+}
+
+/// Plans undoing the change `number` (the latest change to the environment not undone yet when `None`), shows it,
+/// asks, checks again (D37), and puts the files back. Exit codes as `undo` documents.
+fn undo(housekeeper: &Housekeeper, number: Option<usize>, args: &ChangeArgs, out: &mut impl Write) -> Result<ExitCode> {
+    let review = match housekeeper.plan_undo(number) {
+        Ok(review) => review,
+        Err(why) => {
+            eprintln!("housekeeper: {why}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    if args.json && args.dry_run {
+        serde_json::to_writer_pretty(&mut *out, &review)?;
+        writeln!(out)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !args.json {
+        change::render_undo(&review, args.dry_run, out)?;
+    }
+    if args.dry_run {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let not_done = ExitCode::from(3);
+    if let Some(why) = review.refusal() {
+        eprintln!("housekeeper: {why}. Nothing was changed.");
+        return Ok(not_done);
+    }
+    let question = format!("Undo change {}?", review.number);
+    if !args.yes && !confirm(&format!("undo change {}", review.number), &question)? {
+        return Ok(not_done);
+    }
+    if let Err(change) = housekeeper.undo_still_as_reviewed(&review) {
+        eprintln!("housekeeper: its files changed since the plan was made ({change}). Nothing was changed.");
+        return Ok(not_done);
+    }
+    let recorded = housekeeper.undo(&review, &Cancel::default(), &progress("Putting the files back".into()));
+    finish(&recorded, args.json, out)
 }
 
 /// Plans holding (`hold`) or releasing the item, shows the plan, asks, checks again (D37), and carries it out. Exit

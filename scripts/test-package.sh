@@ -129,6 +129,17 @@ housekeeper install --yes /tmp/setup.sh > /tmp/script.txt 2>&1 || code=$?
 [ "$code" = 3 ] && grep -q 'does not run it' /tmp/script.txt && [ ! -e /tmp/script-ran ] \
   || { cat /tmp/script.txt >&2; fail "housekeeper install of a script exited with $code, not a refusal"; }
 
+# A variable set with Housekeeper goes into its own file, which a line it adds to ~/.bashrc loads, so this release's
+# interactive bash gets it; undoing the change puts ~/.bashrc back as it was and takes the file away.
+bashrc=$(cat "$HOME/.bashrc" 2>/dev/null || echo none)
+housekeeper env set HOUSEKEEPER_TEST 'it works' --for shells --yes > /tmp/env-set.txt 2>&1 \
+  || { cat /tmp/env-set.txt >&2; fail "housekeeper env set failed"; }
+[ "$(bash -ic 'printf %s "$HOUSEKEEPER_TEST"' 2>/dev/null)" = 'it works' ] \
+  || { cat "$HOME/.bashrc" >&2; fail "an interactive bash did not get the variable housekeeper env set"; }
+housekeeper undo --yes > /tmp/undo.txt 2>&1 || { cat /tmp/undo.txt >&2; fail "housekeeper undo failed"; }
+[ "$(cat "$HOME/.bashrc" 2>/dev/null || echo none)" = "$bashrc" ] && [ ! -e "$HOME/.config/housekeeper/env.sh" ] \
+  || { cat /tmp/undo.txt >&2; fail "housekeeper undo did not put ~/.bashrc back and take env.sh away"; }
+
 if [ "$installed" = yes ]; then
   # The package just installed is this system's own format, read with the format's tool (dpkg-deb, rpm, bsdtar),
   # built for this processor. Its install plan goes through the package tool and knows this version is installed

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::environment::StartupFiles;
+use crate::environment::{OwnFiles, StartupFiles};
 use crate::helper::{PackageHold, PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
 use crate::host::Host;
 use crate::icon::{IconChoice, IconPlan};
@@ -120,6 +120,12 @@ pub trait Platform: Send + Sync {
     /// What the session manager says apps started from the menu get now (D62), as `(name, value)`; `None` when the
     /// system has no session manager Housekeeper can ask.
     fn menu_environment(&self, _host: &Host) -> Option<Result<Vec<(String, String)>, SourceError>> {
+        None
+    }
+
+    /// Where Housekeeper writes the environment entries the user sets with it, and the startup files that load the
+    /// shells' one (D63); `None` when the platform has no such files.
+    fn own_environment(&self, _host: &Host) -> Option<OwnFiles> {
         None
     }
 

@@ -240,12 +240,25 @@ pub fn step_text(step: &Step) -> String {
             ),
             None => format!("download {url} to {}", to.display()),
         },
+        Action::ReplaceFile { path, .. } => format!("write {} whole", path.display()),
+        Action::EditLine {
+            path,
+            line,
+            with: Some(_),
+            ..
+        } => format!("change line {line} of {}", path.display()),
+        Action::EditLine { path, line, .. } => format!("take line {line} out of {}", path.display()),
+        Action::AppendText { path, .. } => format!("add lines at the end of {}", path.display()),
+        Action::RestoreFile {
+            path, copy: Some(copy), ..
+        } => format!("put back {} from {}", path.display(), copy.display()),
+        Action::RestoreFile { path, .. } => format!("remove {}, which was not there before", path.display()),
     };
     format!("{by}: {what}")
 }
 
 /// `label:` padded so values line up; a label of "" continues the previous one.
-fn labelled(out: &mut impl Write, label: &str, value: &str) -> io::Result<()> {
+pub fn labelled(out: &mut impl Write, label: &str, value: &str) -> io::Result<()> {
     let label = if label.is_empty() {
         String::new()
     } else {
