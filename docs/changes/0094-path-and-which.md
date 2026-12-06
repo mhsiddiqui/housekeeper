@@ -3,7 +3,7 @@
 - **Date:** 2026-12-06
 - **Branch / PR:** `feat/path-which`, #84
 - **Plan chunks:** 8.2 (see [plan](../planning/plan.md))
-- **Commits:** filled in before merging
+- **Commits:** `dab9f14`, and the commit list
 
 ## What changed
 - **Core, `environment::path`** (new):
