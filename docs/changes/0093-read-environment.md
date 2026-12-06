@@ -3,7 +3,7 @@
 - **Date:** 2026-12-06
 - **Branch / PR:** `feat/environment-read`, #83
 - **Plan chunks:** 8.1 (see [plan](../planning/plan.md))
-- **Commits:** filled in before merging
+- **Commits:** `e8c82a4`, and the commit list
 
 ## What changed
 - **Core, `crate::environment`** (new):
