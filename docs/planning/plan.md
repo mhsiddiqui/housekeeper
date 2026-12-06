@@ -100,9 +100,20 @@ tools' own. Decided in change 0078 (D57–D61).
 | 7.10 ✅ | Desktop app: Updates view (check, what's new, update one or all through Activity), holds in the item view, the last check shown at start; downloaded builds installed from Activity after their install review (change 0088) |
 | 7.11 ✅ | Updates the root helper refuses because they now remove packages (Tumbleweed's `zypper dup`): the helper reports which, and the user can run the same update again allowing just those removals (`housekeeper update --allow-removal NAME`, and in Activity); chosen by the owner in change 0088 (D59, change 0089) |
 
-## Phase 8: Environment ⬜
-PATH entries, environment variables, aliases: read every shell startup file; edits go into a Housekeeper-managed
-block with a backup.
+## Phase 8: Environment 🚧
+Goal: one view of every variable, PATH entry and alias the user's shells and apps get, where each is set and who
+added it, read from the files without running them; changes go into Housekeeper's own files (and an existing line
+only when that entry is edited), each reviewed, backed up and undoable. Decided in change 0092 (D62–D66).
+
+| Chunk | Delivers |
+|---|---|
+| 8.1 ⬜ | Reading the environment: every place that sets variables, PATH entries and aliases for bash, zsh, sh, fish and apps started from the menu (the user's startup files, the files they source, `environment.d`, `/etc/environment`, `/etc/profile.d` and the shells' system files), each entry with its file and line, which shells or apps see it, and who added it (an installed item whose folder it names, a recipe); lines whose value is computed or conditional said to be so, not guessed; secrets masked; `housekeeper env` (D62, D65) |
+| 8.2 ⬜ | PATH and "which command runs": each shell's PATH in order, worked out from the files, beside the session's; duplicates, missing folders, folders no file adds; `housekeeper path`, and `housekeeper which <command>` listing every copy on PATH in order, the alias that shadows it and who installed each (D64) |
+| 8.3 ⬜ | Changing the environment: Housekeeper's own files (`~/.config/housekeeper/env.sh` for bash and zsh, a fish `conf.d` file, an `environment.d` file for apps started from the menu), one line added once to `.bashrc` and `.zshrc` to load `env.sh`, an existing line edited only when that entry is; every change reviewed, run as the user, backed up, recorded and undoable; `housekeeper env set/unset`, `alias set/unset`, `path add/remove/move`, `housekeeper undo` (D63) |
+| 8.4 ⬜ | Removing an app also removes the lines it added (D36's shell lines): listed in the removal review, the ones that only point at the item's folder ticked, each removed with a backup (D66) |
+| 8.5 ⬜ | Suggested fixes, each with its own reviewed plan: variables or aliases only bash sees while zsh is the login shell, variables apps started from the menu cannot see (`JAVA_HOME`, `ANDROID_HOME`), a global `LD_LIBRARY_PATH`, duplicate and missing PATH folders, an alias that hides a command or uses `fgrep`/`egrep` (D64) |
+| 8.6 ⬜ | Desktop app: Environment view (every entry with where it is set, PATH in order with its findings, which command runs, suggested fixes), changes reviewed and carried out through Activity, undo from History |
+| 8.7 ⬜ | Secrets in the system keyring: a variable that looks like a secret is stored with `secret-tool` and loaded from it, never written to a file; an existing plain-text one can be moved there (D65) |
 
 ## Phase 9: Discover ⬜
 Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`). Fetched by the backend, cached, HTML turned into

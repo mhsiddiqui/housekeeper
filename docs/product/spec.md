@@ -179,13 +179,13 @@ script-installed tools (start with the ~50 most common). Anything still unknown 
 
 ### 8. Environment: variables, PATH, aliases
 - **One view of every place that sets them:** `~/.bashrc`, `~/.profile`, `~/.zshrc`, fish `conf.d`,
-  `~/.config/environment.d/*.conf` (apps started from the menu), `/etc/environment` and `/etc/profile.d` (all users).
-  Each entry shows its file:line, which shells/apps get it, and who added it (linked to the app in the Library).
+  `~/.config/environment.d/*.conf` (apps started from the menu), `/etc/environment` and `/etc/profile.d` (all users,
+  shown but not changed). Each entry shows its file:line, which shells/apps get it, and who added it (linked to the app
+  in the Library). The files are read, never run.
 - **Where Housekeeper writes:** its own files, never scattered edits:
   - `~/.config/housekeeper/env.sh`: loaded by both bash and zsh. Housekeeper adds one `source` line to each rc file, once.
   - `~/.config/fish/conf.d/housekeeper.fish` (`set -gx`, `abbr`).
   - `~/.config/environment.d/60-housekeeper.conf` for apps started from the menu (read at login by systemd).
-  - `/etc/environment` (through polkit) for every user.
   - It edits an existing line in place only when you edit that entry. Each change shows a diff first, makes a backup,
     and can be undone from History.
 - **Secrets** (names like `*_KEY`, `*_TOKEN`) are stored in the system keyring (`secret-tool` / libsecret) and loaded with
