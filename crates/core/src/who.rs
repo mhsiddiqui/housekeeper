@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::host::{FileType, normalize};
-use crate::inventory::{Housekeeper, Selection, SourceStatus};
+use crate::inventory::{Housekeeper, Scan, Selection, SourceStatus};
 use crate::model::{Package, SourceInfo};
 use crate::ownership::{Ownership, all_paths, chain};
 use crate::source::Source;
@@ -59,6 +59,12 @@ impl Housekeeper {
     /// accounts for decides. For each file, in this order: a package database that lists it, a package whose install
     /// location contains it, a folder a source installs programs into. Reads every source, like a scan.
     pub fn who(&self, query: &str) -> Who {
+        self.who_reading(query, None)
+    }
+
+    /// [`who`](Self::who) with every source already read into `scan`; without one, the sources are read only when the
+    /// query names a file.
+    pub(crate) fn who_reading(&self, query: &str, scan: Option<&Scan>) -> Who {
         let mut who = Who {
             query: query.to_string(),
             found: Vec::new(),
@@ -68,7 +74,14 @@ impl Housekeeper {
         if paths.is_empty() {
             return who;
         }
-        let scan = self.read(&Selection::All, false, |_, _| {});
+        let read;
+        let scan = match scan {
+            Some(scan) => scan,
+            None => {
+                read = self.read(&Selection::All, false, |_, _| {});
+                &read
+            }
+        };
         for report in &scan.sources {
             if let SourceStatus::Failed { error } = &report.status {
                 who.warnings

@@ -112,6 +112,17 @@ pub trait Platform: Send + Sync {
         Vec::new()
     }
 
+    /// The `PATH` a login starts with before any startup file changes it (D64).
+    fn login_path(&self, _host: &Host) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// What the session manager says apps started from the menu get now (D62), as `(name, value)`; `None` when the
+    /// system has no session manager Housekeeper can ask.
+    fn menu_environment(&self, _host: &Host) -> Option<Result<Vec<(String, String)>, SourceError>> {
+        None
+    }
+
     /// What an installer file is (`path` logical, absolute, a regular file), told from its name and first bytes, with
     /// what is inside as far as the file or its format's own tool says (D45); `Ok(None)` when it has no installer
     /// format the platform knows. Nothing in the file is run.

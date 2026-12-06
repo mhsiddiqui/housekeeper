@@ -3,7 +3,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use housekeeper_core::{AddedBy, Environment, Location, Reader, Sets, Setting};
+use housekeeper_core::{AddedBy, Environment, Location, Reader, SessionVariable, Sets, Setting};
 
 use crate::table::Table;
 
@@ -105,10 +105,74 @@ pub fn render(environment: &Environment, home: &Path, out: &mut impl Write) -> i
     if sections.is_empty() {
         writeln!(out, "No startup file sets a variable, a PATH folder or an alias.")?;
     }
+    if let Some(session) = &environment.session {
+        fn unset(vars: &[SessionVariable]) -> Vec<&str> {
+            vars.iter()
+                .filter(|var| !var.from_files)
+                .map(|var| var.name.as_str())
+                .collect()
+        }
+        let mut lists = vec![("This session also has", unset(&session.here))];
+        if let Some(menu) = &session.menu {
+            lists.push(("Apps started from the menu also get", unset(menu)));
+        }
+        for (title, names) in lists.into_iter().filter(|(_, names)| !names.is_empty()) {
+            writeln!(out)?;
+            writeln!(
+                out,
+                "{title}, from no startup file read (a terminal, the login or a program set them):"
+            )?;
+            wrapped(&names, out)?;
+        }
+    }
     Ok(())
 }
 
-fn written<const N: usize>(table: &Table<N>) -> io::Result<Vec<u8>> {
+/// What the running session has for `name`, beside what the files set: Housekeeper's own value and the menu apps'.
+pub fn render_session_value(environment: &Environment, name: &str, out: &mut impl Write) -> io::Result<()> {
+    let Some(session) = &environment.session else {
+        return Ok(());
+    };
+    let value = |vars: &[SessionVariable]| match vars.iter().find(|var| var.name == name) {
+        None => "not set".to_string(),
+        Some(var) if var.secret => format!("{name} is set (hidden: looks like a secret)"),
+        Some(var) => format!("{name}={}", var.value.as_deref().unwrap_or_default()),
+    };
+    if name == "PATH" {
+        return writeln!(out, "This session's PATH, folder by folder: `housekeeper path`.");
+    }
+    writeln!(out, "This session:  {}", value(&session.here))?;
+    if let Some(menu) = &session.menu {
+        writeln!(out, "Menu apps now: {}", value(menu))?;
+    }
+    Ok(())
+}
+
+/// `names`, comma-separated, in lines of at most 100 characters.
+fn wrapped(names: &[&str], out: &mut impl Write) -> io::Result<()> {
+    let mut line = String::new();
+    for (index, name) in names.iter().enumerate() {
+        let piece = if index + 1 < names.len() {
+            format!("{name},")
+        } else {
+            (*name).to_string()
+        };
+        if !line.is_empty() && line.len() + 1 + piece.len() > 100 {
+            writeln!(out, "{line}")?;
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(&piece);
+    }
+    if !line.is_empty() {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+pub fn written<const N: usize>(table: &Table<N>) -> io::Result<Vec<u8>> {
     let mut text = Vec::new();
     table.write(&mut text)?;
     Ok(text)
@@ -136,7 +200,7 @@ fn shared(setting: &Setting, home: &Path) -> [String; 4] {
 }
 
 /// `bash, zsh (login), menu apps`: a shell whose login and terminal shells both read it is named alone.
-fn readers(seen_by: &[Reader]) -> String {
+pub fn readers(seen_by: &[Reader]) -> String {
     let has = |reader| seen_by.contains(&reader);
     let mut parts: Vec<String> = Vec::new();
     for (shell, login, terminal) in [
@@ -162,7 +226,7 @@ fn readers(seen_by: &[Reader]) -> String {
     parts.join(", ")
 }
 
-fn added_by(by: &AddedBy) -> String {
+pub fn added_by(by: &AddedBy) -> String {
     match by.item {
         Some(_) => by.title.clone(),
         None => format!("{} (not installed)", by.title),
@@ -177,12 +241,12 @@ fn folders(folders: &[PathBuf], home: &Path) -> String {
         .join(":")
 }
 
-fn location(location: &Location, home: &Path) -> String {
+pub fn location(location: &Location, home: &Path) -> String {
     format!("{}:{}", tilde(&location.file.to_string_lossy(), home), location.line)
 }
 
 /// `~/x` for a path in the home folder.
-fn tilde(path: &str, home: &Path) -> String {
+pub fn tilde(path: &str, home: &Path) -> String {
     let home = home.to_string_lossy();
     match path.strip_prefix(home.as_ref()) {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
@@ -259,6 +323,8 @@ mod tests {
                 ),
             ],
             files: Vec::new(),
+            paths: Vec::new(),
+            session: None,
             warnings: Vec::new(),
         };
         let mut out = Vec::new();

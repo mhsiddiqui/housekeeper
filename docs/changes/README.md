@@ -107,3 +107,4 @@ links back.
 | [0091](0091-release-0.5.0-published.md) | Release 0.5.0 published and checked; the PKGBUILD's checksum | — | #81 |
 | [0092](0092-phase-8-plan.md) | Plan Phase 8 (environment) and decide how it works | Phase 8 (design) | #82 |
 | [0093](0093-read-environment.md) | Read every variable, PATH change and alias the startup files set (`housekeeper env`) | 8.1 | #83 |
+| [0094](0094-path-and-which.md) | Work out each shell's PATH beside the session's (`housekeeper path`, `which`) | 8.2 | #84 |

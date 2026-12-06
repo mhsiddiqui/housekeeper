@@ -815,7 +815,15 @@ impl Parser {
             if let Some(kind) = opened {
                 let guard = (kind == Kind::If).then(|| guard_of(self.dialect, after)).flatten();
                 self.stack.push(Block { kind, guard });
-                return;
+                // `case WORD in pattern) command`: the first item can follow on the same line.
+                let body = (self.dialect == Dialect::Sh && kind == Kind::Case)
+                    .then(|| after.iter().position(|(token, _)| token.keyword() == Some("in")))
+                    .flatten();
+                match body {
+                    Some(at) => rest = &after[at + 1..],
+                    None => return,
+                }
+                continue;
             }
             match (self.dialect, keyword) {
                 (Dialect::Sh, Some("then" | "do" | "!" | "time"))

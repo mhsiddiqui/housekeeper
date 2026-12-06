@@ -2,8 +2,15 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use housekeeper_core::{FileType, Host, Reader, StartupFile, StartupFiles, Syntax};
+use housekeeper_core::{Cmd, FileType, Host, Reader, SourceError, StartupFile, StartupFiles, Syntax};
+
+/// The shadow suite's `login` when `/etc/login.defs` names no `ENV_PATH`.
+const LOGIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// How long the user's service manager has to say what it gives apps.
+const SHOW_ENVIRONMENT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// pam_env reads it at every login, graphical or not.
 const PAM_ENVIRONMENT: &str = "/etc/environment";
@@ -22,6 +29,74 @@ const FISH_CONF_D: &[&str] = &[
     "/usr/local/share/fish/vendor_conf.d",
     "/usr/share/fish/vendor_conf.d",
 ];
+
+/// The `PATH` `login` gives a shell before any startup file: `ENV_PATH` in `/etc/login.defs`
+/// (`ENV_PATH PATH=/usr/local/bin:/usr/bin:/bin`), else its own.
+pub(crate) fn login_path(host: &Host) -> Vec<PathBuf> {
+    let defs = host.read_optional("/etc/login.defs").ok().flatten().unwrap_or_default();
+    let configured = defs.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next() == Some("ENV_PATH")).then(|| words.next()).flatten()
+    });
+    configured
+        .map(|value| value.strip_prefix("PATH=").unwrap_or(value))
+        .unwrap_or(LOGIN_PATH)
+        .split(':')
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// What the user's systemd service manager gives the apps it starts, which the menu's apps are
+/// (`systemctl --user show-environment`); `None` without a user session to ask (no `XDG_RUNTIME_DIR`, as in a
+/// container) or without `systemctl`.
+pub(crate) fn menu_environment(host: &Host) -> Option<Result<Vec<(String, String)>, SourceError>> {
+    if host.var("XDG_RUNTIME_DIR").is_none() || !host.has_program("systemctl") {
+        return None;
+    }
+    let cmd = Cmd::new("systemctl")
+        .args(["--user", "show-environment"])
+        .timeout(SHOW_ENVIRONMENT_TIMEOUT);
+    Some(host.run_ok(&cmd).map(|out| {
+        out.lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, value)| (name.to_string(), unescape(value)))
+            .collect()
+    }))
+}
+
+/// A value as systemd prints it: as it is, or in `$'…'` with C escapes when it holds spaces or special characters.
+fn unescape(value: &str) -> String {
+    let Some(inner) = value.strip_prefix("$'").and_then(|rest| rest.strip_suffix('\'')) else {
+        return value.to_string();
+    };
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('x') => {
+                let hex: String = chars.clone().take(2).collect();
+                match u8::from_str_radix(&hex, 16) {
+                    Ok(byte) => {
+                        out.push(char::from(byte));
+                        chars.nth(1);
+                    }
+                    Err(_) => out.push_str("\\x"),
+                }
+            }
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
 
 /// bash, zsh and fish when installed, a login `sh`, and the apps started from the menu.
 pub(crate) fn startup_files(host: &Host) -> Vec<StartupFiles> {
@@ -250,6 +325,50 @@ mod tests {
         assert!(
             readers.iter().all(|files| files.reader.shell() != Some("zsh")),
             "zsh is not installed"
+        );
+    }
+
+    #[test]
+    fn a_login_starts_from_env_path_in_login_defs_or_logins_own() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        assert_eq!(
+            login_path(&host),
+            ["/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from)
+        );
+        fixture.file(
+            "/etc/login.defs",
+            "# ENV_PATH PATH=/commented\nENV_SUPATH\tPATH=/usr/sbin:/usr/bin\nENV_PATH\tPATH=/usr/local/bin:/usr/bin:/usr/games\n",
+        );
+        assert_eq!(
+            login_path(&host),
+            ["/usr/local/bin", "/usr/bin", "/usr/games"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn menu_apps_get_what_the_users_service_manager_says_unescaped() {
+        let fixture = Fixture::new();
+        let runner = FakeRunner::new().respond(
+            "systemctl --user show-environment",
+            "PATH=/usr/local/bin:/usr/bin\nDEBUGINFOD_URLS=$'https://debuginfod.ubuntu.com '\nQT_IM_MODULES=$'wayland;ibus'\nODD=$'a\\x41\\\\b'\n",
+        );
+        let host = fixture.host_with_vars(runner, &[("XDG_RUNTIME_DIR", "/run/user/1000")]);
+        let vars = menu_environment(&host).unwrap().unwrap();
+        assert_eq!(
+            vars,
+            [
+                ("PATH", "/usr/local/bin:/usr/bin"),
+                ("DEBUGINFOD_URLS", "https://debuginfod.ubuntu.com "),
+                ("QT_IM_MODULES", "wayland;ibus"),
+                ("ODD", "aA\\b"),
+            ]
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+        );
+        let no_session = fixture.host(FakeRunner::new().program("systemctl"));
+        assert!(
+            menu_environment(&no_session).is_none(),
+            "no user session to ask, as in a container"
         );
     }
 }

@@ -98,6 +98,12 @@ housekeeper env --json > /tmp/env.json || fail "housekeeper env failed"
 grep -q '"path": "/etc/profile"' /tmp/env.json \
   || { head -50 /tmp/env.json >&2; fail "housekeeper env did not read /etc/profile"; }
 
+# A login sh's PATH is worked out from those files, and `which` names the package sh comes from.
+housekeeper path --shell sh --json > /tmp/path.json || fail "housekeeper path failed"
+grep -q '"reader": "sh-login"' /tmp/path.json || fail "housekeeper path worked out no PATH for a login sh"
+housekeeper which sh > /tmp/which.txt || { cat /tmp/which.txt >&2; fail "housekeeper which found no sh"; }
+grep -q '^Owner:' /tmp/which.txt || { cat /tmp/which.txt >&2; fail "housekeeper which did not name who installed sh"; }
+
 # The scan keeps its record of items seen in the user's state folder; nothing has been changed yet.
 grep -q '"key":"'"$native"':' "${XDG_STATE_HOME:-$HOME/.local/state}/housekeeper/seen.jsonl" \
   || fail "the scan did not record the $native packages it saw"
