@@ -3,7 +3,7 @@
 - **Date:** 2026-12-06
 - **Branch / PR:** `docs/phase-8-plan`, #82
 - **Plan chunks:** Phase 8 split into 8.1–8.7; nothing built
-- **Commits:** filled in before merging
+- **Commits:** `a9f3fe8`, and the commit list
 
 ## What changed
 This change adds a plan and decisions only, as [0078](0078-phase-7-plan.md) did for Phase 7.
