@@ -562,6 +562,42 @@ latest change to the environment by putting those copies back; `housekeeper undo
 `housekeeper history` (undoing an undo puts the change back). It refuses when a file changed since, since putting the
 copy back would lose that.
 
+#### Suggested fixes
+`housekeeper env fix` lists what the startup files set that likely does not do what you expect, each with an ID and
+the change that fixes it; `housekeeper env fix ID` shows that change's plan, asks and makes it like `env set` (so
+`housekeeper undo` takes it back):
+
+- **Only bash gets it:** a variable or alias your bash files set, while your shell is zsh (`$SHELL`). The fix gives it
+  to every shell through Housekeeper's file, which `.zshrc` then loads; your bash lines stay. Variables only bash uses
+  (`HIST*`, `PS1`, `PROMPT_COMMAND`…) are left out.
+- **The menu apps lack it:** `JAVA_HOME`, `ANDROID_HOME`, `GOPATH` and other variables development tools look for, set
+  for the shells only, so an IDE started from the menu does not see them. The fix copies the value into the
+  `environment.d` file, for your next login.
+- **A global `LD_LIBRARY_PATH`:** every program then loads libraries from its folders first, which can break programs
+  built for other versions. The fix takes it out of your lines.
+- **`PATH` folders:** a folder put on `PATH` again where an earlier copy already is (taken out of the lines whose copy
+  never counts for any shell that reads them), and one that does not exist or is a file (taken off `PATH`).
+- **Aliases:** one named like a program on `PATH` that runs something else (`alias cat=batcat` hides `/usr/bin/cat`
+  when you type it; the fix unsets it), and one that runs `fgrep` or `egrep`, which GNU grep calls obsolescent (the fix
+  writes `grep -F` or `grep -E`).
+
+```text
+$ housekeeper env fix
+menu-lacks:variable:JAVA_HOME
+Found:      apps started from the menu (an IDE, an editor) do not get JAVA_HOME, which development tools look for; only shells set it
+Lines:      ~/.bashrc:232
+Fix:        Give the apps started from the menu JAVA_HOME
+
+repeated:path:/home/ana/.local/bin
+Found:      ~/.local/bin is put on PATH again where an earlier copy already is, so it never counts
+Lines:      ~/.bashrc:133, ~/.bashrc:201
+Fix:        Take the repeats of /home/ana/.local/bin off PATH
+…
+```
+
+A fix is offered only when a line in your home folder is involved; one whose plan is blocked (its line is computed or
+runs under a condition) says why. `--json` prints the list, or with an ID and `--dry-run`, the plan.
+
 ### What is this file?
 `housekeeper inspect` takes a file you downloaded and says what it is, what is inside, whether it is made for this
 system and how it would be installed, before anything installs it. It knows `.deb`, `.rpm`, Arch packages
@@ -746,8 +782,9 @@ inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; 
 and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); updates and holds, from
 the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
-and undo (`env set`, `alias set`, `path add`, `undo`), and taking an app's lines out when it is removed. Next: the
-rest of the environment (suggested fixes), discovery, cleanup, and a tracked terminal for install scripts.
+and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
+fixes (`env fix`). Next: the desktop app's Environment view and secrets in the keyring, discovery, cleanup, and a
+tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

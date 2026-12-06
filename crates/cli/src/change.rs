@@ -1,14 +1,84 @@
-//! `housekeeper env set/unset`, `alias set/unset`, `path add/move/remove` and `undo`: the plan, for review.
+//! `housekeeper env set/unset/fix`, `alias set/unset`, `path add/move/remove` and `undo`: the plan, for review.
 
 use std::io::{self, Write};
 use std::path::Path;
 
 use housekeeper_core::history::Change;
 use housekeeper_core::text::utc_timestamp;
-use housekeeper_core::{EnvReview, Step, UndoReview};
+use housekeeper_core::{EnvReview, Finding, Step, Suggestion, UndoReview};
 
 use crate::env::tilde;
 use crate::show::{labelled, step_text};
+
+/// The suggested fixes, each with its ID, what it found, the lines and the change that fixes it.
+pub fn render_suggestions(suggestions: &[Suggestion], home: &Path, out: &mut impl Write) -> io::Result<()> {
+    if suggestions.is_empty() {
+        return writeln!(out, "No suggested fixes: nothing the startup files set looks amiss.");
+    }
+    for suggestion in suggestions {
+        render_finding(suggestion, home, out)?;
+        let fix = capitalized(&suggestion.review.change.title());
+        if suggestion.review.blockers.is_empty() {
+            labelled(out, "Fix", &fix)?;
+        } else {
+            let why = suggestion.review.blockers.join("; ");
+            labelled(out, "Fix", &format!("{fix} (cannot be made now: {why})"))?;
+        }
+        writeln!(out)?;
+    }
+    writeln!(
+        out,
+        "`housekeeper env fix ID` shows a fix's plan and asks before changing anything."
+    )
+}
+
+/// A suggested fix's ID, what it found, and the lines it is about.
+pub fn render_finding(suggestion: &Suggestion, home: &Path, out: &mut impl Write) -> io::Result<()> {
+    writeln!(out, "{}", suggestion.id)?;
+    labelled(out, "Found", &found(&suggestion.finding, home))?;
+    let lines: Vec<String> = suggestion
+        .lines
+        .iter()
+        .map(|line| format!("{}:{}", tilde(&line.file.to_string_lossy(), home), line.line))
+        .collect();
+    labelled(out, "Lines", &lines.join(", "))
+}
+
+/// What a finding is, in words.
+fn found(finding: &Finding, home: &Path) -> String {
+    let folder = |folder: &Path| tilde(&folder.to_string_lossy(), home);
+    match finding {
+        Finding::BashOnly { name, alias } => format!(
+            "only bash gets {}{name}; zsh, your shell, does not read the lines that set it",
+            if *alias { "the alias " } else { "" }
+        ),
+        Finding::MenuLacks { name } => format!(
+            "apps started from the menu (an IDE, an editor) do not get {name}, which development tools look for; \
+             only shells set it"
+        ),
+        Finding::LibraryPath => "LD_LIBRARY_PATH is set for every program: each loads libraries from its folders \
+                                 before the system's, which can break programs built for other versions; setting it \
+                                 only for the program that needs it is safer"
+            .into(),
+        Finding::Repeated { folder: f } => format!(
+            "{} is put on PATH again where an earlier copy already is, so it never counts",
+            folder(f)
+        ),
+        Finding::Missing { folder: f, file: false } => format!("{} is on PATH but does not exist", folder(f)),
+        Finding::Missing { folder: f, file: true } => {
+            format!("{} is on PATH but is a file: PATH holds folders", folder(f))
+        }
+        Finding::Hides { name, program, runs } => format!(
+            "the alias {name} hides {}: typing {name} runs {runs} instead (scripts still run the program)",
+            program.display()
+        ),
+        Finding::Obsolete { name, command } => format!(
+            "the alias {name} runs {command}, which GNU grep calls obsolescent (newer versions warn each time); `grep \
+             {}` does the same",
+            if command == "fgrep" { "-F" } else { "-E" }
+        ),
+    }
+}
 
 /// The change, the lines it writes, replaces or takes out file by file, and the plan; with `dry_run` it ends by
 /// saying nothing was changed.

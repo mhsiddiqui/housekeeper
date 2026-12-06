@@ -9,12 +9,14 @@
 //! the running session's environment is read beside it (D64).
 
 mod change;
+mod fixes;
 mod keyvalue;
 mod lines;
 mod path;
 mod script;
 
 pub use change::{EnvChange, EnvReview, LineChange, OwnFiles, Reach};
+pub use fixes::{Finding, Suggestion, Suggestions};
 pub use lines::LineUse;
 pub(crate) use lines::StartupText;
 pub use path::{PathFolder, Session, SessionFolder, SessionVariable, ShellPath, Uncertain, Uncertainty};

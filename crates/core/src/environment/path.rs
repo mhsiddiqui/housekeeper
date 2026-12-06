@@ -2,7 +2,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -215,6 +215,35 @@ fn earlier(seen: &mut HashMap<PathBuf, usize>, folder: PathBuf, index: usize) ->
             None
         }
     }
+}
+
+/// The lines whose copy of the folder `real` (canonical) comes, in every worked-out `PATH` that has it, after an
+/// earlier copy no condition guards: taking it out of them leaves each `PATH` finding the same programs.
+pub(super) fn repeats(paths: &[ShellPath], host: &Host, real: &Path) -> Vec<Location> {
+    let mut lines: Vec<(&Location, bool)> = Vec::new();
+    for path in paths {
+        for folder in &path.folders {
+            let Some(from) = &folder.from else {
+                continue;
+            };
+            if host.canonical(&folder.folder) != real {
+                continue;
+            }
+            let repeat = folder
+                .same_as
+                .and_then(|first| path.folders.get(first))
+                .is_some_and(|first| !first.conditional);
+            match lines.iter_mut().find(|(line, _)| *line == from) {
+                Some((_, every)) => *every &= repeat,
+                None => lines.push((from, repeat)),
+            }
+        }
+    }
+    lines
+        .into_iter()
+        .filter(|(_, every)| *every)
+        .map(|(line, _)| line.clone())
+        .collect()
 }
 
 /// The session's environment: Housekeeper's own, and what the session manager says the menu apps get (`menu`), each

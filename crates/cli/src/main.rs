@@ -20,9 +20,9 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
-    Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, Event, Host, Housekeeper, Inspection, InstallAfter,
-    Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded, RemovalPlan, Selection,
-    SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
+    Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Event, Host, Housekeeper, Inspection,
+    InstallAfter, Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded,
+    RemovalPlan, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
 };
 use serde::Serialize;
 
@@ -295,7 +295,7 @@ enum Command {
     },
 }
 
-/// `housekeeper env set` and `env unset`.
+/// `housekeeper env set`, `env unset` and `env fix`.
 #[derive(Subcommand)]
 enum EnvCommand {
     /// Set a variable. A line of yours that sets it plainly gets the new value in place; otherwise Housekeeper's own
@@ -323,6 +323,19 @@ enum EnvCommand {
     Unset {
         #[arg(value_name = "NAME")]
         name: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Suggested fixes: a variable or alias only bash gets while your shell is zsh, a variable development tools look
+    /// for (`JAVA_HOME`, `ANDROID_HOME`…) that apps started from the menu do not get, a global `LD_LIBRARY_PATH`,
+    /// folders on `PATH` again or missing, an alias that hides a program or runs `fgrep` or `egrep`. Without an ID,
+    /// lists them, each with its ID and the change that fixes it; with one, shows that change's plan, asks, checks
+    /// again, then makes it as `env set` does. Exits 0 when listed or done (with `--dry-run`: after showing the plan),
+    /// 2 when no suggested fix has that ID, 3 when nothing was changed, 4 when a step failed.
+    Fix {
+        /// The fix's ID, as the list gives it: `menu-lacks:variable:JAVA_HOME`.
+        #[arg(value_name = "ID")]
+        id: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -566,6 +579,7 @@ fn main() -> Result<ExitCode> {
                     args,
                 ),
                 EnvCommand::Unset { name, args } => (EnvChange::UnsetVariable { name }, args),
+                EnvCommand::Fix { id, args } => return fix(&housekeeper, id.as_deref(), &args, &home, &mut out),
             };
             change_environment(&housekeeper, change, &args, &home, &mut out)
         }
@@ -643,8 +657,8 @@ fn absolute(folder: &Path) -> io::Result<PathBuf> {
     Ok(folder.components().collect())
 }
 
-/// Plans `change` to the startup files, shows it, asks, checks again (D37), and makes it. Exit codes as `env set`
-/// documents.
+/// Plans `change` to the startup files, then carries the plan out as [`carry_environment`] does. Exit codes as `env
+/// set` documents.
 fn change_environment(
     housekeeper: &Housekeeper,
     change: EnvChange,
@@ -653,13 +667,25 @@ fn change_environment(
     out: &mut impl Write,
 ) -> Result<ExitCode> {
     let review = housekeeper.plan_environment_change(change);
+    carry_environment(housekeeper, &review, args, home, out)
+}
+
+/// Shows a planned change to the startup files, asks, checks again (D37), and makes it. Exit codes as `env set`
+/// documents.
+fn carry_environment(
+    housekeeper: &Housekeeper,
+    review: &EnvReview,
+    args: &ChangeArgs,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
     if args.json && args.dry_run {
-        serde_json::to_writer_pretty(&mut *out, &review)?;
+        serde_json::to_writer_pretty(&mut *out, review)?;
         writeln!(out)?;
         return Ok(ExitCode::SUCCESS);
     }
     if !args.json {
-        change::render_review(&review, args.dry_run, home, out)?;
+        change::render_review(review, args.dry_run, home, out)?;
     }
     if args.dry_run {
         return Ok(ExitCode::SUCCESS);
@@ -672,16 +698,48 @@ fn change_environment(
     if !args.yes && !confirm("change the startup files", "Change the startup files?")? {
         return Ok(not_done);
     }
-    if let Err(change) = housekeeper.environment_still_as_reviewed(&review) {
+    if let Err(change) = housekeeper.environment_still_as_reviewed(review) {
         eprintln!("housekeeper: the startup files changed since the plan was made ({change}). Nothing was changed.");
         return Ok(not_done);
     }
     let recorded = housekeeper.change_environment(
-        &review,
+        review,
         &Cancel::default(),
         &progress("Changing the startup files".into()),
     );
     finish(&recorded, args.json, out)
+}
+
+/// Lists the suggested fixes, or carries out the one called `id`. Exit codes as `env fix` documents.
+fn fix(
+    housekeeper: &Housekeeper,
+    id: Option<&str>,
+    args: &ChangeArgs,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let suggestions = housekeeper.suggestions();
+    for warning in &suggestions.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let Some(id) = id else {
+        if args.json {
+            serde_json::to_writer_pretty(&mut *out, &suggestions)?;
+            writeln!(out)?;
+        } else {
+            change::render_suggestions(&suggestions.suggestions, home, out)?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let Some(suggestion) = suggestions.suggestions.iter().find(|suggestion| suggestion.id == id) else {
+        eprintln!("housekeeper: no suggested fix is called {id} (`housekeeper env fix` lists them)");
+        return Ok(ExitCode::from(2));
+    };
+    if !args.json {
+        change::render_finding(suggestion, home, out)?;
+        writeln!(out)?;
+    }
+    carry_environment(housekeeper, &suggestion.review, args, home, out)
 }
 
 /// Plans undoing the change `number` (the latest change to the environment not undone yet when `None`), shows it,

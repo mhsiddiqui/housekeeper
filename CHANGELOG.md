@@ -35,6 +35,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   SDKMAN!, Atuin, Volta). `housekeeper remove` lists every line that names the app, with what each does, and
   `--lines its-own|none|all` picks which come out; the desktop app's removal review ticks them. A line inside a
   block, or going on over several lines, stays, and each file is copied to `~/.local/state/housekeeper/backups` first.
+- `housekeeper env fix` suggests fixes for what the startup files set, each with an ID: a variable or alias only bash
+  gets while your shell is zsh, `JAVA_HOME`, `ANDROID_HOME` and the like that apps started from the menu do not get, a
+  global `LD_LIBRARY_PATH`, folders on `PATH` again or missing, and aliases that hide a program or run `fgrep` or
+  `egrep`. `housekeeper env fix ID` shows the fix's plan, asks, and makes it with a copy of every file, so
+  `housekeeper undo` takes it back.
 
 ### Changed
 - The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and

@@ -42,9 +42,9 @@ pub use cache::StoredScan;
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use environment::{
-    AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, LineChange, LineUse, Location, OwnFiles,
+    AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, Finding, LineChange, LineUse, Location, OwnFiles,
     PathFolder, Reach, ReadFile, Reader, Session, SessionFolder, SessionVariable, Sets, Setting, ShellPath,
-    StartupFile, StartupFiles, Syntax, ToolFolder, Uncertain, Uncertainty, Which, is_secret,
+    StartupFile, StartupFiles, Suggestion, Suggestions, Syntax, ToolFolder, Uncertain, Uncertainty, Which, is_secret,
 };
 pub use group::{AppGroup, Shared};
 pub use helper::{
