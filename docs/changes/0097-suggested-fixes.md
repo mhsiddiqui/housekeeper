@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07
 - **Branch / PR:** `feat/env-fixes`, #87
 - **Plan chunks:** 8.5 (see [plan](../planning/plan.md))
-- **Commits:** fill in before merging
+- **Commits:** `93fa15b` (0096's commit list), `2d667a2`, and the commit list
 
 ## What changed
 - **Core, `environment::fixes`** (new):
