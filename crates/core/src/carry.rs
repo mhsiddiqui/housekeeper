@@ -17,7 +17,7 @@ use crate::host::sha256_of;
 use crate::icon::{IconChoice, IconReview};
 use crate::inspect::Inspection;
 use crate::inventory::Housekeeper;
-use crate::leftovers::Leftover;
+use crate::leftovers::{Leftover, ShellLine};
 use crate::queue::{Cancel, Event, Job, Outcome, Queue};
 use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Step};
 use crate::show::{Details, Lookup};
@@ -95,14 +95,16 @@ impl Housekeeper {
         Ok(())
     }
 
-    /// Carries out `reviewed`'s removal plan, then moves `leftovers` (the folders the user chose) to the Trash, and
-    /// records the outcome in the history. Steps run in order and stop at the first that fails; leftovers go only when
-    /// every step was done. The change waits in the operation queue while its backend's lock is held; `cancel` stops it
-    /// before it starts. A blocked or empty plan is not carried out.
+    /// Carries out `reviewed`'s removal plan, then moves `leftovers` (the folders the user chose) to the Trash and takes
+    /// `lines` (the startup-file lines the user chose, D66) out, each file copied first, and records the outcome in
+    /// the history. Steps run in order and stop at the first that fails; leftovers and lines go only when every step
+    /// was done, and a line only while it still reads as it was found. The change waits in the operation queue while
+    /// its backend's lock is held; `cancel` stops it before it starts. A blocked or empty plan is not carried out.
     pub fn remove(
         &self,
         reviewed: &Details,
         leftovers: &[Leftover],
+        lines: &[ShellLine],
         cancel: &Cancel,
         events: &(dyn Fn(Event) + Sync),
     ) -> Recorded {
@@ -122,6 +124,7 @@ impl Housekeeper {
             sha256: None,
             reviewed: None,
             leftovers,
+            lines,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -152,6 +155,7 @@ impl Housekeeper {
             sha256: Some(&reviewed.sha256),
             reviewed: None,
             leftovers: &[],
+            lines: &[],
         };
         let entry = HistoryEntry {
             at: 0,
@@ -177,6 +181,7 @@ impl Housekeeper {
             sha256: None,
             reviewed: None,
             leftovers: &[],
+            lines: &[],
         };
         let entry = HistoryEntry {
             at: 0,
@@ -217,6 +222,7 @@ impl Housekeeper {
             sha256: None,
             reviewed: Some(plan),
             leftovers: &[],
+            lines: &[],
         };
         let versions = match &plan.simulation {
             Some(simulation) if !simulation.upgrades.is_empty() => simulation.upgrades.clone(),
@@ -257,6 +263,7 @@ impl Housekeeper {
             sha256: None,
             reviewed: None,
             leftovers: &[],
+            lines: &[],
         };
         let entry = HistoryEntry {
             at: 0,
@@ -334,6 +341,7 @@ impl Housekeeper {
             sha256: None,
             reviewed: None,
             leftovers: &[],
+            lines: &[],
         }
     }
 
@@ -347,9 +355,9 @@ impl Housekeeper {
         cancel: &Cancel,
         events: &(dyn Fn(Event) + Sync),
     ) -> Recorded {
-        let (steps, leftovers) = (job.steps, job.leftovers);
+        let (steps, leftovers, lines) = (job.steps, job.leftovers, job.lines);
         let records = match refusal {
-            Some(reason) => skipped(steps, leftovers, &reason),
+            Some(reason) => skipped(steps, leftovers, lines, &reason),
             None => match Queue::new(vec![job])
                 .run(self.platform.as_ref(), &self.host, cancel, events)
                 .pop()
@@ -358,9 +366,9 @@ impl Housekeeper {
                 Some(Outcome::LockTimeout(holder)) => {
                     let who = holder.program.unwrap_or_else(|| "another program".into());
                     let reason = format!("{who} held {} for longer than Housekeeper waits", holder.lock.display());
-                    skipped(steps, leftovers, &reason)
+                    skipped(steps, leftovers, lines, &reason)
                 }
-                Some(Outcome::Cancelled) | None => skipped(steps, leftovers, "cancelled before it started"),
+                Some(Outcome::Cancelled) | None => skipped(steps, leftovers, lines, "cancelled before it started"),
             },
         };
         // Done when every step of the plan was; a leftover that changed since it was found and stayed does not undo it.
@@ -546,6 +554,33 @@ impl Housekeeper {
                 self.write_kept(path, now.as_deref(), old.as_deref())
             }
             _ => Err("the step does not change a file".into()),
+        }
+    }
+
+    /// Takes a startup-file line a removal chose out of its file (D66), keeping a copy of the file first. Skipped when
+    /// the line no longer reads as it was found: what changed it may still need it.
+    fn take_line_out(&self, line: &ShellLine, backup: &mut Option<Backup>) -> StepOutcome {
+        let still = self.text_of(&line.file).ok().flatten().is_some_and(|text| {
+            line.line
+                .checked_sub(1)
+                .and_then(|index| text.lines().nth(index))
+                .is_some_and(|found| found.trim() == line.text)
+        });
+        if !still {
+            return StepOutcome::Skipped {
+                reason: format!(
+                    "line {} of {} changed since it was found, so it stays",
+                    line.line,
+                    line.file.display()
+                ),
+            };
+        }
+        match self.change_file(&line_step(line).action) {
+            Ok(kept) => {
+                *backup = Some(kept);
+                StepOutcome::Done
+            }
+            Err(reason) => StepOutcome::Failed { reason },
         }
     }
 
@@ -735,6 +770,8 @@ struct ChangeJob<'a> {
     /// An update's plan: what the package manager said it takes, and the removals the user allowed.
     reviewed: Option<&'a UpdatePlan>,
     leftovers: &'a [Leftover],
+    /// The startup-file lines a removal takes out (D66).
+    lines: &'a [ShellLine],
 }
 
 impl Job for ChangeJob<'_> {
@@ -787,6 +824,25 @@ impl Job for ChangeJob<'_> {
                 backup: None,
             });
         }
+        // From the last line of each file up, so taking one out does not move the others.
+        let mut lines: Vec<&ShellLine> = self.lines.iter().collect();
+        lines.sort_by(|a, b| (&a.file, b.line).cmp(&(&b.file, a.line)));
+        for line in lines {
+            let mut backup = None;
+            let outcome = if failed {
+                StepOutcome::Skipped {
+                    reason: "the removal did not finish, so the lines it added stay".into(),
+                }
+            } else {
+                self.housekeeper.take_line_out(line, &mut backup)
+            };
+            records.push(StepRecord {
+                step: line_step(line),
+                outcome,
+                would_remove: Vec::new(),
+                backup,
+            });
+        }
         records
     }
 }
@@ -803,8 +859,21 @@ fn backend(steps: &[Step]) -> Option<&str> {
     })
 }
 
-/// Every step and leftover, not tried for `reason`.
-fn skipped(steps: &[Step], leftovers: &[Leftover], reason: &str) -> Vec<StepRecord> {
+/// The step that takes `line` out of its file.
+fn line_step(line: &ShellLine) -> Step {
+    Step {
+        by: Actor::User,
+        action: Action::EditLine {
+            path: line.file.clone(),
+            line: line.line,
+            text: line.text.clone(),
+            with: None,
+        },
+    }
+}
+
+/// Every step, leftover and line, not tried for `reason`.
+fn skipped(steps: &[Step], leftovers: &[Leftover], lines: &[ShellLine], reason: &str) -> Vec<StepRecord> {
     steps
         .iter()
         .cloned()
@@ -813,6 +882,7 @@ fn skipped(steps: &[Step], leftovers: &[Leftover], reason: &str) -> Vec<StepReco
                 .iter()
                 .map(|leftover| Step::trash(Actor::User, &leftover.path)),
         )
+        .chain(lines.iter().map(line_step))
         .map(|step| StepRecord {
             step,
             outcome: StepOutcome::Skipped { reason: reason.into() },
@@ -881,6 +951,52 @@ mod tests {
     }
 
     #[test]
+    fn a_removal_takes_its_lines_out_after_its_steps_copying_each_file_and_a_line_edited_since_stays() {
+        let fixture = Fixture::new();
+        let tool = home(".tool");
+        fixture.dir(&tool);
+        let bashrc = "export TOOL_HOME=\"$HOME/.tool\"\nalias ll='ls -l'\nexport PATH=\"$HOME/.tool/bin:$PATH\"\n\
+                      . \"$HOME/.tool/env\"\n";
+        fixture.file(&home(".bashrc"), bashrc);
+        let mut stub = source();
+        stub.packages = vec![package("stub", "tool", Some(&tool), &[])];
+        let runner = FakeRunner::new().respond("tool --uninstall", "");
+        let (hk, _) = housekeeper_removing(&fixture, vec![stub], runner, done());
+        let details = reviewed(&hk);
+        let lines = &details.leftovers.shell_lines;
+        let found: Vec<(usize, bool)> = lines.iter().map(|line| (line.line, line.preselected())).collect();
+        assert_eq!(found, [(1, true), (3, true), (4, true)]);
+        // The PATH line is edited between the review and the removal: it stays, the others come out.
+        let edited = bashrc.replace("$PATH\"", "$PATH:/opt\"");
+        fixture.file(&home(".bashrc"), &edited);
+
+        let removal = hk.remove(&details, &[], lines, &Cancel::default(), &|_| {});
+        assert_eq!(removal.entry.outcome, ChangeOutcome::Done);
+        let lines_taken: Vec<(usize, bool)> = removal.entry.steps[2..]
+            .iter()
+            .map(|record| match &record.step.action {
+                Action::EditLine { line, with: None, .. } => (*line, record.outcome == StepOutcome::Done),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(lines_taken, [(4, true), (3, false), (1, true)], "from the last line up");
+        let host = fixture.host(FakeRunner::new());
+        assert_eq!(
+            host.read_to_string(home(".bashrc")).unwrap(),
+            "alias ll='ls -l'\nexport PATH=\"$HOME/.tool/bin:$PATH:/opt\"\n"
+        );
+        let copy = removal.entry.steps[2]
+            .backup
+            .as_ref()
+            .and_then(|backup| backup.copy.clone());
+        assert_eq!(host.read_to_string(copy.unwrap()).unwrap(), edited);
+        assert!(
+            hk.plan_undo(Some(1)).is_err(),
+            "a removal is not undone by putting its lines back"
+        );
+    }
+
+    #[test]
     fn a_reviewed_removal_runs_its_steps_then_trashes_the_chosen_leftovers_and_is_recorded() {
         let fixture = Fixture::new();
         fixture.file(&home(".cache/tool/blob"), "x");
@@ -896,7 +1012,7 @@ mod tests {
             .cloned()
             .collect();
 
-        let removal = hk.remove(&details, &chosen, &Cancel::default(), &|_| {});
+        let removal = hk.remove(&details, &chosen, &[], &Cancel::default(), &|_| {});
         assert_eq!(removal.entry.outcome, ChangeOutcome::Done);
         assert_eq!(outcomes(&removal), [&StepOutcome::Done; 3]);
         assert_eq!(
@@ -925,7 +1041,7 @@ mod tests {
         };
         let (hk, _) = housekeeper_removing(&fixture, vec![source()], runner, failed);
         let details = reviewed(&hk);
-        let removal = hk.remove(&details, &details.leftovers.folders, &Cancel::default(), &|_| {});
+        let removal = hk.remove(&details, &details.leftovers.folders, &[], &Cancel::default(), &|_| {});
         assert_eq!(removal.entry.outcome, ChangeOutcome::Failed);
         assert_eq!(
             outcomes(&removal)[1..],
@@ -948,7 +1064,7 @@ mod tests {
         blocked.plan = blocked.plan.map(|plan| plan.blocked("part of the system image"));
         // Any command or helper request would be a change: the runner panics on commands it was not given.
         let (hk, helper) = housekeeper_removing(&fixture, vec![blocked], FakeRunner::new(), done());
-        let removal = hk.remove(&reviewed(&hk), &[], &Cancel::default(), &|_| {});
+        let removal = hk.remove(&reviewed(&hk), &[], &[], &Cancel::default(), &|_| {});
         assert_eq!(removal.entry.outcome, ChangeOutcome::NotDone);
         assert!(helper.asked.lock().unwrap().is_empty());
     }

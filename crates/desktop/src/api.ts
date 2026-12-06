@@ -46,9 +46,12 @@ export function planRemoval(key: string): Promise<RemovalReview> {
   return invoke<RemovalReview>("plan_removal", { key });
 }
 
-/** Queues the reviewed removal, with the leftover folders picked (indexes into `leftovers.folders`). */
-export function remove(review: number, leftovers: number[]): Promise<Task> {
-  return invoke<Task>("remove", { review, leftovers });
+/**
+ * Queues the reviewed removal, with the leftover folders and the startup-file lines picked (indexes into
+ * `leftovers.folders` and `leftovers.shell_lines`).
+ */
+export function remove(review: number, leftovers: number[], lines: number[]): Promise<Task> {
+  return invoke<Task>("remove", { review, leftovers, lines });
 }
 
 /** What a file is chosen for: an installer (any file, from Downloads) or an app's new icon (PNG and SVG images). */

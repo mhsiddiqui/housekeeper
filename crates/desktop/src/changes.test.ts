@@ -4,6 +4,7 @@ import {
   describeStep,
   downloadsToInstall,
   leftoverSize,
+  lineText,
   mergeTask,
   newestEntriesFirst,
   removalsToAllow,
@@ -26,6 +27,22 @@ function task(id: number, state: TaskState, queued_at = 1_700_000_000 + id): Tas
     allowed_removals: [],
   };
 }
+
+describe("startup-file lines in a removal review", () => {
+  const line = { file: "/h/.bashrc", line: 3, text: "export NVM_DIR=$HOME/.nvm" };
+
+  it("says what a line does with the item, or that it does more", () => {
+    expect(lineText({ ...line, only: { kind: "variable", name: "NVM_DIR" } })).toBe("Sets NVM_DIR to its folder");
+    expect(lineText({ ...line, only: { kind: "installer" } })).toBe("Its installer added it");
+    expect(lineText(line)).toBe("Does more than point at it");
+  });
+
+  it("says why a line stays before what it does", () => {
+    expect(lineText({ ...line, only: { kind: "path" }, stays: "it is part of a block" })).toBe(
+      "Stays: it is part of a block",
+    );
+  });
+});
 
 describe("steps in words", () => {
   it("says who runs each step", () => {

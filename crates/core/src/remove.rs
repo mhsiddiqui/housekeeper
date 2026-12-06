@@ -94,6 +94,10 @@ pub struct RemovalPlan {
     /// What the package manager says the removal takes; `None` when it was not asked or could not tell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub simulation: Option<Simulation>,
+    /// Lines the item's installer added to the user's startup files, as it writes them (a recipe names them, D66): a
+    /// removal offers the ones it finds, by their text, with the lines that name the item's folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<String>,
 }
 
 /// What removing a package would take, as its package manager or database tells (D33).
@@ -116,6 +120,7 @@ impl RemovalPlan {
             blockers: Vec::new(),
             restart: false,
             simulation: None,
+            lines: Vec::new(),
         }
     }
 

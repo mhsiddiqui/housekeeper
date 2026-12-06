@@ -22,7 +22,7 @@ use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
     Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, Event, Host, Housekeeper, Inspection, InstallAfter,
     Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded, RemovalPlan, Selection,
-    SessionFolder, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
+    SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
 };
 use serde::Serialize;
 
@@ -114,9 +114,11 @@ enum Command {
         json: bool,
     },
     /// Remove one installed item the way its installer intended, after showing the plan and asking. Steps that need
-    /// root go through Housekeeper's root helper (an administrator's password is asked). Exits 0 when it was removed,
-    /// 1 when the name matches several items, 2 when nothing matches, 3 when nothing was changed (blocked, declined,
-    /// changed since it was planned, cancelled), 4 when a step failed.
+    /// root go through Housekeeper's root helper (an administrator's password is asked). Lines in your shell startup
+    /// files that only point at it, or that its installer added, come out with it, each file copied first to
+    /// `$XDG_STATE_HOME/housekeeper/backups`. Exits 0 when it was removed, 1 when the name matches several items, 2
+    /// when nothing matches, 3 when nothing was changed (blocked, declined, changed since it was planned, cancelled), 4
+    /// when a step failed.
     Remove {
         /// `source:id` from `list --json` or `show` (`dpkg:firefox`), or a name or title.
         #[arg(value_name = "ID_OR_NAME")]
@@ -131,6 +133,10 @@ enum Command {
         /// all of them, your settings and data too.
         #[arg(long, value_enum, default_value_t = LeftoverChoice::Caches)]
         leftovers: LeftoverChoice,
+        /// Which lines of your shell startup files come out with it: those that only point at it or that its
+        /// installer added (`its-own`, the default), none, or every line that names it and can come out on its own.
+        #[arg(long, value_enum, default_value_t = LineChoice::ItsOwn)]
+        lines: LineChoice,
         /// Print JSON instead of text: the plan with `--dry-run`, otherwise what was done (as the history keeps it).
         #[arg(long)]
         json: bool,
@@ -489,6 +495,7 @@ fn main() -> Result<ExitCode> {
             dry_run,
             yes,
             leftovers,
+            lines,
             json,
         } => remove(
             &housekeeper,
@@ -497,6 +504,7 @@ fn main() -> Result<ExitCode> {
                 dry_run,
                 yes,
                 leftovers,
+                lines,
                 json,
             },
             &mut out,
@@ -1557,11 +1565,22 @@ enum LeftoverChoice {
     All,
 }
 
+/// Which startup-file lines a removal takes out (D66).
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum LineChoice {
+    /// Those that only point at the item or that its installer added (`ShellLine::preselected`).
+    ItsOwn,
+    None,
+    /// Every line listed that can come out on its own.
+    All,
+}
+
 /// What `remove` was told.
 struct RemoveOptions {
     dry_run: bool,
     yes: bool,
     leftovers: LeftoverChoice,
+    lines: LineChoice,
     json: bool,
 }
 
@@ -1620,9 +1639,27 @@ fn carry_out(
         })
         .cloned()
         .collect();
-    let also = match chosen.len() {
-        0 => String::new(),
-        n => format!(" and move {} to the Trash", count(n, "leftover folder")),
+    let lines: Vec<ShellLine> = details
+        .leftovers
+        .shell_lines
+        .iter()
+        .filter(|line| match options.lines {
+            LineChoice::ItsOwn => line.preselected(),
+            LineChoice::None => false,
+            LineChoice::All => line.stays.is_none(),
+        })
+        .cloned()
+        .collect();
+    let mut also = Vec::new();
+    if !chosen.is_empty() {
+        also.push(format!("move {} to the Trash", count(chosen.len(), "leftover folder")));
+    }
+    if !lines.is_empty() {
+        also.push(format!("take {} out of your startup files", count(lines.len(), "line")));
+    }
+    let also = match also.as_slice() {
+        [] => String::new(),
+        parts => format!(", then {}", parts.join(" and ")),
     };
     if !options.yes && !confirm(&format!("remove {title}"), &format!("Remove {title}{also}?"))? {
         return Ok(not_done);
@@ -1634,6 +1671,7 @@ fn carry_out(
     let removal = housekeeper.remove(
         details,
         &chosen,
+        &lines,
         &Cancel::default(),
         &progress(format!("Removing {title}")),
     );

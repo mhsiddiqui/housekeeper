@@ -262,10 +262,13 @@ done:     as you: move /home/me/.cache/housekeeper to the Trash
 - **Before anything changes** the plan is made again; if the item's version, its protection or what its removal would
   take changed since you saw the plan, nothing is done. While apt, dnf, zypper or pacman is busy, it waits and says
   who holds the lock.
-- **Steps run in order** and stop at the first that fails. Leftovers go only when every step was done.
+- **Steps run in order** and stop at the first that fails. Leftovers and startup-file lines go only when every step
+  was done.
 - `--dry-run` shows the plan and changes nothing. `--yes` skips the question (needed without a terminal).
   `--leftovers caches` (the default) takes only the folders marked "goes to the Trash with it", `none` keeps them all,
-  `all` takes your settings and data too. `--json` prints the plan with `--dry-run`, otherwise what was done.
+  `all` takes your settings and data too. `--lines its-own` (the default) takes out the startup-file lines marked
+  "comes out with it", `none` keeps them all, `all` takes every line that can come out on its own. `--json` prints the
+  plan with `--dry-run`, otherwise what was done.
 - Every removal is written to the history (`housekeeper history`). Exit codes: 0 removed, 1 the name matches several
   items, 2 nothing matches, 3 nothing was changed (blocked, not confirmed, changed since planned, cancelled), 4 a step
   failed.
@@ -278,8 +281,19 @@ done:     as you: move /home/me/.cache/housekeeper to the Trash
   symbolic link, or was replaced, stays where it is. Folders holding installs and folders every program shares
   (`fonts`, `dconf`…) are never listed. Sizes count at most 50,000 files and folders per folder; a bigger one (a
   package manager's cache) shows "at least" its size.
-- **Shell** lines are lines in `~/.bashrc`, `~/.profile`, the zsh files and fish's `config.fish` that mention the
-  item's own install folder (nvm's `export NVM_DIR="$HOME/.nvm"`). They are not edited yet; remove them by hand.
+- **Shell** lines are lines in `~/.bashrc`, `~/.profile`, the zsh files, fish's and `environment.d`'s files that
+  mention the item's own install folder (nvm's `export NVM_DIR="$HOME/.nvm"`), or that its installer added (Bun's
+  `export PATH="$BUN_INSTALL/bin:$PATH"`, as its recipe names them). A line that only puts the item's folder on
+  `PATH`, sets a variable to it or loads a file of its, or that its installer added, "comes out with it"; a line that
+  does more stays unless you choose it. A line inside an `if`, a loop or a function, one that goes on over several
+  lines, and one in Housekeeper's own files (`housekeeper path remove` takes those out) always stays, and says why.
+  Each file is copied to `~/.local/state/housekeeper/backups` before a line comes out of it, and a line that changed
+  since the plan was made stays:
+
+  ```text
+  Shell:      /home/me/.bashrc line 206: export BUN_INSTALL="$HOME/.bun" (sets BUN_INSTALL to its folder: comes out with it)
+              /home/me/.bashrc line 207: export PATH="$BUN_INSTALL/bin:$PATH" (its installer added it: comes out with it)
+  ```
 
 ### What can be updated?
 `housekeeper updates` asks each package manager, as you, which installed packages have a newer version: the version
@@ -429,8 +443,9 @@ Housekeeper keeps its records in `~/.local/state/housekeeper` (or `$XDG_STATE_HO
 
 - `history.jsonl`: every change it carried out or tried, with each step and how it went. `housekeeper history` lists
   them (`--json` prints them whole), numbered as `housekeeper undo` takes them.
-- `backups/`: a copy of every file a change to your environment changed, made just before (readable only by you).
-  `housekeeper undo` puts them back; deleting one means the change it was made for can no longer be undone.
+- `backups/`: a copy of every file a change to your environment or a removal changed, made just before (readable only
+  by you). `housekeeper undo` puts back those of a change to the environment; deleting one means the change it was
+  made for can no longer be undone.
 - `environment.json`: the variables, aliases and `PATH` folders you set with Housekeeper, from which it writes its
   own startup files, with what each of those files held when it last wrote it.
 - `seen.jsonl`: every item a scan found (its ID, name, AppStream and menu-entry IDs) with when it was first and last
@@ -661,8 +676,8 @@ which keeps the groups it shows and their installs.
   `/var/cache/housekeeper`, removed afterwards. Besides these, it writes what a plan you reviewed says: an AppImage's
   menu entry and icon, or a copy of an app's menu entry with the icon you chose in `~/.local/share/applications`, and
   that image in `~/.local/share/icons/housekeeper`; for a change to your environment, its own startup files and the
-  lines of yours the plan showed, each file copied first (undoing a change removes a file it created, after copying
-  it too).
+  lines of yours the plan showed, and for a removal, the lines of your startup files you chose, each file copied first
+  (undoing a change removes a file it created, after copying it too).
 - **Nothing leaves the machine.** Housekeeper makes no network connections, and has no account and no telemetry.
 
 ## Supported distributions
@@ -703,11 +718,12 @@ npm run tauri build -- --no-bundle
 The desktop app opens on the list of everything installed, the same as `housekeeper list`: search, filters by source,
 sorting by any column (click its header; again to turn it around), and the details of each item. It shows the last
 scan at once and scans again in the background, naming the sources whose package database changed since. "Remove…" in
-an item's details shows the same plan as `housekeeper remove --dry-run` (steps, what else would go, leftover folders to
-tick), and "Install from file" takes a file you drop on the window or choose with "Choose a file…" from anywhere on
-the computer, as `housekeeper inspect` and `install` would. "Change icon…" in an item's details gives the app's menu
-entry an image you choose (PNG or SVG): a copy of its entry with that icon goes into `~/.local/share/applications`,
-which menus read first, and "Restore original icon" moves that copy and the image to the Trash again; removing the
+an item's details shows the same plan as `housekeeper remove --dry-run` (steps, what else would go, leftover folders and
+startup-file lines to tick), and "Install from file" takes a file you drop on the window or choose with "Choose a
+file…" from anywhere on the computer, as `housekeeper inspect` and `install` would. "Change icon…" in an item's
+details gives the app's menu entry an image you choose (PNG or SVG): a copy of its entry with that icon goes into
+`~/.local/share/applications`, which menus read first, and "Restore original icon" moves that copy and the image to
+the Trash again; removing the
 app takes them too. Updates shows the last update check at once and checks again only when you ask ("Check now"); you
 can read what is new in an update, then update chosen items, one, or all ("Update all" takes the package managers that
 keep holds, as `housekeeper update --all` does), after the same review `housekeeper update` shows. A new build of an
@@ -729,9 +745,9 @@ for busy package managers, leftovers moved to the Trash, a history), installing 
 inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
 and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); updates and holds, from
 the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
-shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), and changing them with a copy of every
-file and undo (`env set`, `alias set`, `path add`, `undo`). Next: the rest of the environment (an app's lines removed
-with it, suggested fixes), discovery, cleanup, and a tracked terminal for install scripts.
+shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
+and undo (`env set`, `alias set`, `path add`, `undo`), and taking an app's lines out when it is removed. Next: the
+rest of the environment (suggested fixes), discovery, cleanup, and a tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

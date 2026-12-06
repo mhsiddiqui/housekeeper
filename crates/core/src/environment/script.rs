@@ -93,6 +93,9 @@ pub(super) struct Parsed {
     pub exported: HashSet<String>,
     /// Lines that set a variable whose value is a secret (D65); no entry shows them.
     pub secret_lines: HashSet<usize>,
+    /// Lines that start or end inside a block (`if`, `case`, a loop, a function, `{ … }`), or that are part of a
+    /// command, a word or a here-document going on over several lines: taking one out alone could break the file.
+    pub tied: HashSet<usize>,
 }
 
 impl Parsed {
@@ -117,7 +120,7 @@ impl Parsed {
 
 /// Reads `text` as `dialect`.
 pub(super) fn parse(text: &str, dialect: Dialect) -> Parsed {
-    let tokens = Lexer::new(text, dialect).run();
+    let (tokens, joined) = Lexer::new(text, dialect).run();
     let mut parser = Parser {
         dialect,
         stack: Vec::new(),
@@ -125,7 +128,12 @@ pub(super) fn parse(text: &str, dialect: Dialect) -> Parsed {
     };
     let mut chain = Chain::default();
     let mut command: Vec<(Token, usize)> = Vec::new();
+    // Each line with a token, and how many blocks are open when it starts.
+    let mut starts: Vec<(usize, usize)> = Vec::new();
     for (token, line) in tokens {
+        if starts.last().is_none_or(|(last, _)| *last != line) {
+            starts.push((line, parser.stack.len()));
+        }
         let separator = match token {
             Token::Newline => None,
             Token::Op(op) if op != Op::Open && op != Op::Close => Some(op),
@@ -177,6 +185,15 @@ pub(super) fn parse(text: &str, dialect: Dialect) -> Parsed {
     if !command.is_empty() {
         parser.command(&command, &chain);
     }
+    let open_at_end = parser.stack.len();
+    let mut tied = joined;
+    for (at, (line, open)) in starts.iter().enumerate() {
+        let open_after = starts.get(at + 1).map_or(open_at_end, |(_, open)| *open);
+        if *open > 0 || open_after > 0 {
+            tied.insert(*line);
+        }
+    }
+    parser.parsed.tied = tied;
     parser.parsed
 }
 
@@ -269,6 +286,8 @@ struct Lexer {
     /// allowed (`<<-`).
     heredocs: Vec<(String, bool)>,
     tokens: Vec<(Token, usize)>,
+    /// Lines a command, a word or a here-document goes on over, which cannot be taken out alone.
+    joined: HashSet<usize>,
 }
 
 impl Lexer {
@@ -280,6 +299,7 @@ impl Lexer {
             dialect,
             heredocs: Vec::new(),
             tokens: Vec::new(),
+            joined: HashSet::new(),
         }
     }
 
@@ -303,9 +323,10 @@ impl Lexer {
         }
     }
 
-    fn run(mut self) -> Vec<(Token, usize)> {
+    fn run(mut self) -> (Vec<(Token, usize)>, HashSet<usize>) {
         let sh = self.dialect == Dialect::Sh;
         while let Some(c) = self.peek(0) {
+            let line = self.line;
             match c {
                 ' ' | '\t' | '\r' => {
                     self.bump();
@@ -315,9 +336,17 @@ impl Lexer {
                     self.bump();
                 }
                 '\n' => {
-                    self.tokens.push((Token::Newline, self.line));
+                    // A line ending in `&&`, `||` or `|` goes on in the next.
+                    if matches!(self.tokens.last(), Some((Token::Op(Op::And | Op::Or | Op::Pipe), _))) {
+                        self.joined.extend([line, line + 1]);
+                    }
+                    self.tokens.push((Token::Newline, line));
                     self.bump();
-                    self.skip_heredocs();
+                    if !self.heredocs.is_empty() {
+                        self.skip_heredocs();
+                        self.joined.extend(line..self.line);
+                    }
+                    continue;
                 }
                 '#' => {
                     while self.peek(0).is_some_and(|c| c != '\n') {
@@ -342,15 +371,17 @@ impl Lexer {
                 ')' if sh => self.op(Op::Close, 1),
                 '<' | '>' => self.redirect(),
                 _ => {
-                    let line = self.line;
                     // `None` is a descriptor number before a redirection (`2>/dev/null`); the redirection comes next.
                     if let Some((pieces, raw, quoted)) = self.read_word(false) {
                         self.tokens.push((Token::Word { pieces, raw, quoted }, line));
                     }
                 }
             }
+            if self.line > line {
+                self.joined.extend(line..=self.line);
+            }
         }
-        self.tokens
+        (self.tokens, self.joined)
     }
 
     /// A redirection and its target, which is dropped; a here-document's end word is remembered.

@@ -115,6 +115,8 @@ struct RemovalReview {
     leftovers: Leftovers,
     /// The leftover folders a removal takes unless the user says otherwise (D38).
     preselected: Vec<usize>,
+    /// The startup-file lines a removal takes out unless the user says otherwise (D66).
+    preselected_lines: Vec<usize>,
     warnings: Vec<String>,
     /// Why a step that needs root would fail here (the root helper cannot be reached).
     root_helper: Option<String>,
@@ -146,6 +148,9 @@ async fn plan_removal(backend: State<'_, Handle>, key: String) -> Result<Removal
         let preselected = (0..details.leftovers.folders.len())
             .filter(|&at| details.leftovers.folders[at].preselected())
             .collect();
+        let preselected_lines = (0..details.leftovers.shell_lines.len())
+            .filter(|&at| details.leftovers.shell_lines[at].preselected())
+            .collect();
         let review = RemovalReview {
             review: 0,
             package: details.package.clone(),
@@ -163,6 +168,7 @@ async fn plan_removal(backend: State<'_, Handle>, key: String) -> Result<Removal
             refusal: removal_refusal(details.removal.as_ref()),
             leftovers: details.leftovers.clone(),
             preselected,
+            preselected_lines,
             warnings: details.warnings.clone(),
             root_helper: details
                 .removal
@@ -179,23 +185,32 @@ async fn plan_removal(backend: State<'_, Handle>, key: String) -> Result<Removal
 }
 
 /// Queues the removal reviewed as `review`, taking the leftover folders at `leftovers` (indexes into its list) to the
-/// Trash once it is done.
+/// Trash and the startup-file lines at `lines` out once it is done.
 #[tauri::command]
-fn remove(backend: State<'_, Handle>, review: u64, leftovers: Vec<usize>) -> Result<Task, String> {
+fn remove(backend: State<'_, Handle>, review: u64, leftovers: Vec<usize>, lines: Vec<usize>) -> Result<Task, String> {
     let Some(Reviewed::Removal(details)) = backend.reviews().take(review) else {
         return Err("that review is no longer at hand; plan the removal again".into());
     };
     if let Some(why) = removal_refusal(details.removal.as_ref()) {
         return Err(format!("{} cannot be removed: {why}", details.package.display_name()));
     }
-    let mut chosen = Vec::with_capacity(leftovers.len());
+    let mut chosen = Leftovers::default();
     for at in leftovers {
         let folder = details
             .leftovers
             .folders
             .get(at)
             .ok_or_else(|| format!("the review lists no leftover folder {at}"))?;
-        chosen.push(folder.clone());
+        chosen.folders.push(folder.clone());
+    }
+    for at in lines {
+        let line = details
+            .leftovers
+            .shell_lines
+            .get(at)
+            .filter(|line| line.stays.is_none())
+            .ok_or_else(|| format!("the review lists no line {at} that can come out"))?;
+        chosen.shell_lines.push(line.clone());
     }
     backend.changes.queue(Reviewed::Removal(details), chosen)
 }
@@ -322,7 +337,9 @@ fn install(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
     if let Some(why) = inspection.refusal() {
         return Err(format!("{} cannot be installed: {why}", inspection.display_name()));
     }
-    backend.changes.queue(Reviewed::Install(inspection), Vec::new())
+    backend
+        .changes
+        .queue(Reviewed::Install(inspection), Leftovers::default())
 }
 
 /// A new icon for an app's menu entry, or its own put back, for the user to review; carried out by `change_icon` with
@@ -369,7 +386,7 @@ fn change_icon(backend: State<'_, Handle>, review: u64) -> Result<Task, String> 
     if let Some(why) = icon.refusal() {
         return Err(format!("the icon of {} cannot be changed: {why}", icon.title));
     }
-    backend.changes.queue(Reviewed::Icon(icon), Vec::new())
+    backend.changes.queue(Reviewed::Icon(icon), Leftovers::default())
 }
 
 /// The last stored update check, shown at once on start; `None` before the first.
@@ -479,7 +496,9 @@ fn update(backend: State<'_, Handle>, review: u64) -> Result<Vec<Task>, String> 
                 unmatched: Vec::new(),
                 warnings: Vec::new(),
             };
-            backend.changes.queue(Reviewed::Update(Box::new(one)), Vec::new())
+            backend
+                .changes
+                .queue(Reviewed::Update(Box::new(one)), Leftovers::default())
         })
         .collect()
 }
@@ -537,7 +556,7 @@ fn hold(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
     if let Some(why) = review.refusal() {
         return Err(format!("{} cannot be changed: {why}", review.package.display_name()));
     }
-    backend.changes.queue(Reviewed::Hold(review), Vec::new())
+    backend.changes.queue(Reviewed::Hold(review), Leftovers::default())
 }
 
 /// Inspects the `index`th file the finished update `task` downloaded, as the newer build of the package it replaces

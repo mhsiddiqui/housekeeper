@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
 use housekeeper_core::{
-    Cancel, Details, Event, HoldReview, Housekeeper, IconReview, Inspection, InstallAfter, Leftover, LockHolder,
+    Cancel, Details, Event, HoldReview, Housekeeper, IconReview, Inspection, InstallAfter, Leftovers, LockHolder,
     UpdateReview,
 };
 use serde::Serialize;
@@ -101,7 +101,8 @@ pub struct Task {
 pub struct Work {
     id: u64,
     reviewed: Reviewed,
-    leftovers: Vec<Leftover>,
+    /// For a removal, the leftover folders and startup-file lines the user ticked.
+    leftovers: Leftovers,
     cancel: Cancel,
 }
 
@@ -131,8 +132,9 @@ impl Changes {
         self.tasks().iter().map(|(task, _)| task.clone()).collect()
     }
 
-    /// Queues `reviewed` (with the leftover folders the user ticked, for a removal) and gives its task.
-    pub fn queue(&self, reviewed: Reviewed, leftovers: Vec<Leftover>) -> Result<Task, String> {
+    /// Queues `reviewed` (with the leftover folders and startup-file lines the user ticked, for a removal) and gives its
+    /// task.
+    pub fn queue(&self, reviewed: Reviewed, leftovers: Leftovers) -> Result<Task, String> {
         let (change, item, title, installs) = match &reviewed {
             Reviewed::Removal(details) => (
                 Change::Remove,
@@ -303,7 +305,13 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             Event::Finished { .. } | Event::Cancelled { .. } => {}
         };
         let recorded = match &work.reviewed {
-            Reviewed::Removal(details) => housekeeper.remove(details, &work.leftovers, &work.cancel, &events),
+            Reviewed::Removal(details) => housekeeper.remove(
+                details,
+                &work.leftovers.folders,
+                &work.leftovers.shell_lines,
+                &work.cancel,
+                &events,
+            ),
             Reviewed::Install(inspection) => housekeeper.install(inspection, &work.cancel, &events),
             Reviewed::Icon(review) => housekeeper.change_icon(review, &work.cancel, &events),
             Reviewed::Update(review) => match review.plans.first() {
@@ -373,8 +381,8 @@ mod tests {
     #[test]
     fn only_a_change_that_has_not_started_can_be_cancelled() {
         let (changes, _line) = Changes::new();
-        let waiting = changes.queue(file("waiting.deb"), Vec::new()).unwrap();
-        let over = changes.queue(file("over.deb"), Vec::new()).unwrap();
+        let waiting = changes.queue(file("waiting.deb"), Leftovers::default()).unwrap();
+        let over = changes.queue(file("over.deb"), Leftovers::default()).unwrap();
         changes.update(over.id, |task| {
             task.state = TaskState::Finished {
                 outcome: ChangeOutcome::Done,
@@ -390,7 +398,7 @@ mod tests {
     #[test]
     fn a_download_is_installed_only_after_its_update_is_done() {
         let (changes, _line) = Changes::new();
-        let task = changes.queue(file("app.deb"), Vec::new()).unwrap();
+        let task = changes.queue(file("app.deb"), Leftovers::default()).unwrap();
         changes.update(task.id, |task| {
             task.change = Change::Update;
             task.item = "appimage".into();

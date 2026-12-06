@@ -160,11 +160,12 @@ impl Host {
     }
 
     /// Replaces the file at `path` with `contents` in one step like [`write_atomic`](Self::write_atomic), keeping the
-    /// permissions the file had: for a file of the user's that a reviewed step changes (D63).
+    /// permissions the file had: for a file of the user's that a reviewed step changes (D63). A symlink is followed, so
+    /// the file it points to changes and the link stays (a startup file kept with the user's dotfiles).
     pub fn rewrite(&self, path: impl AsRef<Path>, contents: &[u8]) -> Result<(), SourceError> {
-        let path = path.as_ref();
-        let permissions = fs::metadata(self.real_path(path)).ok().map(|meta| meta.permissions());
-        self.replace(path, contents, permissions)
+        let path = self.canonical(path);
+        let permissions = fs::metadata(self.real_path(&path)).ok().map(|meta| meta.permissions());
+        self.replace(&path, contents, permissions)
     }
 
     fn replace(&self, path: &Path, contents: &[u8], permissions: Option<fs::Permissions>) -> Result<(), SourceError> {

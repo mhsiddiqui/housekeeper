@@ -4,8 +4,8 @@ use std::io::{self, Write};
 
 use housekeeper_core::history::{HistoryEntry, StepOutcome};
 use housekeeper_core::{
-    Action, Actor, Details, DigestAlgorithm, FilesFrom, HoldReview, Leftover, LeftoverKind, Leftovers, Package,
-    PackageKind, RemovalPlan, Shared, Step, Tier,
+    Action, Actor, Details, DigestAlgorithm, FilesFrom, HoldReview, Leftover, LeftoverKind, Leftovers, LineUse,
+    Package, PackageKind, RemovalPlan, Shared, ShellLine, Step, Tier,
 };
 
 use crate::table::{Table, human_size};
@@ -150,16 +150,8 @@ pub fn render_removal(details: &Details, dry_run: bool, out: &mut impl Write) ->
     for (n, folder) in leftovers.folders.iter().enumerate() {
         labelled(out, if n == 0 { "Leftovers" } else { "" }, &leftover(folder))?;
     }
-    for (n, shell) in leftovers.shell_lines.iter().enumerate() {
-        let text = format!("{} line {}: {}", shell.file.display(), shell.line, shell.text);
-        labelled(out, if n == 0 { "Shell" } else { "" }, &text)?;
-    }
-    if !leftovers.shell_lines.is_empty() {
-        labelled(
-            out,
-            "",
-            "(these lines are not edited yet; remove them by hand after removing it)",
-        )?;
+    for (n, line) in leftovers.shell_lines.iter().enumerate() {
+        labelled(out, if n == 0 { "Shell" } else { "" }, &shell_line(line))?;
     }
     if dry_run {
         writeln!(out)?;
@@ -322,6 +314,25 @@ fn leftover(folder: &Leftover) -> String {
     format!("{} ({})", folder.path.display(), notes.join("; "))
 }
 
+/// `/home/u/.bashrc line 12: export PATH="$HOME/.tool/bin:$PATH" (puts its folder on PATH: comes out with it)`. Whether
+/// it comes out unless the user says otherwise follows D66.
+fn shell_line(line: &ShellLine) -> String {
+    let what = match (&line.only, &line.stays) {
+        (_, Some(why)) => format!("stays: {why}"),
+        (Some(only), None) => {
+            let does = match only {
+                LineUse::Path => "puts its folder on PATH".to_string(),
+                LineUse::Variable { name } => format!("sets {name} to its folder"),
+                LineUse::Source => "loads a file of its".to_string(),
+                LineUse::Installer => "its installer added it".to_string(),
+            };
+            format!("{does}: comes out with it")
+        }
+        (None, None) => "does more than point at it: stays unless you choose it with --lines all".to_string(),
+    };
+    format!("{} line {}: {} ({what})", line.file.display(), line.line, line.text)
+}
+
 /// The installed items a name matched, to pick one by `source:id`.
 pub fn render_several(packages: &[Package], out: &mut impl Write) -> io::Result<()> {
     let mut table = Table::new(["ID", "NAME", "VERSION", "SOURCE"]);
@@ -426,7 +437,7 @@ pub fn command_line(argv: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use housekeeper_core::{Files, InstallReason, Scope, ShellLine, Simulation, SourceId, SourceInfo, SourceKind};
+    use housekeeper_core::{Files, InstallReason, Scope, Simulation, SourceId, SourceInfo, SourceKind};
     use std::path::PathBuf;
 
     fn leftovers() -> Leftovers {
@@ -460,11 +471,31 @@ mod tests {
                     identity: None,
                 },
             ],
-            shell_lines: vec![ShellLine {
-                file: PathBuf::from("/home/u/.bashrc"),
-                line: 12,
-                text: "export PATH=\"$HOME/.tool/bin:$PATH\"".into(),
-            }],
+            shell_lines: vec![
+                ShellLine {
+                    file: PathBuf::from("/home/u/.bashrc"),
+                    line: 12,
+                    text: "export PATH=\"$HOME/.tool/bin:$PATH\"".into(),
+                    only: Some(LineUse::Path),
+                    stays: None,
+                },
+                ShellLine {
+                    file: PathBuf::from("/home/u/.bashrc"),
+                    line: 13,
+                    text: "alias t=~/.tool/bin/tool".into(),
+                    only: None,
+                    stays: None,
+                },
+                ShellLine {
+                    file: PathBuf::from("/home/u/.bashrc"),
+                    line: 21,
+                    text: "export TOOL_HOME=~/.tool".into(),
+                    only: Some(LineUse::Variable {
+                        name: "TOOL_HOME".into(),
+                    }),
+                    stays: Some("it is part of a block".into()),
+                },
+            ],
         }
     }
 
@@ -547,7 +578,7 @@ Needed by:  app0 (dpkg:app0)
 Removal:    through its package manager
             as root, by Housekeeper's helper: apt-get remove --yes libc6:amd64
             also removes 12 packages: app0, app1, app2, app3, app4, app5, app6, app7, app8, app9, …, says `apt-get --simulate remove`
-Leftovers:  3 folders and 1 line in shell startup files (`housekeeper remove --dry-run` measures and lists them)
+Leftovers:  3 folders and 3 lines in shell startup files (`housekeeper remove --dry-run` measures and lists them)
 
 /usr/lib/libc.so.6
 /usr/share/doc/libc6
@@ -578,8 +609,9 @@ Removal:    not known: nothing records how it was installed
 Leftovers:  /home/u/.cache/tool (cache, at least 1.5 MB: too many files to count them all; kept unless you choose it; copies in projects or virtual environments Housekeeper does not read may still use it)
             /home/u/.config/tool (settings, 500.0 kB; yours: kept unless you choose it; snap:tool may still use it)
             /home/u/.cache/tool-thumbnails (cache, 2.0 kB; goes to the Trash with it)
-Shell:      /home/u/.bashrc line 12: export PATH=\"$HOME/.tool/bin:$PATH\"
-            (these lines are not edited yet; remove them by hand after removing it)
+Shell:      /home/u/.bashrc line 12: export PATH=\"$HOME/.tool/bin:$PATH\" (puts its folder on PATH: comes out with it)
+            /home/u/.bashrc line 13: alias t=~/.tool/bin/tool (does more than point at it: stays unless you choose it with --lines all)
+            /home/u/.bashrc line 21: export TOOL_HOME=~/.tool (stays: it is part of a block)
 
 Nothing was changed: this is a dry run.
 ";

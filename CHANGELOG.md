@@ -30,6 +30,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   outside your home folder is written, and variables whose names look like secrets are not written.
 - `housekeeper undo` undoes the latest change to the environment by putting back the copies of the files it changed,
   or the change numbered in `housekeeper history`; it refuses when a file changed since.
+- Removing an app takes the lines it added to your shell startup files out with it: those that only put its folder on
+  `PATH`, set a variable to it or load a file of its, and the ones its installer is known to add (Bun, nvm, pyenv,
+  SDKMAN!, Atuin, Volta). `housekeeper remove` lists every line that names the app, with what each does, and
+  `--lines its-own|none|all` picks which come out; the desktop app's removal review ticks them. A line inside a
+  block, or going on over several lines, stays, and each file is copied to `~/.local/state/housekeeper/backups` first.
 
 ### Changed
 - The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and

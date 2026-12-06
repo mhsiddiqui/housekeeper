@@ -8,3 +8,6 @@ marker = "bin/atuin"
 [remove]
 # The program folder only; the history itself is in ~/.local/share/atuin, the user's data.
 trash = ["."]
+# Its setup script adds these to ~/.bashrc and .zshrc (fish's sits in an `if` block, which stays); the line loading
+# bin/env names the folder itself.
+lines = ['eval "$(atuin init bash)"', 'eval "$(atuin init zsh)"']

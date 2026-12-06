@@ -19,6 +19,9 @@
 //! [remove]
 //! uninstaller = { program = "bin/rustup", from = "marker-root", args = ["self", "uninstall", "-y"] }
 //! # or: trash = ["."]  (paths inside the install root; "." is the root itself)
+//! # Lines its installer added to the user's startup files, as it writes them: a removal takes the ones it finds out
+//! # with it (D66), like the lines that name the install folder.
+//! lines = ['export PATH="$BUN_INSTALL/bin:$PATH"']
 //!
 //! [update]
 //! # The installed version: the first word of the program's output that starts with a digit (after a `v`).
@@ -50,6 +53,8 @@ pub(crate) struct Recipe {
     marker: PathBuf,
     marker_root: Option<Root>,
     removal: Option<Removal>,
+    /// Lines its installer added to the user's startup files (D66).
+    lines: Vec<String>,
     update: Option<Updating>,
 }
 
@@ -150,6 +155,15 @@ impl Recipe {
 
     /// How the install in `root` is removed. Without a `[remove]` section nothing records how, so it is unknown.
     pub fn plan(&self, host: &Host, root: &Path) -> RemovalPlan {
+        let mut plan = self.removal_steps(host, root);
+        if self.removal.is_some() {
+            plan.lines.clone_from(&self.lines);
+        }
+        plan
+    }
+
+    /// How the install in `root` is removed: its steps and what blocks them.
+    fn removal_steps(&self, host: &Host, root: &Path) -> RemovalPlan {
         let home = host.home();
         match &self.removal {
             None => RemovalPlan::unknown(),
@@ -279,6 +293,8 @@ struct RootSpec {
 struct RemoveSection {
     uninstaller: Option<ProgramSpec>,
     trash: Option<Vec<String>>,
+    #[serde(default)]
+    lines: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -333,23 +349,39 @@ fn parse(key: &'static str, text: &str) -> Result<Recipe, String> {
             args: spec.args,
         })
     };
-    let removal = match file.remove {
-        None => None,
+    let (removal, lines) = match file.remove {
+        None => (None, Vec::new()),
         Some(RemoveSection {
             uninstaller: Some(uninstaller),
             trash: None,
-        }) => Some(Removal::Uninstaller(program("remove.uninstaller", uninstaller)?)),
+            lines,
+        }) => (
+            Some(Removal::Uninstaller(program("remove.uninstaller", uninstaller)?)),
+            lines,
+        ),
         Some(RemoveSection {
             uninstaller: None,
             trash: Some(paths),
-        }) if !paths.is_empty() => Some(Removal::Trash(
-            paths
-                .iter()
-                .map(|path| inside("remove.trash", path))
-                .collect::<Result<Vec<_>, _>>()?,
-        )),
+            lines,
+        }) if !paths.is_empty() => (
+            Some(Removal::Trash(
+                paths
+                    .iter()
+                    .map(|path| inside("remove.trash", path))
+                    .collect::<Result<Vec<_>, _>>()?,
+            )),
+            lines,
+        ),
         Some(_) => return Err("[remove] needs exactly one of uninstaller or a non-empty trash list".into()),
     };
+    if let Some(line) = lines
+        .iter()
+        .find(|line| line.trim().is_empty() || line.contains('\n') || line.trim() != line.as_str())
+    {
+        return Err(format!(
+            "remove.lines holds {line:?}: each must be one line, not empty, without spaces around it"
+        ));
+    }
     let update = match file.update {
         None => None,
         Some(section) => Some(Updating {
@@ -365,6 +397,7 @@ fn parse(key: &'static str, text: &str) -> Result<Recipe, String> {
         marker: inside("detect.marker", &file.detect.marker)?,
         marker_root,
         removal,
+        lines,
         update,
     })
 }
@@ -488,6 +521,14 @@ mod tests {
                 "unknown field",
             ),
             (&format!("title = \"x\"\n{detect}[remove]\ntrash = []\n"), "exactly one"),
+            (
+                &format!("title = \"x\"\n{detect}[remove]\ntrash = [\".\"]\nlines = [\"export A=1\\nrm -rf ~\"]\n"),
+                "remove.lines",
+            ),
+            (
+                &format!("title = \"x\"\n{detect}[remove]\ntrash = [\".\"]\nlines = [\"  \"]\n"),
+                "remove.lines",
+            ),
             (
                 &format!(
                     "title = \"x\"\n{detect}[remove]\nuninstaller = {{ program = \"bin/tool\", from = \"marker-root\" }}\n"
