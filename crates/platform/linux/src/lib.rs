@@ -207,6 +207,16 @@ impl Platform for LinuxPlatform {
         environment::startup_files(host)
     }
 
+    /// `ENV_PATH` in `/etc/login.defs`, else `login`'s own (D64).
+    fn login_path(&self, host: &Host) -> Vec<PathBuf> {
+        environment::login_path(host)
+    }
+
+    /// The user's systemd service manager's environment (`systemctl --user show-environment`, D62).
+    fn menu_environment(&self, host: &Host) -> Option<Result<Vec<(String, String)>, SourceError>> {
+        environment::menu_environment(host)
+    }
+
     /// The formats every source declares, other distributions' native ones included (D45).
     fn recognise_file(&self, host: &Host, path: &Path) -> Result<Option<Recognised>, SourceError> {
         formats::recognise(&self.formats, host, path)

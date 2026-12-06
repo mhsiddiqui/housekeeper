@@ -4,6 +4,7 @@ mod env;
 mod filter;
 mod history;
 mod inspect;
+mod path;
 mod show;
 mod table;
 mod updates;
@@ -11,16 +12,16 @@ mod who;
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
-    Availability, Cancel, Details, Event, Host, Housekeeper, Inspection, InstallAfter, Leftover, Leftovers, Lookup,
-    MEASURE_BUDGET, NotesLookup, Package, Recorded, RemovalPlan, Selection, SourceInfo, SourceStatus, UpdateChoice,
-    UpdateSource,
+    Availability, Cancel, Details, ENVIRONMENT_SCHEMA, Event, Host, Housekeeper, Inspection, InstallAfter, Leftover,
+    Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reader, Recorded, RemovalPlan, Selection, SessionFolder,
+    ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
 };
 use serde::Serialize;
 
@@ -238,6 +239,56 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Each shell's `PATH` worked out from its startup files in the order it reads them (the line that adds each
+    /// folder, and the lines that may change it in ways only running them would tell), beside the running one: which
+    /// line adds each folder, folders listed twice (only the first counts), missing ones, and ones no startup file
+    /// adds. Shows the shell this session runs in unless `--shell` names another. Reads the files, never runs them.
+    /// Exits 0, or 2 when the shell named is not read here.
+    Path {
+        /// The shell to work out: a login one (`bash-login`, `zsh-login`, `sh`), one in a terminal (`bash`, `zsh`),
+        /// `fish`, or `menu` for the apps started from the menu.
+        #[arg(long, value_enum, value_name = "SHELL")]
+        shell: Option<ShellArg>,
+        /// Print JSON instead of tables: every shell's `PATH` and the running ones.
+        #[arg(long)]
+        json: bool,
+    },
+    /// What runs for a command: its aliases in your shells' startup files, the program on the `PATH` that runs, the
+    /// copies hidden behind it, and who installed each. Exits 0 when an alias or a program has that name, 2 when
+    /// none does.
+    Which {
+        #[arg(value_name = "COMMAND")]
+        command: String,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// A shell `housekeeper path --shell` names.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ShellArg {
+    BashLogin,
+    Bash,
+    ZshLogin,
+    Zsh,
+    Sh,
+    Fish,
+    Menu,
+}
+
+impl ShellArg {
+    fn reader(self) -> Reader {
+        match self {
+            Self::BashLogin => Reader::BashLogin,
+            Self::Bash => Reader::BashInteractive,
+            Self::ZshLogin => Reader::ZshLogin,
+            Self::Zsh => Reader::ZshInteractive,
+            Self::Sh => Reader::ShLogin,
+            Self::Fish => Reader::Fish,
+            Self::Menu => Reader::Menu,
+        }
+    }
 }
 
 /// What `hold` and `unhold` take.
@@ -339,6 +390,8 @@ fn main() -> Result<ExitCode> {
             &mut out,
         ),
         Command::Env { name, json } => env(&housekeeper, name.as_deref(), json, &home, &mut out),
+        Command::Path { shell, json } => path(&housekeeper, shell, json, &home, &mut out),
+        Command::Which { command, json } => which(&housekeeper, &command, json, &home, &mut out),
     };
     match result {
         // The reader went away (`housekeeper list | head`): not an error.
@@ -485,22 +538,42 @@ fn history(housekeeper: &Housekeeper, json: bool, out: &mut impl Write) -> Resul
     }
 }
 
-/// What the startup files set, all of it or what sets `name`. Exit codes as `env` documents.
+/// What the startup files set, all of it or what sets `name`, with what the running session has. Exit codes as `env`
+/// documents.
 fn env(
     housekeeper: &Housekeeper,
     name: Option<&str>,
     json: bool,
-    home: &std::path::Path,
+    home: &Path,
     out: &mut impl Write,
 ) -> Result<ExitCode> {
     let mut environment = housekeeper.environment();
     if let Some(name) = name {
         environment.settings.retain(|setting| env::sets(setting, name));
+        if name != "PATH" {
+            environment.paths.clear();
+        }
+        if let Some(session) = &mut environment.session {
+            session.here.retain(|var| var.name == name);
+            if let Some(menu) = &mut session.menu {
+                menu.retain(|var| var.name == name);
+            }
+            if name != "PATH" {
+                session.path.clear();
+                session.menu_path = None;
+            }
+        }
     }
     if json {
         serde_json::to_writer_pretty(&mut *out, &environment)?;
         writeln!(out)?;
-    } else if !environment.settings.is_empty() || name.is_none() {
+    } else if let Some(name) = name {
+        if !environment.settings.is_empty() {
+            env::render(&environment, home, out)?;
+            writeln!(out)?;
+        }
+        env::render_session_value(&environment, name, out)?;
+    } else {
         env::render(&environment, home, out)?;
     }
     let mut err = io::stderr().lock();
@@ -514,6 +587,112 @@ fn env(
         }
         _ => ExitCode::SUCCESS,
     })
+}
+
+/// A shell's `PATH` worked out from its files beside the running one. Exit codes as `path` documents.
+fn path(
+    housekeeper: &Housekeeper,
+    shell: Option<ShellArg>,
+    json: bool,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let environment = housekeeper.environment();
+    let mut err = io::stderr().lock();
+    for warning in &environment.warnings {
+        writeln!(err, "warning: {warning}")?;
+    }
+    let chosen = match shell {
+        Some(shell) => environment.paths.iter().find(|path| path.reader == shell.reader()),
+        None => this_shell(&environment),
+    };
+    let Some(chosen) = chosen else {
+        let name = shell.map_or("this session's shell", |shell| path::reader_name(shell.reader()));
+        writeln!(
+            err,
+            "housekeeper: the startup files of {name} are not read here (is it installed?)"
+        )?;
+        return Ok(ExitCode::from(2));
+    };
+    if json {
+        /// What `path --json` prints.
+        #[derive(Serialize)]
+        struct PathJson<'a> {
+            schema: u32,
+            paths: &'a [ShellPath],
+            session: Option<&'a [SessionFolder]>,
+            menu: Option<&'a [SessionFolder]>,
+            warnings: &'a [String],
+        }
+        let session = environment.session.as_ref();
+        serde_json::to_writer_pretty(
+            &mut *out,
+            &PathJson {
+                schema: ENVIRONMENT_SCHEMA,
+                // With `--shell`, only that one.
+                paths: if shell.is_some() {
+                    std::slice::from_ref(chosen)
+                } else {
+                    &environment.paths
+                },
+                session: session.map(|session| session.path.as_slice()),
+                menu: session.and_then(|session| session.menu_path.as_deref()),
+                warnings: &environment.warnings,
+            },
+        )?;
+        writeln!(out)?;
+    } else {
+        path::render_path(&environment, chosen, home, out)?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The worked-out `PATH` of the shell this session runs (from `$SHELL`), in a terminal; else the first shell read.
+fn this_shell(environment: &housekeeper_core::Environment) -> Option<&ShellPath> {
+    let shell = environment
+        .session
+        .as_ref()
+        .and_then(|session| session.here.iter().find(|var| var.name == "SHELL"))
+        .and_then(|var| var.value.as_deref())
+        .and_then(|value| value.rsplit('/').next())
+        .unwrap_or_default();
+    let preferred = match shell {
+        "zsh" => Reader::ZshInteractive,
+        "fish" => Reader::Fish,
+        "sh" | "dash" => Reader::ShLogin,
+        _ => Reader::BashInteractive,
+    };
+    environment
+        .paths
+        .iter()
+        .find(|path| path.reader == preferred)
+        .or_else(|| environment.paths.first())
+}
+
+/// What runs for `command`. Exit codes as `which` documents.
+fn which(housekeeper: &Housekeeper, command: &str, json: bool, home: &Path, out: &mut impl Write) -> Result<ExitCode> {
+    // Relative paths (`./tool`) are relative to where the command runs; core wants absolute ones.
+    let command = if command.contains('/') && !command.starts_with('/') {
+        std::env::current_dir()?.join(command).to_string_lossy().into_owned()
+    } else {
+        command.to_string()
+    };
+    let which = housekeeper.which(&command);
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &which)?;
+        writeln!(out)?;
+    } else {
+        path::render_which(&which, home, out)?;
+    }
+    let mut err = io::stderr().lock();
+    for warning in &which.programs.warnings {
+        writeln!(err, "warning: {warning}")?;
+    }
+    if which.aliases.is_empty() && which.programs.found.is_empty() {
+        writeln!(err, "housekeeper: no alias or command named `{command}`")?;
+        return Ok(ExitCode::from(2));
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Write) -> Result<()> {

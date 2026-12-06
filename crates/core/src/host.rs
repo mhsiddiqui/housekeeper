@@ -92,6 +92,11 @@ impl Host {
             .filter(|value| !value.is_empty())
     }
 
+    /// Every environment variable this host was given, in no order.
+    pub fn vars(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.vars.iter().map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     /// A directory from an environment variable if set to an absolute path, otherwise `home/fallback`.
     pub fn dir_from_var(&self, var: &str, fallback: &str) -> PathBuf {
         match self.var(var) {

@@ -99,7 +99,9 @@ housekeeper list --duplicates                  # apps installed more than once, 
 housekeeper list --json                        # the whole scan as JSON
 housekeeper who vim                            # which source and package a command or file comes from
 housekeeper env                                # every variable, PATH change and alias your shells and apps get, and where
-housekeeper env JAVA_HOME                      # only what sets this one (`PATH`: every change to PATH)
+housekeeper env JAVA_HOME                      # only what sets this one, and what this session and menu apps have
+housekeeper path                               # this session's PATH beside the one its shell's files work out
+housekeeper which python3                      # its aliases, the program that runs, the copies behind it, who installed each
 housekeeper show code                          # everything about one item: files, what needs it, how it is removed
 housekeeper remove --dry-run code              # how it would be removed and what it would leave behind; changes nothing
 housekeeper remove code                        # remove it that way, after asking (root steps ask for a password)
@@ -467,14 +469,41 @@ CHANGE                     FOR               SET IN                             
 ~/.cargo/bin at the front  bash, sh (login)  ~/.cargo/env:9 (from ~/.profile:27)  conditional  rustup
 ~/.bun/bin at the front    bash              ~/.bashrc:207 (from ~/.profile:15)                Bun
 /snap/bin at the end       menu apps         /usr/lib/environment.d/990-snapd.conf:1
+
+This session's PATH, folder by folder: `housekeeper path`.
 ```
 
 The files are read, never run. A value that only running the line would tell (`$(…)`, a variable no file sets) is
 shown as written and marked `computed`; a line inside `if`, `case`, a loop or a function, or after `&&`, is marked
 `conditional`; `eval "$(tool init)"` and the like are listed under the commands that may set more. Values of variables
 whose names look like secrets (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) are never shown, nor are the lines
-that set them, in the tables or in `--json`. `housekeeper env NAME` shows only what sets that variable or alias, and
-exits with 2 when nothing does.
+that set them, in the tables or in `--json`. `housekeeper env NAME` shows only what sets that variable or alias, then
+its value in this session and for the apps started from the menu (as their session manager gives it), and exits with
+2 when no file sets it. Without a name, it ends with the variables this session and the menu apps have that no
+startup file read sets (the terminal, the login or a program set them).
+
+`housekeeper path` shows the `PATH` of this session, folder by folder, with the line that adds each, beside the
+`PATH` its shell works out from its startup files in order (a terminal's shell starts from what the menu apps get). It
+notes a folder listed again (only the first counts, compared by real path, so `/bin` after `/usr/bin` is the same),
+one that does not exist, one no line read adds, and one the files add that this session lacks; then the lines that
+may change it in ways only running them would tell (`eval "$(pyenv init -)"`, a function that changes `PATH` when
+called). `--shell bash-login|bash|zsh-login|zsh|sh|fish|menu` picks another shell, or the apps started from the menu.
+
+```text
+$ housekeeper path
+PATH of this session (the terminal Housekeeper runs in)
+#   FOLDER          SET IN              NOTE                           ADDED BY
+1   ~/.bun/bin      ~/.bashrc:207                                      Bun
+2   ~/.local/bin    ~/.bashrc:228
+3   ~/.pyenv/shims                      added by no line read
+4   ~/.local/bin    ~/.bashrc:228       same folder as #2: never used
+5   /usr/local/bin  /etc/environment:1
+…
+```
+
+`housekeeper which NAME` says what runs for a command: its aliases in your shells' startup files, then the program on
+the `PATH` that runs, the copies behind it, and who installed each, as `housekeeper who` says. It exits with 2 when no
+alias and no program has that name.
 
 ### What is this file?
 `housekeeper inspect` takes a file you downloaded and says what it is, what is inside, whether it is made for this
@@ -571,9 +600,9 @@ which keeps the groups it shows and their installs.
   `/opt` and `/usr/local/bin` it owns; those entries are left out rather than listed twice.
 
 ## Privacy and safety
-- **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `env`, `history` and `remove --dry-run` only
-  read the system: package databases, metadata files, startup files and the package managers' query commands, each
-  with a timeout.
+- **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `env`, `path`, `which`, `history` and
+  `remove --dry-run` only read the system: package databases, metadata files, startup files and the package managers'
+  and session manager's query commands, each with a timeout.
   `housekeeper remove`, `install`, `update`, `hold` and `unhold` are the commands that change the system, and in the
   desktop app also a new icon for an app. They show the plan first, ask (unless `--yes`), check the plan again just
   before acting, and run the steps the way the item's installer (or the file's format) intends.
@@ -654,9 +683,9 @@ listed), removing safely (`housekeeper remove`: a root helper started through po
 for busy package managers, leftovers moved to the Trash, a history), installing downloaded files (`housekeeper
 inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
 and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); updates and holds, from
-the command line and the desktop app; and every variable, PATH change and alias the startup files set (`housekeeper
-env`). Next: the rest of the environment (each shell's PATH, changes, suggested fixes), discovery, cleanup, and a
-tracked terminal for install scripts.
+the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
+shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`). Next: the rest of the environment
+(changes, suggested fixes), discovery, cleanup, and a tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

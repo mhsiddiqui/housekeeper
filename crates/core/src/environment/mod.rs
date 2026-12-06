@@ -5,10 +5,14 @@
 //! The files are read, never run. A line whose value only running it would tell (`$(…)`, a variable no file sets) is
 //! listed as written and marked computed; one that runs only under a condition is marked conditional. A file another
 //! loads by a name the files tell (`. "$HOME/.cargo/env"`) is read in its place. Values of variables that look like
-//! secrets are never shown (D65).
+//! secrets are never shown (D65). Each shell's `PATH` is worked out from the changes in the order it meets them, and
+//! the running session's environment is read beside it (D64).
 
 mod keyvalue;
+mod path;
 mod script;
+
+pub use path::{PathFolder, Session, SessionFolder, SessionVariable, ShellPath, Uncertain, Uncertainty};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -17,11 +21,13 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 
 use crate::host::Host;
-use crate::inventory::{Housekeeper, Selection, SourceStatus};
+use crate::inventory::{Housekeeper, Scan, Selection, SourceStatus};
 use crate::leftovers::{mentions, own_folder, written_forms};
 use crate::model::Package;
 use crate::platform::Platform;
+use crate::who::Who;
 
+use path::PathEvent;
 use script::{Action, Dialect, Parsed, Piece, Word};
 
 /// Version of the JSON document `housekeeper env --json` prints.
@@ -188,8 +194,24 @@ pub struct Environment {
     /// In the order the readers meet them.
     pub settings: Vec<Setting>,
     pub files: Vec<ReadFile>,
+    /// Each reader's `PATH`, worked out from the files (D64).
+    pub paths: Vec<ShellPath>,
+    /// What the running session has, beside it; `None` when only the files were read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<Session>,
     /// Files that could not be read, and sources that could not be read to name who added what.
     pub warnings: Vec<String>,
+}
+
+/// What runs for a command name: the aliases of that name, and every program of that name on the `PATH`, with who
+/// installed it (D64).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Which {
+    pub command: String,
+    /// Aliases (and fish abbreviations) of that name: a shell that has one runs it instead of a program.
+    pub aliases: Vec<Setting>,
+    /// Every program of that name on Housekeeper's own `PATH`, the one that runs first, and who installed each.
+    pub programs: Who,
 }
 
 /// A folder a tool keeps itself in (a recipe's install folder, `~/.rustup`, and the folder its programs go,
@@ -210,16 +232,12 @@ pub fn is_secret(name: &str) -> bool {
 
 impl Housekeeper {
     /// Every variable, `PATH` change and alias the platform's startup files set (D62), with where, who reads it, and
-    /// the installed item or known tool that added it. Reads the files and, to name who added what, every source;
-    /// runs nothing.
+    /// the installed item or known tool that added it; each reader's `PATH` worked out from them, and the running
+    /// session's environment beside it (D64). Reads the files, every source (to name who added what) and what the
+    /// session manager says the menu apps get; runs nothing else.
     pub fn environment(&self) -> Environment {
         let scan = self.read(&Selection::All, false, |_, _| {});
-        let mut environment = read(&self.host, &self.platform.environment_files(&self.host));
-        let owners = owners(self.platform.as_ref(), &self.host, &scan.packages);
-        let home = self.host.home();
-        for setting in &mut environment.settings {
-            setting.added_by = added_by(setting, &owners, home);
-        }
+        let mut environment = self.environment_from(&scan);
         for report in &scan.sources {
             if let SourceStatus::Failed { error } = &report.status {
                 environment.warnings.push(format!(
@@ -228,12 +246,54 @@ impl Housekeeper {
                 ));
             }
         }
+        environment.session = Some(path::session(
+            &self.host,
+            self.platform.menu_environment(&self.host),
+            &environment.settings,
+            &environment.paths,
+            &mut environment.warnings,
+        ));
+        environment
+    }
+
+    /// What runs for `command` (D64): its aliases in the startup files, and every program of that name on
+    /// Housekeeper's own `PATH` with who installed it ([`who`](Self::who)). Reads every source once for both.
+    pub fn which(&self, command: &str) -> Which {
+        let scan = self.read(&Selection::All, false, |_, _| {});
+        let environment = self.environment_from(&scan);
+        let aliases = environment
+            .settings
+            .into_iter()
+            .filter(|setting| matches!(&setting.sets, Sets::Alias { name, .. } if name == command))
+            .collect();
+        let mut programs = self.who_reading(command, Some(&scan));
+        programs.warnings.extend(environment.warnings);
+        Which {
+            command: command.to_string(),
+            aliases,
+            programs,
+        }
+    }
+
+    /// What the files set, who added it, and each reader's `PATH`; sources already read into `scan`.
+    fn environment_from(&self, scan: &Scan) -> Environment {
+        let mut environment = read(
+            &self.host,
+            &self.platform.login_path(&self.host),
+            &self.platform.environment_files(&self.host),
+        );
+        let owners = owners(self.platform.as_ref(), &self.host, &scan.packages);
+        let home = self.host.home();
+        for setting in &mut environment.settings {
+            setting.added_by = added_by(setting, &owners, home);
+        }
         environment
     }
 }
 
-/// Reads each reader's startup files, in order, as `host` holds them.
-pub(crate) fn read(host: &Host, readers: &[StartupFiles]) -> Environment {
+/// Reads each reader's startup files, in order, as `host` holds them, and works out each reader's `PATH` from `login`,
+/// the one a login starts with.
+pub(crate) fn read(host: &Host, login: &[PathBuf], readers: &[StartupFiles]) -> Environment {
     let mut walker = Walker {
         host,
         home: host.home().to_string_lossy().into_owned(),
@@ -243,6 +303,7 @@ pub(crate) fn read(host: &Host, readers: &[StartupFiles]) -> Environment {
         files: Vec::new(),
         warnings: Vec::new(),
     };
+    let mut visits = Vec::new();
     for startup in readers {
         let mut visit = Visit {
             reader: startup.reader,
@@ -250,10 +311,12 @@ pub(crate) fn read(host: &Host, readers: &[StartupFiles]) -> Environment {
             exported: HashSet::new(),
             allexport: false,
             read: HashSet::new(),
+            path: Vec::new(),
         };
         for file in &startup.files {
             walker.file(&mut visit, &file.path, file.syntax, &Route::default(), 0);
         }
+        visits.push((visit.reader, visit.path));
     }
     for setting in &mut walker.settings {
         setting.seen_by.sort();
@@ -265,6 +328,8 @@ pub(crate) fn read(host: &Host, readers: &[StartupFiles]) -> Environment {
         schema: ENVIRONMENT_SCHEMA,
         settings: walker.settings,
         files: walker.files,
+        paths: path::work_out(host, login, visits),
+        session: None,
         warnings: walker.warnings,
     }
 }
@@ -292,6 +357,8 @@ struct Visit {
     allexport: bool,
     /// Files this reader read already (real paths): a file loaded twice, or loading itself, is read once.
     read: HashSet<PathBuf>,
+    /// What its lines do to `PATH`, in order.
+    path: Vec<PathEvent>,
 }
 
 struct Walker<'a> {
@@ -384,7 +451,7 @@ impl Walker<'_> {
                         || self.host.var(name).is_some();
                     if name == "PATH" {
                         let sets = resolved.as_deref().and_then(path_change);
-                        self.record(visit.reader, found.clone(), sets);
+                        self.change_path(visit, found.clone(), sets, statement.in_function);
                     } else {
                         if exported {
                             let secret = is_secret(name);
@@ -419,7 +486,7 @@ impl Walker<'_> {
                         after: if *append { folders } else { Vec::new() },
                         replaces: false,
                     });
-                    self.record(visit.reader, found, sets);
+                    self.change_path(visit, found, sets, statement.in_function);
                 }
                 Action::Alias { name, value } => {
                     let sets = Sets::Alias {
@@ -440,24 +507,40 @@ impl Walker<'_> {
                             self.file(visit, Path::new(&target), syntax, &route, depth + 1);
                         }
                     }
-                    _ => self.record_as(visit.reader, found, Sets::Command, true),
+                    _ => self.command(visit, found),
                 },
                 Action::AllExport(on) if !statement.in_function => visit.allexport = *on,
                 Action::AllExport(_) => {}
-                Action::Unknown => self.record_as(visit.reader, found, Sets::Command, true),
+                Action::Unknown => self.command(visit, found),
             }
         }
     }
 
-    /// A `PATH` change, or a computed one (`None`).
-    fn record(&mut self, reader: Reader, found: Found, sets: Option<Sets>) {
+    /// A `PATH` change, or a computed one (`None`): recorded, and applied to the `PATH` the reader works out unless it
+    /// is in a function, which only a call would run.
+    fn change_path(&mut self, visit: &mut Visit, found: Found, sets: Option<Sets>, in_function: bool) {
+        visit.path.push(PathEvent::of(
+            sets.as_ref(),
+            &found.location,
+            found.conditional,
+            in_function,
+        ));
         let computed = sets.is_none();
         let sets = sets.unwrap_or(Sets::Path {
             before: Vec::new(),
             after: Vec::new(),
             replaces: false,
         });
-        self.record_as(reader, found, sets, computed);
+        self.record_as(visit.reader, found, sets, computed);
+    }
+
+    /// A command only running would explain, which may change `PATH` too.
+    fn command(&mut self, visit: &mut Visit, found: Found) {
+        visit.path.push(PathEvent::Uncertain(Uncertain {
+            location: found.location.clone(),
+            why: Uncertainty::Command,
+        }));
+        self.record_as(visit.reader, found, Sets::Command, true);
     }
 
     fn record_as(&mut self, reader: Reader, found: Found, sets: Sets, computed: bool) {
@@ -724,6 +807,7 @@ mod tests {
         let host = fixture.host(FakeRunner::new());
         let environment = read(
             &host,
+            &[],
             &[
                 files(Reader::BashLogin, &[(home(".profile").as_str(), Syntax::Sh)]),
                 files(Reader::BashInteractive, &[(home(".bashrc").as_str(), Syntax::Sh)]),
@@ -807,6 +891,7 @@ mod tests {
         let host = fixture.host(FakeRunner::new());
         let environment = read(
             &host,
+            &[],
             &[files(
                 Reader::BashInteractive,
                 &[(home(".bashrc").as_str(), Syntax::Sh)],
@@ -863,6 +948,7 @@ mod tests {
         let host = fixture.host(FakeRunner::new());
         let environment = read(
             &host,
+            &[],
             &[files(
                 Reader::Menu,
                 &[
@@ -973,5 +1059,144 @@ mod tests {
             ],
             "NVM_DIR and nvm.sh's line name ~/.nvm; ~/.cargo/env is rustup's (not installed); ~/.local/bin is shared"
         );
+    }
+
+    #[test]
+    fn each_shells_path_follows_its_files_in_order_and_terminals_start_from_the_menu_apps() {
+        let fixture = Fixture::new();
+        fixture
+            .dir("/usr/bin")
+            .dir("/bin")
+            .dir(&home("bin"))
+            .file("/etc/environment", "PATH=\"/usr/local/bin:/usr/bin:/bin\"\n")
+            .file("/etc/environment.d/50-opt.conf", "PATH=$PATH:/opt/menu/bin\n")
+            .file(&home(".profile"), "PATH=\"$HOME/bin:$PATH\"\n. \"$HOME/.cargo/env\"\n")
+            .file(
+                &home(".cargo/env"),
+                "case \":$PATH:\" in *:\"$HOME/.cargo/bin\":*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac\n",
+            )
+            .file(
+                &home(".bashrc"),
+                "export PATH=$PATH:/usr/bin\neval \"$(pyenv init -)\"\nuse_node() { export PATH=/node/bin:$PATH; }\n",
+            );
+        let host = fixture.host(FakeRunner::new());
+        let environment = read(
+            &host,
+            &[PathBuf::from("/usr/bin")],
+            &[
+                files(
+                    Reader::BashLogin,
+                    &[
+                        ("/etc/environment", Syntax::Assignments),
+                        (home(".profile").as_str(), Syntax::Sh),
+                    ],
+                ),
+                files(Reader::BashInteractive, &[(home(".bashrc").as_str(), Syntax::Sh)]),
+                files(
+                    Reader::Menu,
+                    &[
+                        ("/etc/environment", Syntax::Assignments),
+                        ("/etc/environment.d/50-opt.conf", Syntax::ExpandedAssignments),
+                    ],
+                ),
+            ],
+        );
+        let path = |reader: Reader| {
+            let path = environment.paths.iter().find(|p| p.reader == reader).unwrap();
+            let folders: Vec<String> = path
+                .folders
+                .iter()
+                .map(|f| {
+                    let from = f
+                        .from
+                        .as_ref()
+                        .map_or("start".to_string(), |at| format!("{}:{}", at.file.display(), at.line));
+                    let flags = [(f.conditional, " if"), (!f.exists, " missing")]
+                        .iter()
+                        .filter(|(on, _)| *on)
+                        .map(|(_, word)| *word)
+                        .collect::<String>();
+                    let again = f.same_as.map(|first| format!(" again #{first}")).unwrap_or_default();
+                    format!("{} {from}{flags}{again}", f.folder.display())
+                })
+                .collect();
+            let uncertain: Vec<(usize, Uncertainty)> =
+                path.uncertain.iter().map(|u| (u.location.line, u.why)).collect();
+            (folders, uncertain)
+        };
+        assert_eq!(
+            path(Reader::BashLogin),
+            (
+                vec![
+                    format!("{HOME}/.cargo/bin {HOME}/.cargo/env:1 if missing"),
+                    format!("{HOME}/bin {HOME}/.profile:1"),
+                    "/usr/local/bin /etc/environment:1 missing".to_string(),
+                    "/usr/bin /etc/environment:1".to_string(),
+                    "/bin /etc/environment:1".to_string(),
+                ],
+                vec![]
+            )
+        );
+        assert_eq!(
+            path(Reader::BashInteractive),
+            (
+                vec![
+                    "/usr/local/bin /etc/environment:1 missing".to_string(),
+                    "/usr/bin /etc/environment:1".to_string(),
+                    "/bin /etc/environment:1".to_string(),
+                    "/opt/menu/bin /etc/environment.d/50-opt.conf:1 missing".to_string(),
+                    format!("/usr/bin {HOME}/.bashrc:1 again #1"),
+                ],
+                vec![(2, Uncertainty::Command), (3, Uncertainty::Function)]
+            ),
+            "a terminal starts from what the menu apps get; eval and the function may change it more"
+        );
+    }
+
+    #[test]
+    fn which_names_the_alias_and_every_program_with_who_installed_it() {
+        let fixture = Fixture::new();
+        fixture
+            .executable("/usr/bin/ls", "")
+            .file(&home(".bashrc"), "alias ls='ls --color=auto'\nalias ll='ls -l'\n");
+        let hk = housekeeper_reading(
+            &fixture,
+            vec![Stub {
+                id: "dpkg",
+                packages: vec![package("dpkg", "coreutils", None, &[])],
+                files: vec![("/usr/bin/ls", "coreutils")],
+                ..Stub::default()
+            }],
+            vec![files(
+                Reader::BashInteractive,
+                &[(home(".bashrc").as_str(), Syntax::Sh)],
+            )],
+        );
+        let which = hk.which("ls");
+        let aliases: Vec<&Sets> = which.aliases.iter().map(|s| &s.sets).collect();
+        assert_eq!(
+            aliases,
+            [&Sets::Alias {
+                name: "ls".into(),
+                value: "ls --color=auto".into()
+            }]
+        );
+        let found: Vec<(PathBuf, Option<String>)> = which
+            .programs
+            .found
+            .iter()
+            .map(|f| {
+                (
+                    f.path.clone(),
+                    f.owner
+                        .as_ref()
+                        .and_then(|o| o.package.as_ref())
+                        .map(|p| p.name.clone()),
+                )
+            })
+            .collect();
+        assert_eq!(found, [(PathBuf::from("/usr/bin/ls"), Some("coreutils".to_string()))]);
+        let nothing = hk.which("no-such-command");
+        assert!(nothing.aliases.is_empty() && nothing.programs.found.is_empty());
     }
 }

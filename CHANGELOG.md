@@ -12,7 +12,14 @@ the project uses [Semantic Versioning](https://semver.org/).
   Bun…). The files are read, never run: what only running a line would tell is shown as written, marked computed,
   and a line that runs only under a condition is marked conditional. Values of variables whose names look like
   secrets (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) are never shown. `housekeeper env NAME` shows what
-  sets one variable or alias (`PATH`: every change to `PATH`); `--json` prints it all.
+  sets one variable or alias (`PATH`: every change to `PATH`) and its value in this session and for the apps started
+  from the menu; without a name it ends with the variables they have that no startup file sets. `--json` prints it all.
+- `housekeeper path` shows this session's `PATH` folder by folder, with the line that adds each, beside the `PATH` its
+  shell works out from its startup files: folders listed twice (only the first counts), missing ones, ones no line
+  adds, and the lines (`eval "$(pyenv init -)"`, functions) that may change it in ways only running them would tell.
+  `--shell` picks a login shell, another shell, or the apps started from the menu.
+- `housekeeper which <command>` shows what runs for a command: its aliases, the program on the `PATH` that runs, the
+  copies hidden behind it, and who installed each.
 
 ### Changed
 - The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and
