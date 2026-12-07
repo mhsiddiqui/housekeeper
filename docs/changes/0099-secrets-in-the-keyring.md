@@ -3,7 +3,8 @@
 - **Date:** 2026-12-07
 - **Branch / PR:** `feat/env-secrets`, #89
 - **Plan chunks:** 8.7 (see [plan](../planning/plan.md)), which ends Phase 8
-- **Commits:** `048d748`, and this commit list
+- **Commits:** `048d748`, `6838402` (the package test's secret check, which first assumed `secret-tool` was
+  installed), and the commit lists
 
 ## What changed
 - **Setting a secret** (a variable whose name ends in `_KEY` or holds `TOKEN`, `SECRET` or `PASSWORD`) no longer
