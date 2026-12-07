@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07
 - **Branch / PR:** `chore/release-0.6.1`, #93
 - **Plan chunks:** none (the fixes of [0102](0102-desktop-ui-fixes.md))
-- **Commits:** the commit list
+- **Commits:** `cccf52f`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.6.1"` in the root `Cargo.toml` (under `[workspace.package]`) and in
