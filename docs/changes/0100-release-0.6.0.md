@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07
 - **Branch / PR:** `chore/release-0.6.0`, #90
 - **Plan chunks:** Phase 8 (8.1–8.7), see [plan](../planning/plan.md)
-- **Commits:** filled in by the commit list
+- **Commits:** `3aa386e`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.6.0"` in the root `Cargo.toml` (under `[workspace.package]`) and in
