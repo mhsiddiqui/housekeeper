@@ -82,7 +82,9 @@ export function Activity(props: Props) {
       )}
       {tasks.length === 0 ? (
         <div className="list">
-          <div className="empty">Nothing yet. Removals, installs, updates and holds you start appear here.</div>
+          <div className="empty">
+            Nothing yet. Removals, installs, updates, holds and changes to the environment you start appear here.
+          </div>
         </div>
       ) : (
         <div className="list" role="list" aria-label="Changes">

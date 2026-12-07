@@ -9,6 +9,7 @@ import {
   newestEntriesFirst,
   removalsToAllow,
   taskStateText,
+  undoStates,
 } from "./changes";
 import type { HistoryEntry, Leftover, Step, Task, TaskState } from "./types";
 
@@ -173,18 +174,41 @@ describe("activity", () => {
 });
 
 describe("history", () => {
-  const entry = (title: string, at: number): HistoryEntry => ({
+  const entry = (title: string, at: number, extra: Partial<HistoryEntry> = {}): HistoryEntry => ({
     at,
     change: "install",
     item: `dpkg:${title}`,
     title,
     steps: [],
     outcome: "done",
+    ...extra,
   });
 
-  it("lists the newest first, and the later of two at the same second first", () => {
+  it("lists the newest first, and the later of two at the same second first, each with its number", () => {
     const entries = [entry("a", 100), entry("b", 300), entry("c", 200), entry("d", 300)];
-    expect(newestEntriesFirst(entries).map((e) => e.title)).toEqual(["d", "b", "c", "a"]);
+    expect(newestEntriesFirst(entries).map(({ entry, number }) => `${entry.title}${number}`)).toEqual([
+      "d4",
+      "b2",
+      "c3",
+      "a1",
+    ]);
+  });
+
+  it("offers undoing a change to the environment until an undo of it went through", () => {
+    const steps: HistoryEntry["steps"] = [
+      {
+        step: { by: "user", action: { kind: "append-text", path: "/home/ana/.bashrc", text: "x" } },
+        outcome: { state: "done" },
+        backup: { file: "/home/ana/.bashrc", copy: "/home/ana/.local/state/housekeeper/backups/1-.bashrc" },
+      },
+    ];
+    const changed = entry("set EDITOR to nvim", 10, { change: "environment", item: "variable:EDITOR", steps });
+    const failedUndo = { ...changed, at: 20, change: "undo" as const, undoes: 10, outcome: "failed" as const };
+    const removal = entry("app", 30, { change: "remove" });
+    expect(undoStates([changed, failedUndo, removal])).toEqual(["undoable", "undoable", null]);
+    const undo = { ...changed, at: 40, change: "undo" as const, undoes: 10 };
+    expect(undoStates([changed, undo])).toEqual(["undone", "undoable"]);
+    expect(undoStates([{ ...changed, steps: [] }])).toEqual([null]);
   });
 });
 

@@ -40,6 +40,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   global `LD_LIBRARY_PATH`, folders on `PATH` again or missing, and aliases that hide a program or run `fgrep` or
   `egrep`. `housekeeper env fix ID` shows the fix's plan, asks, and makes it with a copy of every file, so
   `housekeeper undo` takes it back.
+- The desktop app has an Environment view: every variable and alias with where it is set, which shells or apps read
+  it and who added it; each shell's `PATH` in order with the folders that are missing, repeated or not given to the
+  running apps yet; what runs for a command; and the suggested fixes. Setting a variable or an alias, putting a folder
+  on `PATH`, moving it to the front or the end, taking one out and each fix show the lines they would change before
+  they run in Activity, and History offers undoing each change to the environment.
 
 ### Changed
 - The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and

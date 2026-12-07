@@ -5,6 +5,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type {
   About,
+  EnvChange,
+  EnvChangeReview,
+  EnvironmentView,
   FileReview,
   HistoryEntry,
   HoldChangeReview,
@@ -15,8 +18,10 @@ import type {
   SourceReport,
   StoredScan,
   Task,
+  UndoChangeReview,
   UpdateCheck,
   UpdatesReview,
+  Which,
 } from "./types";
 
 /** Tauri rejects with whatever the command returned as its error, usually a string. */
@@ -143,6 +148,41 @@ export function hold(review: number): Promise<Task> {
 /** Reads the `index`th file the finished update `task` downloaded and plans installing it in place of the old copy. */
 export function inspectDownload(task: number, index: number): Promise<FileReview> {
   return invoke<FileReview>("inspect_download", { task, index });
+}
+
+/** What the startup files set, each shell's PATH, the running session's, and the suggested fixes. Slow: it scans. */
+export function environment(): Promise<EnvironmentView> {
+  return invoke<EnvironmentView>("environment");
+}
+
+/** What runs for `command`: its aliases and every program of that name on the PATH, with who installed each. */
+export function which(command: string): Promise<Which> {
+  return invoke<Which>("which", { command });
+}
+
+/** Plans a change to the startup files. */
+export function planEnvironmentChange(change: EnvChange): Promise<EnvChangeReview> {
+  return invoke<EnvChangeReview>("plan_environment_change", { change });
+}
+
+/** Plans the suggested fix `id` from the files as they are now. */
+export function planFix(id: string): Promise<EnvChangeReview> {
+  return invoke<EnvChangeReview>("plan_fix", { id });
+}
+
+/** Queues the reviewed change to the startup files. */
+export function changeEnvironment(review: number): Promise<Task> {
+  return invoke<Task>("change_environment", { review });
+}
+
+/** Plans undoing the change `number` of the history (1 the oldest). */
+export function planUndo(number: number): Promise<UndoChangeReview> {
+  return invoke<UndoChangeReview>("plan_undo", { number });
+}
+
+/** Queues the reviewed undo. */
+export function undo(review: number): Promise<Task> {
+  return invoke<Task>("undo", { review });
 }
 
 /** Housekeeper's version, this computer, its sources, the root helper and Housekeeper's own files. Quick. */

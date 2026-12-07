@@ -25,6 +25,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "plan_hold",
         "hold",
         "inspect_download",
+        "environment",
+        "which",
+        "plan_environment_change",
+        "plan_fix",
+        "change_environment",
+        "plan_undo",
+        "undo",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

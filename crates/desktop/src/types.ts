@@ -114,6 +114,8 @@ export interface About {
   root_helper: string | null;
   /** Where Housekeeper keeps its own files. */
   files: { history: string; seen: string; last_scan: string };
+  /** The user's home folder, which paths are shown from as `~`. */
+  home: string;
 }
 
 // Removing and installing (chunk 6.2). The page never sends a plan: it shows a review and carries it out by its number.
@@ -485,4 +487,184 @@ export interface HoldChangeReview {
   plan: { steps: Step[]; blockers?: string[]; cautions?: string[] };
   refusal: string | null;
   root_helper: string | null;
+}
+
+// ---------- the environment (D62–D65) ----------
+
+/** Who reads a startup file. */
+export type Reader = "bash-login" | "bash-interactive" | "zsh-login" | "zsh-interactive" | "sh-login" | "fish" | "menu";
+
+/** A line of a file (1-based). */
+export interface Location {
+  file: string;
+  line: number;
+}
+
+/** What a line sets: a variable (no value when computed or a secret), a change to PATH, an alias, or a command. */
+export type Sets =
+  | { kind: "variable"; name: string; value?: string; secret?: boolean }
+  | { kind: "path"; before: string[]; after: string[]; replaces: boolean }
+  | { kind: "alias"; name: string; value: string }
+  | { kind: "command" };
+
+/** The installed item or known tool whose folder a line names. */
+export interface AddedBy {
+  title: string;
+  /** Its `source:id`, when it is installed. */
+  item?: string;
+  folder: string;
+}
+
+/** One thing a startup file sets. */
+export type Setting = Sets & {
+  location: Location;
+  /** The line as written; none when it sets a secret. */
+  text?: string;
+  seen_by: Reader[];
+  conditional: boolean;
+  computed: boolean;
+  /** The lines that load its file. */
+  loaded_from?: Location[];
+  added_by?: AddedBy;
+};
+
+/** A folder of a worked-out PATH. */
+export interface PathFolder {
+  folder: string;
+  /** The line that puts it there; none for the PATH a login starts with. */
+  from?: Location;
+  conditional: boolean;
+  exists: boolean;
+  /** Where the same folder comes earlier (its index), so this one never counts. */
+  same_as?: number;
+}
+
+/** A line that may change PATH in a way only running it would tell. */
+export interface Uncertain {
+  location: Location;
+  why: "computed" | "function" | "command";
+}
+
+/** One shell's PATH (or the menu apps'), worked out from its startup files. */
+export interface ShellPath {
+  reader: Reader;
+  folders: PathFolder[];
+  uncertain?: Uncertain[];
+}
+
+export interface SessionVariable {
+  name: string;
+  value?: string;
+  secret?: boolean;
+  from_files: boolean;
+}
+
+export interface SessionFolder {
+  folder: string;
+  exists: boolean;
+  same_as?: number;
+  from_files: boolean;
+}
+
+/** What the running session has: the app's own environment and what the menu apps get now. */
+export interface Session {
+  here: SessionVariable[];
+  menu: SessionVariable[] | null;
+  path: SessionFolder[];
+  menu_path: SessionFolder[] | null;
+}
+
+export interface Environment {
+  settings: Setting[];
+  files: { path: string; seen_by: Reader[] }[];
+  paths: ShellPath[];
+  session?: Session;
+  warnings: string[];
+}
+
+/** Who gets an entry of Housekeeper's. */
+export type Reach = "everywhere" | "shells" | "menu";
+
+/** A change to the environment, as the user asks for it (D63). */
+export type EnvChange =
+  | { kind: "set-variable"; name: string; value: string; reach?: Reach }
+  | { kind: "unset-variable"; name: string }
+  | { kind: "set-alias"; name: string; value: string }
+  | { kind: "unset-alias"; name: string }
+  | { kind: "add-path"; folder: string; end: boolean; moves: boolean; reach?: Reach }
+  | { kind: "remove-path"; folder: string }
+  | { kind: "drop-repeats"; folder: string }
+  | { kind: "share"; name: string; alias?: boolean; reach: Reach };
+
+/** A line a change writes, replaces or takes out; `line` is none in a file Housekeeper writes whole. */
+export interface LineChange {
+  file: string;
+  line?: number;
+  old?: string;
+  new?: string;
+}
+
+/** A change to the startup files, planned for review; carried out by `change_environment` with its number. */
+export interface EnvChangeReview {
+  review: number;
+  change: EnvChange;
+  lines: LineChange[];
+  steps: Step[];
+  blockers: string[];
+  cautions: string[];
+  refusal: string | null;
+}
+
+/** What a suggested fix is for (D64). */
+export type Finding =
+  | { kind: "bash-only"; name: string; alias?: boolean }
+  | { kind: "menu-lacks"; name: string }
+  | { kind: "library-path" }
+  | { kind: "repeated"; folder: string }
+  | { kind: "missing"; folder: string; file?: boolean }
+  | { kind: "hides"; name: string; program: string; runs: string }
+  | { kind: "obsolete"; name: string; command: string };
+
+/** A finding and the change that fixes it, planned. */
+export type Suggestion = Finding & {
+  id: string;
+  lines: Location[];
+  review: { change: EnvChange; lines: LineChange[]; steps: Step[]; blockers: string[]; cautions: string[] };
+};
+
+/** The Environment view's data: what the files set, and the fixes suggested. */
+export interface EnvironmentView {
+  environment: Environment;
+  suggestions: { suggestions: Suggestion[]; warnings: string[] };
+}
+
+/** Why a source owns a file. */
+export type Evidence =
+  | { kind: "listed-file"; path: string; packages: string[] }
+  | { kind: "inside-install"; path: string; location: string }
+  | { kind: "inside-folder"; path: string; folder: string };
+
+/** One program found for a command, the symlinks it goes through, and who installed it. */
+export interface Found {
+  path: string;
+  links: string[];
+  owner: { source: SourceInfo; package: Package | null; evidence: Evidence } | null;
+}
+
+/** What runs for a command: its aliases, then every program of that name on the PATH, the first one running. */
+export interface Which {
+  command: string;
+  aliases: Setting[];
+  programs: { query: string; found: Found[]; warnings: string[] };
+}
+
+/** Undoing a change of the history, for review; carried out by `undo` with its number. */
+export interface UndoChangeReview {
+  review: number;
+  /** Its place in the history, the oldest being 1. */
+  number: number;
+  entry: HistoryEntry;
+  steps: Step[];
+  blockers: string[];
+  refusal: string | null;
 }

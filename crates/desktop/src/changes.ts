@@ -333,9 +333,37 @@ export function newestTasksFirst(tasks: Task[]): Task[] {
   return [...tasks].sort((a, b) => b.queued_at - a.queued_at || b.id - a.id);
 }
 
-/** The history, newest first; entries at the same second keep the file's order reversed (the later one first). */
-export function newestEntriesFirst(entries: HistoryEntry[]): HistoryEntry[] {
-  return [...entries].reverse().sort((a, b) => b.at - a.at);
+/** Whether a change of the history can be undone, or was undone already. */
+export type UndoState = "undoable" | "undone" | null;
+
+/**
+ * For each entry (oldest first, as the history keeps them): a change to the environment or an undo whose steps kept
+ * copies can be undone, unless a later undo that went through undid it already.
+ */
+export function undoStates(entries: HistoryEntry[]): UndoState[] {
+  return entries.map((entry, index) => {
+    if (entry.change !== "environment" && entry.change !== "undo") return null;
+    if (!entry.steps.some((record) => record.outcome.state === "done" && record.backup)) return null;
+    const undone = entries
+      .slice(index + 1)
+      .some(
+        (later) =>
+          later.change === "undo" && later.outcome === "done" && later.undoes === entry.at && later.item === entry.item,
+      );
+    return undone ? "undone" : "undoable";
+  });
+}
+
+/**
+ * The history (oldest first, as the file keeps it) newest first, each entry with its number (1 the oldest) and whether
+ * it can be undone; entries at the same second keep the file's order reversed (the later one first).
+ */
+export function newestEntriesFirst(entries: HistoryEntry[]): { entry: HistoryEntry; number: number; undo: UndoState }[] {
+  const states = undoStates(entries);
+  return entries
+    .map((entry, index) => ({ entry, number: index + 1, undo: states[index] }))
+    .reverse()
+    .sort((a, b) => b.entry.at - a.entry.at);
 }
 
 /** The local date and time, `YYYY-MM-DD HH:MM`. */

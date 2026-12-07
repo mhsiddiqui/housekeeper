@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, history } from "./api";
 import { CHANGE_DONE_TEXT, formatDateTime, newestEntriesFirst, OUTCOME_TEXT } from "./changes";
 import { StepList } from "./Plan";
@@ -7,14 +7,22 @@ import type { ChangeOutcome, HistoryEntry } from "./types";
 
 const OUTCOME_TONE: Record<ChangeOutcome, string> = { done: "ok", failed: "err", "not-done": "" };
 
-/** What Housekeeper changed on this computer. `version` changes when a task ends, to read the file again. */
-export function History({ version }: { version: number }) {
+interface Props {
+  /** Changes when a task ends, to read the file again. */
+  version: number;
+  /** Opens the review of undoing change `number` (1 the oldest). */
+  onUndo: (number: number, title: string) => void;
+}
+
+/** What Housekeeper changed on this computer, newest first; a change to the environment can be undone (D63). */
+export function History({ version, onUndo }: Props) {
+  // Oldest first, as the history keeps them: an entry's place is its number.
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setEntries(newestEntriesFirst(await history()));
+      setEntries(await history());
       setError(null);
     } catch (failure) {
       setError(errorMessage(failure));
@@ -24,6 +32,8 @@ export function History({ version }: { version: number }) {
   useEffect(() => {
     void load();
   }, [load, version]);
+
+  const newestFirst = useMemo(() => (entries ? newestEntriesFirst(entries) : null), [entries]);
 
   return (
     <>
@@ -39,16 +49,16 @@ export function History({ version }: { version: number }) {
           </button>
         </div>
       )}
-      {entries === null ? (
+      {newestFirst === null ? (
         !error && <p className="muted">Reading the history…</p>
-      ) : entries.length === 0 ? (
+      ) : newestFirst.length === 0 ? (
         <div className="list">
           <div className="empty">Housekeeper has not changed anything on this computer yet.</div>
         </div>
       ) : (
         <div className="list" role="list" aria-label="Changes made">
-          {entries.map((entry, index) => (
-            <div className="hist" role="listitem" key={`${entry.at}-${entry.item}-${index}`}>
+          {newestFirst.map(({ entry, number, undo }) => (
+            <div className="hist" role="listitem" key={`${entry.at}-${entry.item}-${number}`}>
               <div className="hist-row">
                 <span className="hist-time">{formatDateTime(entry.at)}</span>
                 <div className="grow">
@@ -61,7 +71,18 @@ export function History({ version }: { version: number }) {
                     <div className="desc mono">{entry.versions.map(changeText).join(", ")}</div>
                   )}
                 </div>
+                {undo === "undone" && <span className="pill">undone</span>}
                 <span className={`pill ${OUTCOME_TONE[entry.outcome]}`}>{OUTCOME_TEXT[entry.outcome]}</span>
+                {undo === "undoable" && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => onUndo(number, entry.title)}
+                    aria-label={`Undo ${entry.title}`}
+                  >
+                    Undo…
+                  </button>
+                )}
               </div>
               {entry.steps.length > 0 && (
                 <details>

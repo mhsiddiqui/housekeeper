@@ -111,3 +111,4 @@ links back.
 | [0095](0095-change-environment.md) | Change the environment with a copy of every file, and undo it (`env set`, `alias set`, `path add`, `undo`) | 8.3 | #85 |
 | [0096](0096-remove-shell-lines.md) | Take an app's shell lines out with it when it is removed (`remove --lines`) | 8.4 | #86 |
 | [0097](0097-suggested-fixes.md) | Suggest fixes for the environment, each a reviewed plan (`housekeeper env fix`) | 8.5 | #87 |
+| [0098](0098-desktop-environment.md) | Show and change the environment in the desktop app, and undo from History | 8.6 | #88 |
