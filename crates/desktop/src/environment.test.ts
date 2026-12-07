@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changeTitle, findingText, folderNotes, preferredPath, readersText, tilde } from "./environment";
+import { changeTitle, findingText, fixTab, folderNotes, preferredPath, readersText, tilde } from "./environment";
 import type { Environment } from "./types";
 
 describe("readersText", () => {
@@ -78,5 +78,16 @@ describe("preferredPath", () => {
     expect(preferredPath(environment("/usr/bin/zsh"))?.reader).toBe("zsh-interactive");
     expect(preferredPath(environment("/bin/bash"))?.reader).toBe("bash-interactive");
     expect(preferredPath(environment("/usr/bin/fish"))?.reader).toBe("bash-interactive");
+  });
+});
+
+describe("fixTab", () => {
+  it("lists a fix on the tab of what it is about", () => {
+    expect(fixTab({ kind: "menu-lacks", name: "JAVA_HOME" })).toBe("variables");
+    expect(fixTab({ kind: "bash-only", name: "ll", alias: true })).toBe("aliases");
+    expect(fixTab({ kind: "bash-only", name: "EDITOR" })).toBe("variables");
+    expect(fixTab({ kind: "obsolete", name: "fgrep", command: "fgrep" })).toBe("aliases");
+    expect(fixTab({ kind: "missing", folder: "/opt/gone" })).toBe("path");
+    expect(fixTab({ kind: "repeated", folder: "/opt/bin" })).toBe("path");
   });
 });

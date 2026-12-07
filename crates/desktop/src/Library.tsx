@@ -12,6 +12,7 @@ import {
   relativeTime,
   type Sort,
   type SortColumn,
+  type RowCounts,
   type SourceFilter,
 } from "./library";
 import { SourceBadge, SourceDot, Tile } from "./parts";
@@ -50,12 +51,18 @@ interface Props {
   rowRefs: RefObject<(HTMLButtonElement | null)[]>;
   /** Sources hidden in Settings: their problems are not listed here either. */
   hidden: ReadonlySet<string>;
+  /** What each chip lists for the search. */
+  counts: RowCounts;
+  /** Empties the search. */
+  onClearQuery: () => void;
 }
 
 export function Library(props: Props) {
-  const { scan, shown, rows, sources, filter, onFilter } = props;
+  const { scan, shown, rows, sources, filter, onFilter, counts: matching } = props;
   const counts = countBySource(shown);
   const size = knownSize(shown);
+  const query = props.query.trim();
+  const copies = props.groupsShown.reduce((total, group) => total + group.packages.length, 0);
 
   return (
     <>
@@ -82,12 +89,14 @@ export function Library(props: Props) {
         </div>
         <button type="button" className="stat clickable" onClick={() => onFilter({ kind: "twice" })}>
           <b>{props.groupsShown.length}</b>
-          <span>installed more than once →</span>
+          <span>
+            apps installed more than once, {copies} copies →
+          </span>
         </button>
       </div>
       <div className="toolbar">
         <div className="chips" role="group" aria-label="Filter by source">
-          <Chip active={filter.kind === "all"} onClick={() => onFilter({ kind: "all" })} count={shown.length}>
+          <Chip active={filter.kind === "all"} onClick={() => onFilter({ kind: "all" })} count={matching.all}>
             All
           </Chip>
           {sources
@@ -97,23 +106,28 @@ export function Library(props: Props) {
                 key={source.id}
                 active={filter.kind === "source" && filter.id === source.id}
                 onClick={() => onFilter({ kind: "source", id: source.id })}
-                count={counts.get(source.id) ?? 0}
+                count={matching.bySource.get(source.id) ?? 0}
               >
                 <SourceDot source={source} />
                 {source.label}
               </Chip>
             ))}
           {props.groupsShown.length > 0 && (
-            <Chip
-              active={filter.kind === "twice"}
-              onClick={() => onFilter({ kind: "twice" })}
-              count={props.groupsShown.reduce((copies, group) => copies + group.packages.length, 0)}
-            >
+            <Chip active={filter.kind === "twice"} onClick={() => onFilter({ kind: "twice" })} count={matching.twice}>
               Installed twice
             </Chip>
           )}
         </div>
-        <div className="grow" />
+        <div className="grow results" role="status">
+          {query !== "" && (
+            <>
+              {rows.length === 0 ? "No match" : rows.length === 1 ? "1 match" : `${rows.length} matches`} for “{query}”{" "}
+              <button type="button" className="link" onClick={props.onClearQuery}>
+                Clear search
+              </button>
+            </>
+          )}
+        </div>
         <label className="toggle">
           <input
             type="checkbox"
@@ -126,14 +140,14 @@ export function Library(props: Props) {
         </label>
       </div>
       <div className="table" role="group" aria-label="Installed apps">
-        <div className="tr th" role="group" aria-label="Sort by">
-          {COLUMNS.map(({ column, label }) => {
+        <div className="tr th lib-row" role="group" aria-label="Sort by">
+          {COLUMNS.map(({ column, label, wide }) => {
             const active = props.sort.column === column;
             return (
               <button
                 type="button"
                 key={column}
-                className={`th-sort${active ? " active" : ""}`}
+                className={`th-sort${active ? " active" : ""}${wide ? " col-wide" : ""}`}
                 aria-pressed={active}
                 aria-label={active ? `${label}, sorted ${props.sort.direction}` : `Sort by ${label}`}
                 onClick={() => props.onSort(nextSort(props.sort, column))}
@@ -147,7 +161,7 @@ export function Library(props: Props) {
           })}
         </div>
         {rows.length === 0 ? (
-          <div className="empty">{props.query.trim() ? `No apps match “${props.query.trim()}”.` : "Nothing here."}</div>
+          <div className="empty">{query ? `No apps match “${query}”.` : "Nothing here."}</div>
         ) : (
           rows.map((pkg, index) => (
             <Row
@@ -170,14 +184,14 @@ export function Library(props: Props) {
   );
 }
 
-/** The table's columns, in order, each sorting by what it shows. */
-const COLUMNS: { column: SortColumn; label: string }[] = [
+/** The table's columns, in order, each sorting by what it shows; `wide` ones are dropped from a narrow window. */
+const COLUMNS: { column: SortColumn; label: string; wide?: boolean }[] = [
   { column: "name", label: "Name" },
   { column: "source", label: "Source" },
   { column: "version", label: "Version" },
   { column: "size", label: "Size" },
-  { column: "scope", label: "Scope" },
-  { column: "installed", label: "Installed" },
+  { column: "scope", label: "Scope", wide: true },
+  { column: "installed", label: "Installed", wide: true },
 ];
 
 function Header() {
@@ -263,7 +277,7 @@ function Row({ pkg, source, twice, cursor, selected, onFocus, onOpen, buttonRef 
     <button
       type="button"
       ref={buttonRef}
-      className={`tr row${cursor ? " cursor" : ""}${selected ? " selected" : ""}`}
+      className={`tr lib-row row${cursor ? " cursor" : ""}${selected ? " selected" : ""}`}
       onFocus={onFocus}
       onClick={onOpen}
     >
@@ -289,8 +303,8 @@ function Row({ pkg, source, twice, cursor, selected, onFocus, onOpen, buttonRef 
       </span>
       <span className="ver">{pkg.version ?? "—"}</span>
       <span className="muted">{pkg.size_bytes !== null ? formatSize(pkg.size_bytes) : "—"}</span>
-      <span className="muted">{pkg.scope === "user" ? "User" : "System"}</span>
-      <span className="muted">{pkg.installed_at !== null ? formatDate(pkg.installed_at) : "—"}</span>
+      <span className="muted col-wide">{pkg.scope === "user" ? "User" : "System"}</span>
+      <span className="muted col-wide">{pkg.installed_at !== null ? formatDate(pkg.installed_at) : "—"}</span>
     </button>
   );
 }

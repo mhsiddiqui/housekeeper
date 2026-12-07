@@ -3,9 +3,11 @@ import { environment as readEnvironment, errorMessage, which as lookUp } from ".
 import type { EnvTarget } from "./EnvModal";
 import {
   READER_NAME,
+  type EnvTab,
   addedByText,
   changeTitle,
   findingText,
+  fixTab,
   folderNotes,
   locationText,
   pathAddedBy,
@@ -16,7 +18,7 @@ import {
   tilde,
 } from "./environment";
 import { displayName } from "./library";
-import { Busy, ListCallout } from "./parts";
+import { Breakable, Busy, ListCallout } from "./parts";
 import type { EnvironmentView, Reader, Setting, ShellPath, Uncertain, Which } from "./types";
 
 interface Props {
@@ -28,7 +30,7 @@ interface Props {
   onReview: (target: EnvTarget) => void;
 }
 
-type Tab = "variables" | "aliases" | "path";
+type Tab = EnvTab;
 
 /** How many suggested fixes show before "Show all". */
 const FIXES_SHOWN = 3;
@@ -71,6 +73,8 @@ export function Environment({ version, home, onReview }: Props) {
     : undefined;
   const warnings = data ? [...new Set([...data.environment.warnings, ...data.suggestions.warnings])] : [];
   const fixes = data?.suggestions.suggestions ?? [];
+  // A fix is listed on the tab of what it is about: a variable's on Variables, a PATH folder's on PATH.
+  const tabFixes = fixes.filter((fix) => fixTab(fix) === tab);
   const q = query.trim().toLowerCase();
   const matches = (setting: Setting) =>
     !q ||
@@ -105,13 +109,21 @@ export function Environment({ version, home, onReview }: Props) {
               ["aliases", "Aliases", kinds?.aliases.length],
               ["path", "PATH", undefined],
             ] as const
-          ).map(([value, label, count]) => (
-            <label key={value}>
-              <input type="radio" name="env-tab" checked={tab === value} onChange={() => setTab(value)} />
-              {label}
-              {count !== undefined && <span className="dim">{count}</span>}
-            </label>
-          ))}
+          ).map(([value, label, count]) => {
+            const toFix = fixes.filter((fix) => fixTab(fix) === value).length;
+            return (
+              <label key={value}>
+                <input type="radio" name="env-tab" checked={tab === value} onChange={() => setTab(value)} />
+                {label}
+                {count !== undefined && <span className="dim">{count}</span>}
+                {toFix > 0 && (
+                  <span className="pill warn" title={`${toFix} suggested fix${toFix === 1 ? "" : "es"}`}>
+                    {toFix} to fix
+                  </span>
+                )}
+              </label>
+            );
+          })}
         </div>
         <div className="grow" />
         {tab !== "path" && (
@@ -152,11 +164,11 @@ export function Environment({ version, home, onReview }: Props) {
       {data && kinds && (
         <>
           <ListCallout tone="warn" title="Worth knowing" items={warnings} />
-          {fixes.length > 0 && (
-            <section aria-label="Suggested fixes">
+          {tabFixes.length > 0 && (
+            <section className="env-fixes" aria-label="Suggested fixes">
               <div className="section-title">Suggested fixes</div>
               <div className="list" role="list">
-                {(allFixes ? fixes : fixes.slice(0, FIXES_SHOWN)).map((fix) => {
+                {(allFixes ? tabFixes : tabFixes.slice(0, FIXES_SHOWN)).map((fix) => {
                   const finding = findingText(fix, home);
                   const blocked = fix.review.blockers.join("; ");
                   return (
@@ -181,9 +193,9 @@ export function Environment({ version, home, onReview }: Props) {
                   );
                 })}
               </div>
-              {fixes.length > FIXES_SHOWN && (
-                <button type="button" className="link" onClick={() => setAllFixes((all) => !all)}>
-                  {allFixes ? "Show fewer" : `Show all ${fixes.length} suggestions`}
+              {tabFixes.length > FIXES_SHOWN && (
+                <button type="button" className="link env-showall" onClick={() => setAllFixes((all) => !all)}>
+                  {allFixes ? "Show fewer" : `Show all ${tabFixes.length} suggestions`}
                 </button>
               )}
             </section>
@@ -267,7 +279,6 @@ function SettingsTable({
         <div role="columnheader">{label === "Aliases" ? "Runs" : "Value"}</div>
         <div role="columnheader">For</div>
         <div role="columnheader">Set in</div>
-        <div role="columnheader">Added by</div>
         <div role="columnheader">
           <span className="sr-only">Changes</span>
         </div>
@@ -302,12 +313,13 @@ function SettingRow({ setting, home, onReview }: { setting: Setting; home: strin
     });
   // Housekeeper changes only the user's own startup files; a line elsewhere can be outdone, not taken out.
   const yours = home !== "" && setting.location.file.startsWith(`${home}/`);
+  const addedBy = addedByText(setting.added_by);
   return (
     <div className="tr env-row" role="row">
       <div role="cell" className="mono env-name">
         {setting.name}
       </div>
-      <div role="cell" className="env-value">
+      <div role="cell" className="env-value" data-label={alias ? "Runs" : "Value"}>
         {secret ? (
           <span className="dim">hidden: its name says it holds a secret</span>
         ) : setting.computed ? (
@@ -319,11 +331,15 @@ function SettingRow({ setting, home, onReview }: { setting: Setting; home: strin
         )}
         {setting.conditional && <span className="pill">conditional</span>}
       </div>
-      <div role="cell">{readersText(setting.seen_by)}</div>
-      <div role="cell" className="mono env-loc">
-        {setInText(setting, home)}
+      <div role="cell" data-label="For">
+        {readersText(setting.seen_by)}
       </div>
-      <div role="cell">{addedByText(setting.added_by)}</div>
+      <div role="cell" className="env-loc" data-label="Set in">
+        <span className="mono">
+          <Breakable text={setInText(setting, home)} />
+        </span>
+        {addedBy && <div className="dim env-added">Added by {addedBy}</div>}
+      </div>
       <div role="cell" className="row-actions">
         <button type="button" className="btn small" onClick={change} aria-label={`Change ${setting.name}`}>
           Change…
@@ -399,7 +415,6 @@ function PathTable({
           <div role="columnheader">#</div>
           <div role="columnheader">Folder</div>
           <div role="columnheader">Set in</div>
-          <div role="columnheader">Added by</div>
           <div role="columnheader">
             <span className="sr-only">Changes</span>
           </div>
@@ -413,17 +428,23 @@ function PathTable({
                 {index + 1}
               </div>
               <div role="cell">
-                <span className="mono">{tilde(folder.folder, home)}</span>{" "}
+                <span className="mono">
+                  <Breakable text={tilde(folder.folder, home)} />
+                </span>{" "}
                 {notes.map((note) => (
                   <span className={`pill${note === "conditional" ? "" : " warn"}`} key={note}>
                     {note}
                   </span>
                 ))}
               </div>
-              <div role="cell" className="mono env-loc">
-                {folder.from ? locationText(folder.from, home) : "where a login starts"}
+              <div role="cell" className="env-loc" data-label="Set in">
+                <span className="mono">
+                  <Breakable text={folder.from ? locationText(folder.from, home) : "where a login starts"} />
+                </span>
+                {pathAddedBy(environment, folder.from) && (
+                  <div className="dim env-added">Added by {pathAddedBy(environment, folder.from)}</div>
+                )}
               </div>
-              <div role="cell">{pathAddedBy(environment, folder.from)}</div>
               <div role="cell" className="row-actions">
                 {folder.from && (
                   <>

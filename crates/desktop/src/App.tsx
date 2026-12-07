@@ -31,6 +31,7 @@ import {
   groupsWithShown,
   isShown,
   libraryRows,
+  rowCounts,
   packageIcon,
   packageKey,
   withoutSources,
@@ -105,6 +106,9 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  // The search box is on the Library alone: "/" from another view goes there and then focuses it.
+  const focusSearchSoon = useRef(false);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const returnFocus = useRef<HTMLElement | null>(null);
   const modalReturnFocus = useRef<HTMLElement | null>(null);
@@ -319,6 +323,10 @@ export default function App() {
       ),
     [visible, showComponents, shownFilter, query, sort, sourceOf],
   );
+  const counts = useMemo(
+    () => rowCounts(visible.packages, visible.groups, showComponents, query),
+    [visible, showComponents, query],
+  );
   const groupOf = useMemo(() => groupByKey(visible.groups), [visible]);
   const groupsShown = useMemo(
     () => groupsWithShown(visible.groups, visible.packages, showComponents),
@@ -347,6 +355,15 @@ export default function App() {
   );
 
   const closeDrawer = useCallback(() => setOpenKey(null), []);
+
+  // Each view starts at its top: the one container scrolls them all.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+    if (view === "library" && focusSearchSoon.current) {
+      focusSearchSoon.current = false;
+      searchRef.current?.focus();
+    }
+  }, [view]);
 
   const openRemoval = useCallback((key: string) => {
     modalReturnFocus.current = document.activeElement as HTMLElement | null;
@@ -461,7 +478,12 @@ export default function App() {
       }
       if (event.key === "/") {
         event.preventDefault();
-        searchRef.current?.focus();
+        if (view === "library") {
+          searchRef.current?.focus();
+        } else {
+          focusSearchSoon.current = true;
+          setView("library");
+        }
         return;
       }
       if (view !== "library") return;
@@ -512,28 +534,29 @@ export default function App() {
         />
         <div className="main-col">
           <header className="topbar">
-            <div className="global-search">
-              <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" />
-                <path d="M20 20l-4-4" />
-              </svg>
-              <input
-                ref={searchRef}
-                type="search"
-                placeholder="Search installed apps"
-                aria-label="Search installed apps"
-                autoComplete="off"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setCursor(0);
-                  setView("library");
-                }}
-              />
-              <span className="kbd" aria-hidden="true">
-                /
-              </span>
-            </div>
+            {view === "library" && (
+              <div className="global-search">
+                <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-4-4" />
+                </svg>
+                <input
+                  ref={searchRef}
+                  type="search"
+                  placeholder="Search installed apps"
+                  aria-label="Search installed apps"
+                  autoComplete="off"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setCursor(0);
+                  }}
+                />
+                <span className="kbd" aria-hidden="true">
+                  /
+                </span>
+              </div>
+            )}
             <div className="spacer" />
             <button
               type="button"
@@ -545,7 +568,7 @@ export default function App() {
               {scanLabel}
             </button>
           </header>
-          <main className="main">
+          <main className="main" ref={mainRef}>
             {view === "environment" ? (
               <Environment version={envVersion} home={about?.home ?? ""} onReview={setEnvTarget} />
             ) : view === "updates" ? (
@@ -614,6 +637,8 @@ export default function App() {
                 onOpen={openPackage}
                 rowRefs={rowRefs}
                 hidden={hidden}
+                counts={counts}
+                onClearQuery={() => setQuery("")}
               />
             ) : (
               <FirstScan progress={progress} scanning={scanning} error={error} onRetry={() => void rescan()} />

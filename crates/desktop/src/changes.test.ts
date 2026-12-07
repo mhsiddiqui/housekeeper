@@ -8,6 +8,7 @@ import {
   mergeTask,
   newestEntriesFirst,
   removalsToAllow,
+  sentence,
   taskStateText,
   undoStates,
 } from "./changes";
@@ -62,7 +63,7 @@ describe("steps in words", () => {
       by: "helper",
       action: { kind: "remove-packages", tool: "apt", packages: ["slack-desktop", "libfoo", "libbar"], argv: ["apt-get", "remove", "slack-desktop"] },
     });
-    expect(step.text).toBe("apt removes slack-desktop, libfoo and libbar");
+    expect(step.text).toBe("Remove slack-desktop, libfoo and libbar with apt");
     expect(step.command).toBe("apt-get remove slack-desktop");
   });
 
@@ -82,7 +83,7 @@ describe("steps in words", () => {
     });
     expect(install).toEqual({
       who: "Administrator (asks for your password)",
-      text: "dnf installs /d/x.rpm",
+      text: "Install /d/x.rpm with dnf",
       command: "dnf install /d/x.rpm",
     });
   });
@@ -287,5 +288,30 @@ describe("updates the root helper refused for removals", () => {
     const failed = refused(["libcurl-mini4"]);
     const again: Task = { ...failed, id: 2, state: { state: "running" }, entry: null };
     expect(removalsToAllow(failed, [failed, again])).toBeNull();
+  });
+});
+
+describe("a clause core words to follow a label", () => {
+  it("starts with a capital and leaves what starts otherwise alone", () => {
+    expect(sentence("this version is installed already")).toBe("This version is installed already");
+    expect(sentence("`housekeeper env set` changes them")).toBe("`housekeeper env set` changes them");
+    expect(sentence("Already a sentence")).toBe("Already a sentence");
+    expect(sentence("")).toBe("");
+  });
+
+  it("words package-manager steps as commands, like the others", () => {
+    expect(
+      describeStep({
+        by: "user",
+        action: { kind: "upgrade-packages", tool: "apt", packages: [{ package: "bluez", version: "5.85" }], argv: ["apt"] },
+      }).text,
+    ).toBe("Update bluez with apt");
+    expect(describeStep({ by: "user", action: { kind: "upgrade-system", tool: "pacman", argv: ["pacman"] } }).text).toBe(
+      "Update the whole system with pacman",
+    );
+    expect(
+      describeStep({ by: "user", action: { kind: "hold-package", tool: "apt-mark", package: "bluez", hold: false, argv: [] } })
+        .text,
+    ).toBe("Release bluez with apt-mark");
   });
 });

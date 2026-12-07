@@ -67,7 +67,9 @@ export function Sidebar(props: Props) {
                 onClick={() => onFilter({ kind: "source", id: source.id })}
               >
                 <SourceDot source={source} />
-                <span className="lbl">{source.label}</span>
+                <span className="lbl" title={source.label}>
+                  {source.label}
+                </span>
                 <span className="count">{counts.get(source.id)}</span>
               </button>
             );

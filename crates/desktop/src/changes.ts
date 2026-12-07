@@ -35,27 +35,27 @@ export function describeStep(step: Step): StepText {
     case "trash":
       return { who, text: `Move ${action.path} to the Trash`, command: null };
     case "remove-packages":
-      return { who, text: `${action.tool} removes ${listText(action.packages)}`, command: commandLine(action.argv) };
+      return { who, text: `Remove ${listText(action.packages)} with ${action.tool}`, command: commandLine(action.argv) };
     case "move":
       return { who, text: `Move ${action.from} to ${action.to}`, command: null };
     case "write-file":
       return { who, text: `Write ${action.path}`, command: null };
     case "install-package-file":
-      return { who, text: `${action.tool} installs ${action.file}`, command: commandLine(action.argv) };
+      return { who, text: `Install ${action.file} with ${action.tool}`, command: commandLine(action.argv) };
     case "copy-file":
       return { who, text: `Copy ${action.from} to ${action.to}`, command: null };
     case "upgrade-packages":
       return {
         who,
-        text: `${action.tool} updates ${listText(action.packages.map((to) => to.package))}`,
+        text: `Update ${listText(action.packages.map((to) => to.package))} with ${action.tool}`,
         command: commandLine(action.argv),
       };
     case "upgrade-system":
-      return { who, text: `${action.tool} updates the whole system`, command: commandLine(action.argv) };
+      return { who, text: `Update the whole system with ${action.tool}`, command: commandLine(action.argv) };
     case "hold-package":
       return {
         who,
-        text: `${action.tool} ${action.hold ? "holds" : "releases"} ${action.package}`,
+        text: `${action.hold ? "Hold" : "Release"} ${action.package} with ${action.tool}`,
         command: commandLine(action.argv),
       };
     case "download": {
@@ -102,6 +102,12 @@ export function commandLine(argv: string[]): string {
 export function listText(items: string[]): string {
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** `text` with its first letter capital, for a clause core words to follow a label ("this version is installed…"). */
+export function sentence(text: string): string {
+  const first = text.charAt(0);
+  return first !== "" && first !== first.toUpperCase() ? first.toUpperCase() + text.slice(1) : text;
 }
 
 /** How an item is removed, in words. */
