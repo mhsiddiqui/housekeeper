@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { chooseFile, errorMessage, inspectDownload, inspectFile, install, onDragDrop } from "./api";
-import { fitText } from "./changes";
+import { fitText, sentence } from "./changes";
 import { Busy, CodeSpans, ListCallout, Modal, RootHelperWarning, SourceBadge, Tile } from "./parts";
 import { PackageList, Simulated, StepList } from "./Plan";
 import type { FileReview, Task } from "./types";
@@ -98,7 +98,15 @@ export function Install({ onQueued }: { onQueued: (task: Task) => void }) {
       <p className="sub">Drop a downloaded installer here, or choose one from anywhere on this computer.</p>
       {phase.kind === "reading" && (
         <div className="card">
-          <Busy title="Reading the file…" detail={<span className="mono">{phase.path}</span>} />
+          <Busy
+            title="Reading the file…"
+            detail={
+              <>
+                <span className="mono">{phase.path}</span>
+                <div>It is read whole to take its checksum, so a large file takes a while.</div>
+              </>
+            }
+          />
         </div>
       )}
       {phase.kind === "review" && (
@@ -193,7 +201,15 @@ export function DownloadModal(props: { target: DownloadTarget; onCancel: () => v
           Install the new build
         </h2>
         {phase.kind === "reading" && !error && (
-          <Busy title="Reading the new build…" detail={<span className="mono">{target.file}</span>} />
+          <Busy
+            title="Reading the new build…"
+            detail={
+              <>
+                <span className="mono">{target.file}</span>
+                <div>It is read whole to take its checksum, so a large file takes a while.</div>
+              </>
+            }
+          />
         )}
         {error && (
           <>
@@ -239,6 +255,8 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, 
   const pkg = inspection.package;
   const plan = inspection.install;
   const fits = inspection.fit.kind === "fits";
+  // The version installed already: installing it again changes nothing, so it is not the way on (core says so below).
+  const same = plan?.replaces !== undefined && plan.replaces === pkg?.version;
   const rows: [string, ReactNode, boolean?][] = [
     [
       "Format",
@@ -293,7 +311,7 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, 
       {plan && (
         <>
           <div className="section-title">How it is installed</div>
-          {plan.replaces && <div className="callout info">Replaces version {plan.replaces} installed now.</div>}
+          {plan.replaces && !same && <div className="callout info">Replaces version {plan.replaces} installed now.</div>}
           <StepList steps={plan.steps.map((step) => ({ step }))} label="Steps, in order" />
           {plan.simulation && (
             <>
@@ -315,7 +333,7 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, 
           )}
           {(plan.cautions ?? []).map((caution, index) => (
             <div className="callout warn" key={index}>
-              {caution}
+              <CodeSpans text={sentence(caution)} />
             </div>
           ))}
           {plan.restart && <div className="callout info">Takes effect after a restart.</div>}
@@ -334,12 +352,12 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, 
         </button>
         <button
           type="button"
-          className="btn primary"
+          className={`btn${same ? "" : " primary"}`}
           onClick={onInstall}
           disabled={review.refusal !== null || submitting}
-          title={review.refusal ?? undefined}
+          title={review.refusal ?? (same ? "This version is installed already" : undefined)}
         >
-          {submitting ? "Queuing…" : "Install"}
+          {submitting ? "Queuing…" : same ? "Install again" : "Install"}
         </button>
       </div>
     </div>

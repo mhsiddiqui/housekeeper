@@ -2,7 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage, releaseNotes } from "./api";
 import { relativeTime } from "./library";
 import { Busy, CodeSpans, ListCallout, Modal, SourceBadge } from "./parts";
-import { reportText, stillOffered, updateAllKeys, updateKey, updatesBySource, versionText } from "./updates";
+import {
+  leftOutOfAll,
+  repeatedNames,
+  reportText,
+  stillOffered,
+  updateAllKeys,
+  updateKey,
+  updatesBySource,
+  versionText,
+} from "./updates";
 import type { NotesLookup, Update, UpdateCheck, UpdaterInfo } from "./types";
 
 interface Props {
@@ -30,6 +39,7 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
 
   const now = Math.floor(Date.now() / 1000);
   const all = check ? updateAllKeys(check, updaters) : [];
+  const leftOut = check ? leftOutOfAll(check, updaters) : 0;
   const groups = check ? updatesBySource(check) : [];
   const failed = check ? check.sources.filter((report) => report.status.state === "failed") : [];
   const inAll = new Set(updaters.filter((updater) => updater.in_update_all).map((updater) => updater.source));
@@ -73,6 +83,12 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
           Update all ({all.length})…
         </button>
       </div>
+      {check && leftOut > 0 && !checking && (
+        <p className="note muted update-note">
+          “Update all” takes {all.length} of the {check.updates.length} updates. The other {leftOut} come from sources
+          that update only when chosen (marked below), so choose them to update them.
+        </p>
+      )}
       {error && (
         <div className="callout err" role="alert">
           <b>Updates could not be checked.</b> {error}
@@ -96,46 +112,51 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
               <div className="empty">Everything is up to date.</div>
             </div>
           ) : (
-            groups.map(({ report, updates }) => (
-              <section className="update-group" key={report.id} aria-label={report.label}>
-                <div className="update-group-head">
-                  <SourceBadge source={report} />
-                  <span className="dim">{reportText(report, now)}</span>
-                  {!inAll.has(report.id) && <span className="pill">updated only when chosen</span>}
-                </div>
-                <div className="list" role="list">
-                  {updates.map((update) => {
-                    const key = updateKey(update);
-                    return (
-                      <div className="li" role="listitem" key={key}>
-                        <input
-                          type="checkbox"
-                          checked={chosen.has(key)}
-                          onChange={() => toggle(key)}
-                          aria-label={`Choose ${update.name}`}
-                        />
-                        <div className="grow">
-                          <span className="title">
-                            {update.name}{" "}
-                            {update.security && <span className="pill warn">security fix</span>}
-                          </span>
-                          <span className="desc mono">
-                            {versionText(update.installed, update.version)}
-                            {update.origin && ` · ${update.origin}`}
-                          </span>
+            groups.map(({ report, updates }) => {
+              // Two installs of one name (two Node versions' copies) are told apart by their IDs.
+              const repeated = repeatedNames(updates);
+              return (
+                <section className="update-group" key={report.id} aria-label={report.label}>
+                  <div className="update-group-head">
+                    <SourceBadge source={report} />
+                    <span className="dim">{reportText(report, now)}</span>
+                    {!inAll.has(report.id) && <span className="pill">updated only when chosen</span>}
+                  </div>
+                  <div className="list" role="list">
+                    {updates.map((update) => {
+                      const key = updateKey(update);
+                      return (
+                        <div className="li" role="listitem" key={key}>
+                          <input
+                            type="checkbox"
+                            checked={chosen.has(key)}
+                            onChange={() => toggle(key)}
+                            aria-label={`Choose ${update.name}`}
+                          />
+                          <div className="grow">
+                            <span className="title">
+                              {update.name}{" "}
+                              {update.security && <span className="pill warn">security fix</span>}
+                            </span>
+                            {repeated.has(update.name) && <span className="desc mono">{update.id}</span>}
+                            <span className="desc mono">
+                              {versionText(update.installed, update.version)}
+                              {update.origin && ` · ${update.origin}`}
+                            </span>
+                          </div>
+                          <button type="button" className="btn small" onClick={() => onNotes(update)}>
+                            What's new
+                          </button>
+                          <button type="button" className="btn small" onClick={() => onUpdate([key])} disabled={checking}>
+                            Update…
+                          </button>
                         </div>
-                        <button type="button" className="btn small" onClick={() => onNotes(update)}>
-                          What's new
-                        </button>
-                        <button type="button" className="btn small" onClick={() => onUpdate([key])} disabled={checking}>
-                          Update…
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ))
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })
           )}
         </>
       )}

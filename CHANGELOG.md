@@ -5,6 +5,16 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+- Desktop app: a source label too long for its column ("Installed by hand or script") ends in an ellipsis; at the
+  smallest window width the Installed table drops Scope and Installed instead of overprinting its columns; the
+  Environment tables give Value and Set in the width, break paths at a `/`, and stack their cells in a narrow window.
+- Desktop app: each view opens at its top; the search box is on Installed alone and says how many matches there are;
+  the source chips count the matches; Updates says what "Update all" leaves out; names sort in the page's language
+  even in a webview started with the C locale.
+- Desktop app: Install from file no longer offers installing the version that is installed already as the main
+  action; reviews stay put as their plan arrives, and a slow wait counts its seconds.
+
 ## 0.6.0 (2026-12-07)
 
 Your environment: Housekeeper shows every variable, `PATH` change and alias your shells and apps get and where each is

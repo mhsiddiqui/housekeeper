@@ -27,9 +27,30 @@ export function stillOffered(chosen: ReadonlySet<string>, check: UpdateCheck): S
   return new Set([...chosen].filter((key) => offered.has(key)));
 }
 
-/** `1.0 → 2.0`, or `→ 2.0` when the installed version is unknown. */
+/**
+ * `1.0 → 2.0`, or `→ 2.0` when the installed version is unknown. A new version that is the installed one with a
+ * note after it (Snap's `1.2 (revision 184)`) is the same version in a new revision: it reads `1.2 → revision 184`.
+ */
 export function versionText(from: string | null | undefined, to: string): string {
-  return from ? `${from} → ${to}` : `→ ${to}`;
+  if (!from) return `→ ${to}`;
+  const note = to.startsWith(`${from} (`) && to.endsWith(")") ? to.slice(from.length + 2, -1) : null;
+  return `${from} → ${note ?? to}`;
+}
+
+/** The names that more than one update of `updates` has: their rows say which install each is. */
+export function repeatedNames(updates: Pick<Update, "name">[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { name } of updates) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
+/** What "Update all" leaves out, which the Updates badge counts: the updates of sources updated only when chosen. */
+export function leftOutOfAll(check: UpdateCheck, updaters: UpdaterInfo[]): number {
+  return check.updates.length - updateAllKeys(check, updaters).length;
 }
 
 /** `curl 8.5 → 8.6`, as a package manager's answer lists a change. */

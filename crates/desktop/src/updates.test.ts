@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { reportText, stillOffered, updateAllKeys, updatesBySource, versionText } from "./updates";
+import {
+  leftOutOfAll,
+  repeatedNames,
+  reportText,
+  stillOffered,
+  updateAllKeys,
+  updatesBySource,
+  versionText,
+} from "./updates";
 import type { CheckReport, Update, UpdateCheck } from "./types";
 
 const NOW = 1_700_000_000;
@@ -53,5 +61,23 @@ describe("update checks", () => {
   it("shows a version change, or only the new version when the installed one is unknown", () => {
     expect(versionText("1.0", "2.0")).toBe("1.0 → 2.0");
     expect(versionText(null, "2.0")).toBe("→ 2.0");
+  });
+
+  it("reads a new revision of the same version as the revision, not as the same version twice", () => {
+    expect(versionText("0+git.b31ceab", "0+git.b31ceab (revision 184)")).toBe("0+git.b31ceab → revision 184");
+    expect(versionText("1.2", "1.2.1 (beta)")).toBe("1.2 → 1.2.1 (beta)");
+  });
+
+  it("names the updates whose name more than one has, so their rows can say which install", () => {
+    const names = repeatedNames([{ name: "claude-code" }, { name: "pake-cli" }, { name: "claude-code" }]);
+    expect([...names]).toEqual(["claude-code"]);
+  });
+
+  it("counts the updates Update all leaves out, for the sources updated only when chosen", () => {
+    const updaters = [
+      { source: "dpkg", in_update_all: true, holds: true, takes_update_source: false },
+      { source: "npm", in_update_all: false, holds: false, takes_update_source: false },
+    ];
+    expect(leftOutOfAll(CHECK, updaters)).toBe(1);
   });
 });

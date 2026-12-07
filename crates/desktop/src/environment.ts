@@ -142,6 +142,27 @@ export function findingText(finding: Finding, home: string): string {
   }
 }
 
+/** The Environment view's tabs. */
+export type EnvTab = "variables" | "aliases" | "path";
+
+/** The tab a suggested fix is about, where it is listed: a variable's, an alias's or a PATH folder's. */
+export function fixTab(finding: Finding): EnvTab {
+  switch (finding.kind) {
+    case "bash-only":
+      return finding.alias ? "aliases" : "variables";
+    case "menu-lacks":
+    case "library-path":
+    case "plain-secret":
+      return "variables";
+    case "hides":
+    case "obsolete":
+      return "aliases";
+    case "repeated":
+    case "missing":
+      return "path";
+  }
+}
+
 const REACH_TEXT: Record<Reach, string> = {
   everywhere: "every shell and the apps started from the menu",
   shells: "every shell",

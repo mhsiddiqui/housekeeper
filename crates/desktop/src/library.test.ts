@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   countBySource,
   DEFAULT_SORT,
+  describeShared,
   formatSize,
   groupsWithShown,
   libraryRows,
   nextSort,
   packageIcon,
+  rowCounts,
   withoutSources,
   type LibraryOptions,
 } from "./library";
@@ -157,6 +159,52 @@ describe("installed more than once", () => {
     const mixed: AppGroup[] = [{ name: "Foo", packages: ["dpkg:libfoo", "snap:firefox"], shared: [] }];
     const options: LibraryOptions = { ...defaults, filter: { kind: "twice" } };
     expect(ids(libraryRows(packages, mixed, options, label))).toEqual(["firefox", "libfoo"]);
+  });
+});
+
+describe("what each chip counts for a search", () => {
+  const packages = [
+    pkg("flatpak", "org.mozilla.firefox", { title: "Firefox" }),
+    pkg("snap", "firefox", { title: "Firefox" }),
+    pkg("snap", "spotify"),
+    pkg("dpkg", "vim"),
+  ];
+  const groups: AppGroup[] = [
+    { name: "Firefox", packages: ["flatpak:org.mozilla.firefox", "snap:firefox"], shared: [] },
+  ];
+
+  it("counts everything, each source and the copies installed twice when nothing is searched for", () => {
+    const counts = rowCounts(packages, groups, false, "");
+    expect(counts.all).toBe(4);
+    expect([...counts.bySource]).toEqual([
+      ["flatpak", 1],
+      ["snap", 2],
+      ["dpkg", 1],
+    ]);
+    expect(counts.twice).toBe(2);
+  });
+
+  it("counts only what matches the search, so a chip says what it would list", () => {
+    const counts = rowCounts(packages, groups, false, "firefox");
+    expect(counts.all).toBe(2);
+    expect(counts.bySource.get("snap")).toBe(1);
+    expect(counts.bySource.get("dpkg")).toBeUndefined();
+    expect(counts.twice).toBe(2);
+    expect(rowCounts(packages, groups, false, "vim").twice).toBe(0);
+  });
+});
+
+describe("what installs share", () => {
+  it("says a shared name is matched without case, spaces or punctuation, not as the app's own name", () => {
+    expect(describeShared([{ kind: "name", value: "borgcollective" }])).toBe(
+      "the name “borgcollective” (case, spaces and punctuation ignored)",
+    );
+    expect(
+      describeShared([
+        { kind: "app-id", value: "org.gnome.papers" },
+        { kind: "command", value: "papers" },
+      ]),
+    ).toBe("the AppStream ID org.gnome.papers and the command papers");
   });
 });
 

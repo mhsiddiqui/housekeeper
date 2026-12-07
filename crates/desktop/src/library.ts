@@ -62,7 +62,21 @@ export function nextSort(current: Sort, column: SortColumn): Sort {
   return { column, direction: current.direction === "ascending" ? "descending" : "ascending" };
 }
 
-const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+/**
+ * Names are compared in the page's own language, named outright: left to the engine's default, a webview started with
+ * the C locale (a bare terminal, a service) falls back to code-point order and every capital letter sorts before every
+ * small one. A language the engine does not take as a tag (`c`) is English.
+ */
+function pageCollator(): Intl.Collator {
+  const options = { sensitivity: "base", numeric: true } as const;
+  try {
+    return new Intl.Collator(typeof navigator !== "undefined" ? navigator.language : undefined, options);
+  } catch {
+    return new Intl.Collator("en", options);
+  }
+}
+
+const collator = pageCollator();
 
 /**
  * A sorted copy. `labelOf` gives a source's label. Unknown values (no size, version or date) come last in either
@@ -100,6 +114,15 @@ export interface LibraryOptions {
   sort: Sort;
 }
 
+/** The packages a filter lists, before the search and the sort. */
+function candidatesOf(packages: Package[], groups: AppGroup[], filter: SourceFilter, showComponents: boolean): Package[] {
+  if (filter.kind === "twice") {
+    const keys = new Set(groupsWithShown(groups, packages, showComponents).flatMap((group) => group.packages));
+    return packages.filter((pkg) => keys.has(packageKey(pkg)));
+  }
+  return packages.filter((pkg) => isShown(pkg, showComponents) && (filter.kind === "all" || pkg.source === filter.id));
+}
+
 /**
  * The rows of the table. "Installed more than once" lists every copy in the groups that have a shown install, as
  * `housekeeper list --duplicates` does: the point is to see them all.
@@ -110,21 +133,33 @@ export function libraryRows(
   options: LibraryOptions,
   labelOf: (source: string) => string,
 ): Package[] {
-  let candidates: Package[];
-  const { filter } = options;
-  if (filter.kind === "twice") {
-    const keys = new Set(groupsWithShown(groups, packages, options.showComponents).flatMap((group) => group.packages));
-    candidates = packages.filter((pkg) => keys.has(packageKey(pkg)));
-  } else {
-    candidates = packages.filter(
-      (pkg) => isShown(pkg, options.showComponents) && (filter.kind === "all" || pkg.source === filter.id),
-    );
-  }
   return sortPackages(
-    candidates.filter((pkg) => matchesSearch(pkg, options.query)),
+    candidatesOf(packages, groups, options.filter, options.showComponents).filter((pkg) =>
+      matchesSearch(pkg, options.query),
+    ),
     options.sort,
     labelOf,
   );
+}
+
+/** How many rows each chip would list for the search: every source, all of them, and the copies installed twice. */
+export interface RowCounts {
+  all: number;
+  bySource: Map<string, number>;
+  twice: number;
+}
+
+/** The count on each chip for `query`; with no query, what each lists whole. */
+export function rowCounts(packages: Package[], groups: AppGroup[], showComponents: boolean, query: string): RowCounts {
+  const everyone = candidatesOf(packages, groups, { kind: "all" }, showComponents).filter((pkg) =>
+    matchesSearch(pkg, query),
+  );
+  const bySource = new Map<string, number>();
+  for (const pkg of everyone) bySource.set(pkg.source, (bySource.get(pkg.source) ?? 0) + 1);
+  const twice = candidatesOf(packages, groups, { kind: "twice" }, showComponents).filter((pkg) =>
+    matchesSearch(pkg, query),
+  );
+  return { all: everyone.length, bySource, twice: twice.length };
 }
 
 /** The groups with at least one shown install: what "installed more than once" counts. */
@@ -298,7 +333,8 @@ export function describeShared(shared: Shared[]): string {
       case "app-id":
         return `the AppStream ID ${item.value}`;
       case "name":
-        return `the name ${item.value}`;
+        // Core keeps a name as its letters and digits, lower-cased, so that two spellings of it meet.
+        return `the name “${item.value}” (case, spaces and punctuation ignored)`;
       case "command":
         return `the command ${item.value}`;
     }

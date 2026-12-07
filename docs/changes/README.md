@@ -115,3 +115,4 @@ links back.
 | [0099](0099-secrets-in-the-keyring.md) | Keep secrets in the system keyring, never in a file (`env set`, `env fix`) | 8.7 | #89 |
 | [0100](0100-release-0.6.0.md) | Prepare release 0.6.0 (Phase 8) and correct the README's network claim | Phase 8 | #90 |
 | [0101](0101-release-0.6.0-published.md) | Release 0.6.0 published and checked; the AUR checksum filled in | none | #91 |
+| [0102](0102-desktop-ui-fixes.md) | Fix the layout, count and wording problems found walking the desktop app | none | #92 |

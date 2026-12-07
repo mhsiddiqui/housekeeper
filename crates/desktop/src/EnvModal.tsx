@@ -63,6 +63,18 @@ function changeOf(form: EnvForm): EnvChange {
   }
 }
 
+/** Whether the fields that must be filled are: a name, what an alias runs, a folder. Review waits for them. */
+function formReady(form: EnvForm): boolean {
+  switch (form.kind) {
+    case "variable":
+      return form.name.trim() !== "";
+    case "alias":
+      return form.name.trim() !== "" && form.value.trim() !== "";
+    case "path":
+      return form.folder.trim() !== "";
+  }
+}
+
 /** The review of a change to the startup files, a suggested fix, or undoing a change (D63), as `env set` shows it. */
 export function EnvModal({ target, home, onCancel, onQueued }: Props) {
   const [phase, setPhase] = useState<Phase>(() =>
@@ -95,7 +107,7 @@ export function EnvModal({ target, home, onCancel, onQueued }: Props) {
 
   const submitForm = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (phase.kind !== "form") return;
+    if (phase.kind !== "form" || !formReady(phase.form)) return;
     setAsked(phase.form);
     plan(planEnvironmentChange(changeOf(phase.form)).then((review) => ({ kind: "change", review })));
   };
@@ -144,7 +156,7 @@ export function EnvModal({ target, home, onCancel, onQueued }: Props) {
         </div>
       </div>
       {phase.kind === "form" ? (
-        <form id="env-form" className="modal-body env-form" onSubmit={submitForm}>
+        <form id="env-form" className="modal-body env-form" onSubmit={submitForm} noValidate>
           <EnvFields form={phase.form} onForm={(form) => setPhase({ kind: "form", form })} firstFieldRef={firstFieldRef} />
         </form>
       ) : (
@@ -182,7 +194,7 @@ export function EnvModal({ target, home, onCancel, onQueued }: Props) {
           </button>
         )}
         {phase.kind === "form" ? (
-          <button type="submit" form="env-form" className="btn primary">
+          <button type="submit" form="env-form" className="btn primary" disabled={!formReady(phase.form)}>
             Review…
           </button>
         ) : (
@@ -248,7 +260,7 @@ function EnvFields({
               className="text mono"
               value={form.name}
               readOnly={form.named}
-              required
+              aria-required="true"
               spellCheck={false}
               onChange={(event) => onForm({ ...form, name: event.target.value })}
             />
@@ -286,7 +298,7 @@ function EnvFields({
               className="text mono"
               value={form.name}
               readOnly={form.named}
-              required
+              aria-required="true"
               spellCheck={false}
               onChange={(event) => onForm({ ...form, name: event.target.value })}
             />
@@ -297,7 +309,7 @@ function EnvFields({
               ref={form.named ? firstFieldRef : undefined}
               className="text mono"
               value={form.value}
-              required
+              aria-required="true"
               spellCheck={false}
               placeholder="ls -l"
               onChange={(event) => onForm({ ...form, value: event.target.value })}
@@ -315,7 +327,7 @@ function EnvFields({
               ref={firstFieldRef}
               className="text mono"
               value={form.folder}
-              required
+              aria-required="true"
               spellCheck={false}
               placeholder="/home/you/tools/bin"
               onChange={(event) => onForm({ ...form, folder: event.target.value })}
