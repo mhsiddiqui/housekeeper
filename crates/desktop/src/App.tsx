@@ -17,6 +17,8 @@ import {
 import { activeCount, CHANGE_DOING_TEXT, isActive, mergeTask, taskStateText } from "./changes";
 import { SetupDialog, ShortcutsDialog } from "./Dialogs";
 import { Drawer } from "./Drawer";
+import { Environment } from "./Environment";
+import { EnvModal, type EnvTarget } from "./EnvModal";
 import { History } from "./History";
 import { HoldModal, type HoldTarget } from "./HoldModal";
 import { IconModal, type IconTarget } from "./IconModal";
@@ -79,14 +81,17 @@ export default function App() {
   const [updating, setUpdating] = useState<UpdateTarget | null>(null);
   const [notesOf, setNotesOf] = useState<Update | null>(null);
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null);
-  // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download.
+  const [envTarget, setEnvTarget] = useState<EnvTarget | null>(null);
+  // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download,
+  // a change to the environment.
   const reviewing =
     removeKey !== null ||
     iconTarget !== null ||
     holdTarget !== null ||
     updating !== null ||
     notesOf !== null ||
-    downloadTarget !== null;
+    downloadTarget !== null ||
+    envTarget !== null;
 
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -95,6 +100,8 @@ export default function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [tasksError, setTasksError] = useState<string | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
+  // Changes when a change that may touch the startup files ends, so the Environment view reads them again.
+  const [envVersion, setEnvVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -233,6 +240,8 @@ export default function App() {
         setAnnouncement(`${task.title}: ${taskStateText(task.state)}`);
       if (!live || isActive(task) || (before && !isActive(before))) return;
       setHistoryVersion((version) => version + 1);
+      if (task.change === "environment" || task.change === "undo" || task.change === "remove")
+        setEnvVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
       if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
       // A done update leaves the stored check; its downloads wait in Activity for their install review.
@@ -407,6 +416,14 @@ export default function App() {
     [queued],
   );
 
+  const envQueued = useCallback(
+    (task: Task) => {
+      setEnvTarget(null);
+      queued(task);
+    },
+    [queued],
+  );
+
   // Back to where the drawer was opened from, once the window is no longer inert.
   useEffect(() => {
     if (openKey !== null) return;
@@ -529,7 +546,9 @@ export default function App() {
             </button>
           </header>
           <main className="main">
-            {view === "updates" ? (
+            {view === "environment" ? (
+              <Environment version={envVersion} home={about?.home ?? ""} onReview={setEnvTarget} />
+            ) : view === "updates" ? (
               <Updates
                 check={updateCheck}
                 checking={checkingUpdates}
@@ -550,7 +569,7 @@ export default function App() {
                 onUpdateAgain={setUpdating}
               />
             ) : view === "history" ? (
-              <History version={historyVersion} />
+              <History version={historyVersion} onUndo={(number, title) => setEnvTarget({ kind: "undo", number, title })} />
             ) : view === "settings" ? (
               <Settings
                 settings={settings}
@@ -652,6 +671,9 @@ export default function App() {
       {notesOf !== null && <NotesModal update={notesOf} onClose={() => setNotesOf(null)} />}
       {downloadTarget !== null && (
         <DownloadModal target={downloadTarget} onCancel={() => setDownloadTarget(null)} onQueued={downloadQueued} />
+      )}
+      {envTarget !== null && (
+        <EnvModal target={envTarget} home={about?.home ?? ""} onCancel={() => setEnvTarget(null)} onQueued={envQueued} />
       )}
       {dialog === "setup" && (
         <SetupDialog

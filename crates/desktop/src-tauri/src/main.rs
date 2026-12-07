@@ -12,9 +12,10 @@ use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Actor, Availability, FilesFrom, HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, Leftovers,
-    Lookup, MEASURE_BUDGET, NotesLookup, Package, RemovalPlan, Scan, Selection, Shared, SourceId, SourceInfo, Step,
-    SystemInfo, UpdateCheck, UpdateChoice, UpdateReview, UpdaterInfo,
+    Actor, Availability, EnvChange, EnvReview, Environment, FilesFrom, HoldReview, Host, Housekeeper, IconChoice,
+    IconReview, Inspection, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, RemovalPlan, Scan, Selection,
+    Shared, SourceId, SourceInfo, Step, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice, UpdateReview,
+    UpdaterInfo, Which,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
@@ -37,6 +38,8 @@ struct Backend {
     checking: Mutex<()>,
     reviews: Mutex<Reviews>,
     changes: Changes,
+    /// The user's home folder, which the page shows paths from as `~`.
+    home: String,
 }
 
 type Handle = Arc<Backend>;
@@ -559,6 +562,127 @@ fn hold(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
     backend.changes.queue(Reviewed::Hold(review), Leftovers::default())
 }
 
+/// What the startup files set and the fixes suggested for it, for the Environment view.
+#[derive(Serialize)]
+struct EnvironmentView {
+    environment: Environment,
+    suggestions: Suggestions,
+}
+
+/// Every variable, `PATH` change and alias the startup files set, each shell's `PATH` and the running session's
+/// (D62, D64), and the suggested fixes, each planned (D64). Reads the files and every source; runs none of them.
+#[tauri::command]
+async fn environment(backend: State<'_, Handle>) -> Result<EnvironmentView, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        Ok(EnvironmentView {
+            environment: housekeeper.environment(),
+            suggestions: housekeeper.suggestions(),
+        })
+    })
+    .await
+}
+
+/// What runs for `command`: its aliases, and every program of that name on the `PATH` with who installed it (D64).
+#[tauri::command]
+async fn which(backend: State<'_, Handle>, command: String) -> Result<Which, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || Ok(backend.housekeeper()?.which(&command))).await
+}
+
+/// A change to the startup files, for the user to review; carried out by `change_environment` with its number (D63).
+#[derive(Serialize)]
+struct EnvChangeReview {
+    review: u64,
+    #[serde(flatten)]
+    plan: EnvReview,
+    /// Why it cannot be carried out; `change_environment` refuses it.
+    refusal: Option<String>,
+}
+
+/// Keeps `plan` for `change_environment` and gives its review.
+fn keep_environment_change(backend: &Backend, plan: EnvReview) -> EnvChangeReview {
+    let refusal = plan.refusal();
+    let review = backend.reviews().keep(Reviewed::Environment(Box::new(plan.clone())));
+    EnvChangeReview { review, plan, refusal }
+}
+
+/// Plans `change` (a variable, an alias or a `PATH` folder set, moved or taken out) and keeps the plan.
+#[tauri::command]
+async fn plan_environment_change(backend: State<'_, Handle>, change: EnvChange) -> Result<EnvChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let plan = backend.housekeeper()?.plan_environment_change(change);
+        Ok(keep_environment_change(&backend, plan))
+    })
+    .await
+}
+
+/// Plans the suggested fix `id` from the startup files as they are now, and keeps the plan.
+#[tauri::command]
+async fn plan_fix(backend: State<'_, Handle>, id: String) -> Result<EnvChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let suggestion = backend
+            .housekeeper()?
+            .suggestions()
+            .suggestions
+            .into_iter()
+            .find(|suggestion| suggestion.id == id)
+            .ok_or("the startup files changed, and this fix is no longer suggested")?;
+        Ok(keep_environment_change(&backend, suggestion.review))
+    })
+    .await
+}
+
+/// Queues the change to the startup files reviewed as `review`.
+#[tauri::command]
+fn change_environment(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
+    let Some(Reviewed::Environment(plan)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; plan the change again".into());
+    };
+    if let Some(why) = plan.refusal() {
+        return Err(format!("the startup files cannot be changed: {why}"));
+    }
+    backend.changes.queue(Reviewed::Environment(plan), Leftovers::default())
+}
+
+/// Undoing a change from the history, for the user to review; carried out by `undo` with its number (D63).
+#[derive(Serialize)]
+struct UndoChangeReview {
+    review: u64,
+    #[serde(flatten)]
+    undo: UndoReview,
+    /// Why it cannot be carried out; `undo` refuses it.
+    refusal: Option<String>,
+}
+
+/// Plans undoing the change `number` of the history (1 the oldest), and keeps the plan for `undo`.
+#[tauri::command]
+async fn plan_undo(backend: State<'_, Handle>, number: usize) -> Result<UndoChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let undo = backend.housekeeper()?.plan_undo(Some(number))?;
+        let refusal = undo.refusal();
+        let review = backend.reviews().keep(Reviewed::Undo(Box::new(undo.clone())));
+        Ok(UndoChangeReview { review, undo, refusal })
+    })
+    .await
+}
+
+/// Queues the undo reviewed as `review`.
+#[tauri::command]
+fn undo(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
+    let Some(Reviewed::Undo(undo)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; plan the undo again".into());
+    };
+    if let Some(why) = undo.refusal() {
+        return Err(format!("change {} cannot be undone: {why}", undo.number));
+    }
+    backend.changes.queue(Reviewed::Undo(undo), Leftovers::default())
+}
+
 /// Inspects the `index`th file the finished update `task` downloaded, as the newer build of the package it replaces
 /// (D61), and keeps its install plan for `install`.
 #[tauri::command]
@@ -598,6 +722,8 @@ struct About {
     /// Why steps that need root cannot run here; `None` when they can.
     root_helper: Option<String>,
     files: KeptFiles,
+    /// The user's home folder, which the page shows paths from as `~`.
+    home: String,
 }
 
 /// Housekeeper's version, the system, which sources are here, whether the root helper can be reached, and where
@@ -618,6 +744,7 @@ async fn about(backend: State<'_, Handle>) -> Result<About, String> {
             updaters: housekeeper.updaters(),
             root_helper: housekeeper.root_helper_problem(),
             files: housekeeper.kept_files(),
+            home: backend.home.clone(),
         })
     })
     .await
@@ -675,6 +802,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + 
 
 fn main() -> Result<(), tauri::Error> {
     let host = Host::local();
+    let home = host.home().to_string_lossy().into_owned();
     let housekeeper = housekeeper_platform::detect(&host)
         .map(|platform| Housekeeper::new(platform, host))
         .map_err(|e| e.to_string());
@@ -685,6 +813,7 @@ fn main() -> Result<(), tauri::Error> {
         checking: Mutex::new(()),
         reviews: Mutex::new(Reviews::default()),
         changes,
+        home,
     });
     tauri::Builder::default()
         .manage(Arc::clone(&backend))
@@ -723,7 +852,14 @@ fn main() -> Result<(), tauri::Error> {
             release_notes,
             plan_hold,
             hold,
-            inspect_download
+            inspect_download,
+            environment,
+            which,
+            plan_environment_change,
+            plan_fix,
+            change_environment,
+            plan_undo,
+            undo
         ])
         .run(tauri::generate_context!())
 }

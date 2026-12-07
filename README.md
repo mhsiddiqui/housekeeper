@@ -598,6 +598,13 @@ Fix:        Take the repeats of /home/ana/.local/bin off PATH
 A fix is offered only when a line in your home folder is involved; one whose plan is blocked (its line is computed or
 runs under a condition) says why. `--json` prints the list, or with an ID and `--dry-run`, the plan.
 
+#### In the desktop app
+The desktop app's Environment view shows the same: each variable and alias with where it is set, which shells or
+apps read it and who added it; each shell's `PATH` in order, with the folders that are missing, repeated or not given
+to the running apps yet; what runs for a command; and the suggested fixes. Setting a variable or an alias, putting a
+folder on `PATH` or moving it to the front or the end, taking one out, and each fix show the lines they would change,
+file by file, before anything changes, then run in Activity. History offers undoing each change to the environment.
+
 ### What is this file?
 `housekeeper inspect` takes a file you downloaded and says what it is, what is inside, whether it is made for this
 system and how it would be installed, before anything installs it. It knows `.deb`, `.rpm`, Arch packages
@@ -783,7 +790,7 @@ and the desktop app, packaged with the command line, as an AppImage and for the 
 the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
-fixes (`env fix`). Next: the desktop app's Environment view and secrets in the keyring, discovery, cleanup, and a
+fixes (`env fix`), with the desktop app's Environment view. Next: secrets in the keyring, discovery, cleanup, and a
 tracked terminal for install scripts.
 
 ## Documentation

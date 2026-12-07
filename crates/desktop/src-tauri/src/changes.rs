@@ -8,8 +8,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
 use housekeeper_core::{
-    Cancel, Details, Event, HoldReview, Housekeeper, IconReview, Inspection, InstallAfter, Leftovers, LockHolder,
-    UpdateReview,
+    Cancel, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview, Inspection, InstallAfter, Leftovers,
+    LockHolder, UndoReview, UpdateReview,
 };
 use serde::Serialize;
 
@@ -24,6 +24,10 @@ pub enum Reviewed {
     /// Updates as planned; a task carries out one source's plan, so it is queued with that plan alone.
     Update(Box<UpdateReview>),
     Hold(Box<HoldReview>),
+    /// A change to the startup files (D63).
+    Environment(Box<EnvReview>),
+    /// Putting back the files a change of the history changed (D63).
+    Undo(Box<UndoReview>),
 }
 
 /// Reviews waiting to be carried out, by number.
@@ -170,6 +174,13 @@ impl Changes {
                 review.package.display_name().to_string(),
                 Vec::new(),
             ),
+            Reviewed::Environment(plan) => (Change::Environment, plan.change.item(), plan.change.title(), Vec::new()),
+            Reviewed::Undo(undo) => (
+                Change::Undo,
+                undo.entry.item.clone(),
+                undo.entry.title.clone(),
+                Vec::new(),
+            ),
         };
         let (updates, allowed_removals) = match &reviewed {
             Reviewed::Update(review) => (
@@ -290,6 +301,8 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             Reviewed::Icon(review) => housekeeper.icon_still_as_reviewed(review),
             Reviewed::Update(review) => housekeeper.updates_still_as_reviewed(review),
             Reviewed::Hold(review) => housekeeper.hold_still_as_reviewed(review),
+            Reviewed::Environment(plan) => housekeeper.environment_still_as_reviewed(plan),
+            Reviewed::Undo(undo) => housekeeper.undo_still_as_reviewed(undo),
         };
         if let Err(reason) = checked {
             tell(work.id, &|task| {
@@ -326,6 +339,8 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
                 }
             },
             Reviewed::Hold(review) => housekeeper.hold(review, &work.cancel, &events),
+            Reviewed::Environment(plan) => housekeeper.change_environment(plan, &work.cancel, &events),
+            Reviewed::Undo(undo) => housekeeper.undo(undo, &work.cancel, &events),
         };
         tell(work.id, &|task| {
             task.state = TaskState::Finished {
