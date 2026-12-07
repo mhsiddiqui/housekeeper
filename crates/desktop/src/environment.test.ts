@@ -24,6 +24,8 @@ describe("changeTitle", () => {
       "Set JAVA_HOME to /opt/jdk",
     );
     expect(changeTitle({ kind: "set-variable", name: "GITHUB_TOKEN", value: "ghp_x" })).toBe("Set GITHUB_TOKEN");
+    // Core's rule is case-sensitive: a lowercase name is written to a file like any other.
+    expect(changeTitle({ kind: "set-variable", name: "api_token", value: "x" })).toBe("Set api_token to x");
     expect(changeTitle({ kind: "add-path", folder: "/opt/go/bin", end: true, moves: true })).toBe(
       "Move /opt/go/bin to the end of PATH",
     );

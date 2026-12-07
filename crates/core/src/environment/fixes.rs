@@ -63,6 +63,8 @@ pub enum Finding {
     },
     /// An alias that runs `command` (`fgrep` or `egrep`), which GNU grep calls obsolescent.
     Obsolete { name: String, command: String },
+    /// A secret a line of the user's writes in plain text, where the keyring could keep it (D65).
+    PlainSecret { name: String },
 }
 
 impl Finding {
@@ -76,12 +78,13 @@ impl Finding {
             Self::Missing { .. } => "missing",
             Self::Hides { .. } => "hides",
             Self::Obsolete { .. } => "obsolete",
+            Self::PlainSecret { .. } => "plain-secret",
         }
     }
 }
 
 /// A finding and the change that fixes it, planned for review (D64).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Suggestion {
     /// The finding's kind and what the fix changes (`menu-lacks:variable:JAVA_HOME`), the same while the files say
     /// the same: what `housekeeper env fix` takes.
@@ -95,7 +98,7 @@ pub struct Suggestion {
 }
 
 /// The suggested fixes for the startup files as they are now.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Suggestions {
     pub schema: u32,
     pub suggestions: Vec<Suggestion>,
@@ -107,8 +110,9 @@ impl Housekeeper {
     /// What the startup files set that likely does not do what the user expects, each with a change that fixes it,
     /// planned for review (D64): a variable or alias only bash gets while the user's shell is zsh, a variable
     /// development tools look for that the apps started from the menu do not get, a global `LD_LIBRARY_PATH`, a
-    /// folder on `PATH` again or missing, an alias that hides a program or runs `fgrep` or `egrep`. Reads the files,
-    /// asks what the menu apps get, and looks for programs on Housekeeper's own `PATH`; changes nothing.
+    /// folder on `PATH` again or missing, an alias that hides a program or runs `fgrep` or `egrep`, a secret written in
+    /// plain text (D65). Reads the files, asks what the menu apps get, and looks for programs on Housekeeper's own
+    /// `PATH`; changes nothing.
     pub fn suggestions(&self) -> Suggestions {
         let login = self.platform.login_path(&self.host);
         let mut environment = read(&self.host, &login, &self.platform.environment_files(&self.host));
@@ -176,6 +180,7 @@ impl Finder<'_> {
         self.library_path(&mut found);
         self.path_folders(&mut found);
         self.aliases(&mut found);
+        self.plain_secrets(&mut found);
         found
     }
 
@@ -435,6 +440,30 @@ impl Finder<'_> {
             }
         }
         found.extend(hides);
+    }
+
+    /// Secrets that lines of the user's write in plain text, where any program that reads the file can see them: the
+    /// keyring can keep them instead (D65). A line that computes the value (`$(pass show …)`) keeps none.
+    fn plain_secrets(&self, found: &mut Vec<Found>) {
+        let plain = |setting: &Setting| !setting.computed && self.yours(&setting.location);
+        let mut names: Vec<&str> = Vec::new();
+        for setting in &self.environment.settings {
+            let Sets::Variable { name, secret: true, .. } = &setting.sets else {
+                continue;
+            };
+            if !plain(setting) || names.contains(&name.as_str()) {
+                continue;
+            }
+            names.push(name);
+            found.push((
+                Finding::PlainSecret { name: name.clone() },
+                self.of(name, false)
+                    .filter(|setting| plain(setting))
+                    .map(|setting| setting.location.clone())
+                    .collect(),
+                EnvChange::MoveToKeyring { name: name.clone() },
+            ));
+        }
     }
 }
 
@@ -731,6 +760,31 @@ mod tests {
                 line: 1
             }]
         );
+    }
+
+    #[test]
+    fn a_secret_a_line_of_yours_writes_out_is_offered_to_the_keyring_and_never_shown() {
+        let fixture = Fixture::new();
+        fixture.file(
+            &home(".bashrc").to_string_lossy(),
+            "export GH_TOKEN=ghp_x\nexport NPM_TOKEN=\"$(cat ~/.npm-token)\"\n",
+        );
+        let hk = housekeeper(&fixture);
+
+        let suggestions = hk.suggestions();
+        // A value computed when the shell starts is not written in the file.
+        assert_eq!(ids(&suggestions), ["plain-secret:variable:GH_TOKEN"]);
+        let suggestion = &suggestions.suggestions[0];
+        assert_eq!(
+            suggestion.lines,
+            [Location {
+                file: home(".bashrc"),
+                line: 1
+            }]
+        );
+        // Without the keyring's command, the fix says why it cannot be made.
+        assert_eq!(suggestion.review.blockers, ["keyring is not installed"]);
+        assert!(!serde_json::to_string(&suggestions).unwrap().contains("ghp_x"));
     }
 
     #[test]

@@ -544,7 +544,7 @@ Set EDITOR to nvim
   + export EDITOR='nvim'
 
 Plan:       as you: change line 42 of /home/ana/.bashrc
-            each step keeps a copy of its file first, which `housekeeper undo` puts back
+            each step that changes a file keeps a copy of it first, which `housekeeper undo` puts back
             note: shells started from now on get it; those open now keep what they have
 ```
 
@@ -555,7 +555,7 @@ value written out) is changed where it is. Anything new goes into Housekeeper's 
 the menu, which read it at your next login. `--for shells`, `--for menu` or `--for everywhere` (the default for
 something new) says who gets it. If you edit Housekeeper's files by hand, it stops writing them until you move your
 lines to your own files. Files outside your home folder (`/etc/environment`, `/etc/profile.d`) are never changed, and
-variables whose names look like secrets are not written.
+a variable whose name looks like a secret is never written to a file (see Secrets below).
 
 Every file is copied to `~/.local/state/housekeeper/backups` just before it changes. `housekeeper undo` undoes the
 latest change to the environment by putting those copies back; `housekeeper undo N` undoes change `N` of
@@ -580,6 +580,8 @@ the change that fixes it; `housekeeper env fix ID` shows that change's plan, ask
 - **Aliases:** one named like a program on `PATH` that runs something else (`alias cat=batcat` hides `/usr/bin/cat`
   when you type it; the fix unsets it), and one that runs `fgrep` or `egrep`, which GNU grep calls obsolescent (the fix
   writes `grep -F` or `grep -E`).
+- **Secrets in plain text:** a line of yours that writes out the value of a variable whose name looks like a secret.
+  The fix moves the value into the keyring and takes the line out (see Secrets below).
 
 ```text
 $ housekeeper env fix
@@ -598,12 +600,41 @@ Fix:        Take the repeats of /home/ana/.local/bin off PATH
 A fix is offered only when a line in your home folder is involved; one whose plan is blocked (its line is computed or
 runs under a condition) says why. `--json` prints the list, or with an ID and `--dry-run`, the plan.
 
+#### Secrets
+A variable whose name looks like a secret (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) is never written to a
+file: its value goes into the system keyring, through libsecret's `secret-tool` (GNOME Keyring, KWallet, KeePassXC;
+Debian and Ubuntu have it in `libsecret-tools`). `housekeeper env set GITHUB_TOKEN` without a value asks for it and
+does not show what you type, or reads it from standard input (then with `--yes`), so it stays out of your shell's
+history. Housekeeper's files read it from the keyring as each shell starts and set it only when the keyring answers:
+a shell where the keyring is locked or cannot be reached (an SSH login, often) does not get it. Lines of yours that
+set it are taken out. The apps started from the menu cannot get a secret, since their file cannot run a command. The
+value never shows in a plan, its JSON or `housekeeper history`, and lines that hold one are shown without it.
+`housekeeper env unset` takes the line out and leaves the value in the keyring, so `housekeeper undo` gives it back; a
+passwords app deletes it. A secret already written in a line of yours is a suggested fix:
+
+```text
+$ housekeeper env fix plain-secret:variable:GITHUB_TOKEN
+…
+Move GITHUB_TOKEN into the keyring
+
+~/.bashrc:2
+  - export GITHUB_TOKEN=…
+
+~/.config/housekeeper/env.sh
+  + GITHUB_TOKEN="$(secret-tool lookup application housekeeper variable GITHUB_TOKEN 2>/dev/null)" && export GITHUB_TOKEN || unset GITHUB_TOKEN
+…
+Plan:       as you: keep GITHUB_TOKEN's value in the keyring: secret-tool store '--label=GITHUB_TOKEN, an environment variable set with Housekeeper' application housekeeper variable GITHUB_TOKEN
+            as you: take line 2 out of /home/ana/.bashrc
+            …
+```
+
 #### In the desktop app
 The desktop app's Environment view shows the same: each variable and alias with where it is set, which shells or
 apps read it and who added it; each shell's `PATH` in order, with the folders that are missing, repeated or not given
 to the running apps yet; what runs for a command; and the suggested fixes. Setting a variable or an alias, putting a
 folder on `PATH` or moving it to the front or the end, taking one out, and each fix show the lines they would change,
 file by file, before anything changes, then run in Activity. History offers undoing each change to the environment.
+A secret's value is hidden as you type it and goes into the keyring, as with `env set`.
 
 ### What is this file?
 `housekeeper inspect` takes a file you downloaded and says what it is, what is inside, whether it is made for this
@@ -718,9 +749,10 @@ which keeps the groups it shows and their installs.
   `~/.cache/housekeeper` (the last scan); and, while it installs a package file, the root helper's copy of it in
   `/var/cache/housekeeper`, removed afterwards. Besides these, it writes what a plan you reviewed says: an AppImage's
   menu entry and icon, or a copy of an app's menu entry with the icon you chose in `~/.local/share/applications`, and
-  that image in `~/.local/share/icons/housekeeper`; for a change to your environment, its own startup files and the
-  lines of yours the plan showed, and for a removal, the lines of your startup files you chose, each file copied first
-  (undoing a change removes a file it created, after copying it too).
+  that image in `~/.local/share/icons/housekeeper`; for a change to your environment, its own startup files, the
+  lines of yours the plan showed and a secret's value in your keyring (never in a file), and for a removal, the lines
+  of your startup files you chose, each file copied first (undoing a change removes a file it created, after copying
+  it too).
 - **Nothing leaves the machine.** Housekeeper makes no network connections, and has no account and no telemetry.
 
 ## Supported distributions
@@ -790,8 +822,8 @@ and the desktop app, packaged with the command line, as an AppImage and for the 
 the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
-fixes (`env fix`), with the desktop app's Environment view. Next: secrets in the keyring, discovery, cleanup, and a
-tracked terminal for install scripts.
+fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring. Next: discovery,
+cleanup, and a tracked terminal for install scripts.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

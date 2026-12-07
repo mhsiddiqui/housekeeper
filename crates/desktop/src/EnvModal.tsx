@@ -7,7 +7,7 @@ import {
   planUndo,
   undo as queueUndo,
 } from "./api";
-import { changeTitle, lineGroups, tilde } from "./environment";
+import { changeTitle, isSecret, lineGroups, tilde } from "./environment";
 import { Busy, ListCallout, Modal } from "./parts";
 import { StepList } from "./Plan";
 import type { EnvChange, EnvChangeReview, Reach, Task, UndoChangeReview } from "./types";
@@ -51,8 +51,11 @@ const REACHES: { value: Reach | null; label: string }[] = [
 /** The change a filled-in form asks for. */
 function changeOf(form: EnvForm): EnvChange {
   switch (form.kind) {
-    case "variable":
-      return { kind: "set-variable", name: form.name.trim(), value: form.value, reach: form.reach ?? undefined };
+    case "variable": {
+      // A secret is for the shells alone: the keyring keeps it, which the menu apps' file cannot read (D65).
+      const name = form.name.trim();
+      return { kind: "set-variable", name, value: form.value, reach: isSecret(name) ? undefined : (form.reach ?? undefined) };
+    }
     case "alias":
       return { kind: "set-alias", name: form.name.trim(), value: form.value };
     case "path":
@@ -234,7 +237,8 @@ function EnvFields({
   );
 
   switch (form.kind) {
-    case "variable":
+    case "variable": {
+      const secret = isSecret(form.name.trim());
       return (
         <>
           <label className="field">
@@ -254,14 +258,24 @@ function EnvFields({
             <input
               ref={form.named ? firstFieldRef : undefined}
               className="text mono"
+              type={secret ? "password" : "text"}
+              autoComplete="off"
               value={form.value}
               spellCheck={false}
               onChange={(event) => onForm({ ...form, value: event.target.value })}
             />
           </label>
-          {reachChoice(form.reach, (reach) => onForm({ ...form, reach }))}
+          {secret ? (
+            <p className="note dim">
+              Its name says it holds a secret, so the value goes into the keyring, never into a file: the shells read it
+              from there as each starts. The apps started from the menu cannot get it.
+            </p>
+          ) : (
+            reachChoice(form.reach, (reach) => onForm({ ...form, reach }))
+          )}
         </>
       );
+    }
     case "alias":
       return (
         <>
@@ -353,8 +367,10 @@ function ChangeReview({ review, home }: { review: EnvChangeReview; home: string 
       <ListCallout tone="warn" title="Worth knowing" items={review.cautions} />
       <div className="section-title">What Housekeeper does</div>
       <StepList steps={review.steps.map((step) => ({ step }))} label="Steps, in order" />
-      {review.steps.length > 0 && (
-        <p className="note dim">Each step keeps a copy of its file first, so History can undo the change.</p>
+      {review.steps.some(({ action }) =>
+        ["replace-file", "edit-line", "append-text", "restore-file"].includes(action.kind),
+      ) && (
+        <p className="note dim">Each step that changes a file keeps a copy of it first, so History can undo the change.</p>
       )}
     </>
   );

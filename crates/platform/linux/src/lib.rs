@@ -32,9 +32,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use housekeeper_core::{
-    Host, IconChoice, IconPlan, Launcher, LeftoverKind, Metainfo, OwnFiles, PackageHold, PackageInstall, PackageLock,
-    PackageRemoval, PackageUpgrade, Platform, Recognised, RootHelper, ScanContext, Source, SourceError, SourceKind,
-    StartupFiles, SystemInfo, path_dirs,
+    Host, IconChoice, IconPlan, Keyring, Launcher, LeftoverKind, Metainfo, OwnFiles, PackageHold, PackageInstall,
+    PackageLock, PackageRemoval, PackageUpgrade, Platform, Recognised, RootHelper, ScanContext, Source, SourceError,
+    SourceKind, StartupFiles, SystemInfo, path_dirs,
 };
 
 use crate::distro::Distro;
@@ -221,6 +221,10 @@ impl Platform for LinuxPlatform {
     /// `environment.d` file for the apps started from the menu (D63).
     fn own_environment(&self, host: &Host) -> Option<OwnFiles> {
         Some(environment::own_files(host))
+    }
+
+    fn keyring(&self) -> Option<&dyn Keyring> {
+        Some(&environment::SecretTool)
     }
 
     /// The formats every source declares, other distributions' native ones included (D45).

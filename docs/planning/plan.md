@@ -100,7 +100,7 @@ tools' own. Decided in change 0078 (D57–D61).
 | 7.10 ✅ | Desktop app: Updates view (check, what's new, update one or all through Activity), holds in the item view, the last check shown at start; downloaded builds installed from Activity after their install review (change 0088) |
 | 7.11 ✅ | Updates the root helper refuses because they now remove packages (Tumbleweed's `zypper dup`): the helper reports which, and the user can run the same update again allowing just those removals (`housekeeper update --allow-removal NAME`, and in Activity); chosen by the owner in change 0088 (D59, change 0089) |
 
-## Phase 8: Environment 🚧
+## Phase 8: Environment ✅
 Goal: one view of every variable, PATH entry and alias the user's shells and apps get, where each is set and who
 added it, read from the files without running them; changes go into Housekeeper's own files (and an existing line
 only when that entry is edited), each reviewed, backed up and undoable. Decided in change 0092 (D62–D66).
@@ -113,7 +113,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 | 8.4 ✅ | Removing an app also removes the lines it added (D36's shell lines): listed in the removal review, the ones that only point at the item's folder ticked, each removed with a backup (D66, change 0096) |
 | 8.5 ✅ | Suggested fixes, each with its own reviewed plan: variables or aliases only bash sees while zsh is the login shell, variables apps started from the menu cannot see (`JAVA_HOME`, `ANDROID_HOME`), a global `LD_LIBRARY_PATH`, duplicate and missing PATH folders, an alias that hides a command or uses `fgrep`/`egrep`; `housekeeper env fix` (D64, change 0097) |
 | 8.6 ✅ | Desktop app: Environment view (every entry with where it is set, PATH in order with its findings, which command runs, suggested fixes), changes reviewed and carried out through Activity, undo from History (D51, change 0098) |
-| 8.7 ⬜ | Secrets in the system keyring: a variable that looks like a secret is stored with `secret-tool` and loaded from it, never written to a file; an existing plain-text one can be moved there (D65) |
+| 8.7 ✅ | Secrets in the system keyring: a variable that looks like a secret is stored with `secret-tool` and loaded from it, never written to a file; an existing plain-text one can be moved there (D65, change 0099) |
 
 ## Phase 9: Discover ⬜
 Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`). Fetched by the backend, cached, HTML turned into

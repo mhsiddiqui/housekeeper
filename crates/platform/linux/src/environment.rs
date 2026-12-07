@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use housekeeper_core::{Cmd, FileType, Host, OwnFiles, Reader, SourceError, StartupFile, StartupFiles, Syntax};
+use housekeeper_core::{
+    Cmd, FileType, Host, Keyring, OwnFiles, Reader, SourceError, StartupFile, StartupFiles, Syntax,
+};
 
 /// The shadow suite's `login` when `/etc/login.defs` names no `ENV_PATH`.
 const LOGIN_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
@@ -235,6 +237,38 @@ pub(crate) fn own_files(host: &Host) -> OwnFiles {
             .has_program("systemctl")
             .then(|| config.join("environment.d").join("60-housekeeper.conf")),
         loaders,
+    }
+}
+
+/// The Secret Service keyring (GNOME Keyring, KWallet, KeePassXC…) through libsecret's `secret-tool`, each value
+/// filed under the attributes `application housekeeper` and `variable <name>` (D65).
+pub(crate) struct SecretTool;
+
+impl Keyring for SecretTool {
+    fn missing(&self, host: &Host) -> Option<String> {
+        (!host.has_program("secret-tool")).then(|| {
+            "secret-tool, libsecret's command for the keyring, is not installed (Debian and Ubuntu have it in \
+             libsecret-tools)"
+                .to_string()
+        })
+    }
+
+    fn store(&self, name: &str) -> Vec<String> {
+        vec![
+            "secret-tool".into(),
+            "store".into(),
+            format!("--label={name}, an environment variable set with Housekeeper"),
+            "application".into(),
+            "housekeeper".into(),
+            "variable".into(),
+            name.into(),
+        ]
+    }
+
+    fn lookup(&self, name: &str) -> Vec<String> {
+        ["secret-tool", "lookup", "application", "housekeeper", "variable", name]
+            .map(str::to_string)
+            .into()
     }
 }
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::environment::{OwnFiles, StartupFiles};
+use crate::environment::{Keyring, OwnFiles, StartupFiles};
 use crate::helper::{PackageHold, PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
 use crate::host::Host;
 use crate::icon::{IconChoice, IconPlan};
@@ -126,6 +126,12 @@ pub trait Platform: Send + Sync {
     /// Where Housekeeper writes the environment entries the user sets with it, and the startup files that load the
     /// shells' one (D63); `None` when the platform has no such files.
     fn own_environment(&self, _host: &Host) -> Option<OwnFiles> {
+        None
+    }
+
+    /// The system keyring, where a variable's value can be kept instead of a startup file (D65); `None` when there is
+    /// none Housekeeper can use.
+    fn keyring(&self) -> Option<&dyn Keyring> {
         None
     }
 

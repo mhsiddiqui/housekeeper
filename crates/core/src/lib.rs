@@ -42,8 +42,8 @@ pub use cache::StoredScan;
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use environment::{
-    AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, Finding, LineChange, LineUse, Location, OwnFiles,
-    PathFolder, Reach, ReadFile, Reader, Session, SessionFolder, SessionVariable, Sets, Setting, ShellPath,
+    AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, Finding, Keyring, LineChange, LineUse, Location,
+    OwnFiles, PathFolder, Reach, ReadFile, Reader, Session, SessionFolder, SessionVariable, Sets, Setting, ShellPath,
     StartupFile, StartupFiles, Suggestion, Suggestions, Syntax, ToolFolder, Uncertain, Uncertainty, Which, is_secret,
 };
 pub use group::{AppGroup, Shared};
@@ -66,7 +66,8 @@ pub use notes::NotesLookup;
 pub use platform::{Platform, path_dirs};
 pub use queue::{Cancel, Event, Job, LockHolder, Outcome, PackageLock, Queue};
 pub use remove::{
-    Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo,
+    Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Remover, SecretValue, Simulation, Simulator, Step, Tier,
+    UpgradeTo,
 };
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};

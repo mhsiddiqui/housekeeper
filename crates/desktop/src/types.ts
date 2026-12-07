@@ -137,11 +137,16 @@ export type Action =
   | { kind: "download"; url: string; to: string; digest?: FileDigest }
   /** Writes one of Housekeeper's files whole, while it has checksum `sha256` (none: while it is not there; D63). */
   | { kind: "replace-file"; path: string; contents: string; sha256?: string }
-  /** Replaces line `line` with `with`, or takes it out when there is no `with`, while it reads `text` (D63). */
-  | { kind: "edit-line"; path: string; line: number; text: string; with?: string }
+  /**
+   * Replaces line `line` with `with`, or takes it out when there is no `with`, while it reads `text` (D63); a line
+   * that sets a secret shows no value in `text` and is checked by its checksum, `sha256` (D65).
+   */
+  | { kind: "edit-line"; path: string; line: number; text: string; with?: string; sha256?: string }
   | { kind: "append-text"; path: string; text: string }
   /** Puts back the copy a change kept, or removes the file when there was none (D63). */
-  | { kind: "restore-file"; path: string; copy?: string; sha256?: string };
+  | { kind: "restore-file"; path: string; copy?: string; sha256?: string }
+  /** Keeps a variable's value in the keyring: `argv` reads it on its standard input, and it is never sent (D65). */
+  | { kind: "store-secret"; name: string; argv: string[] };
 
 /** A checksum a file's publisher gives, to check a download against (D61). */
 export interface FileDigest {
@@ -587,14 +592,16 @@ export type Reach = "everywhere" | "shells" | "menu";
 
 /** A change to the environment, as the user asks for it (D63). */
 export type EnvChange =
-  | { kind: "set-variable"; name: string; value: string; reach?: Reach }
+  /** A review of a secret's leaves `value` out and says `secret` (D65). */
+  | { kind: "set-variable"; name: string; value: string; reach?: Reach; secret?: true }
   | { kind: "unset-variable"; name: string }
   | { kind: "set-alias"; name: string; value: string }
   | { kind: "unset-alias"; name: string }
   | { kind: "add-path"; folder: string; end: boolean; moves: boolean; reach?: Reach }
   | { kind: "remove-path"; folder: string }
   | { kind: "drop-repeats"; folder: string }
-  | { kind: "share"; name: string; alias?: boolean; reach: Reach };
+  | { kind: "share"; name: string; alias?: boolean; reach: Reach }
+  | { kind: "move-to-keyring"; name: string };
 
 /** A line a change writes, replaces or takes out; `line` is none in a file Housekeeper writes whole. */
 export interface LineChange {
@@ -623,7 +630,8 @@ export type Finding =
   | { kind: "repeated"; folder: string }
   | { kind: "missing"; folder: string; file?: boolean }
   | { kind: "hides"; name: string; program: string; runs: string }
-  | { kind: "obsolete"; name: string; command: string };
+  | { kind: "obsolete"; name: string; command: string }
+  | { kind: "plain-secret"; name: string };
 
 /** A finding and the change that fixes it, planned. */
 export type Suggestion = Finding & {

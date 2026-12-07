@@ -5,7 +5,7 @@ use std::path::Path;
 
 use housekeeper_core::history::Change;
 use housekeeper_core::text::utc_timestamp;
-use housekeeper_core::{EnvReview, Finding, Step, Suggestion, UndoReview};
+use housekeeper_core::{Action, EnvReview, Finding, Step, Suggestion, UndoReview};
 
 use crate::env::tilde;
 use crate::show::{labelled, step_text};
@@ -77,6 +77,10 @@ fn found(finding: &Finding, home: &Path) -> String {
              {}` does the same",
             if command == "fgrep" { "-F" } else { "-E" }
         ),
+        Finding::PlainSecret { name } => format!(
+            "{name} looks like a secret and is written in plain text, where any program that reads the file, and any \
+             copy of it, has it; the keyring keeps it encrypted"
+        ),
     }
 }
 
@@ -127,13 +131,21 @@ pub fn render_undo(review: &UndoReview, dry_run: bool, out: &mut impl Write) -> 
 
 /// The steps, what to know and what blocks them.
 fn plan(steps: &[Step], cautions: &[String], blockers: &[String], out: &mut impl Write) -> io::Result<()> {
+    let copies = steps.iter().any(|step| {
+        matches!(
+            step.action,
+            Action::ReplaceFile { .. }
+                | Action::EditLine { .. }
+                | Action::AppendText { .. }
+                | Action::RestoreFile { .. }
+        )
+    });
     let lines: Vec<String> = steps
         .iter()
         .map(step_text)
-        .chain(
-            (!steps.is_empty())
-                .then(|| "each step keeps a copy of its file first, which `housekeeper undo` puts back".into()),
-        )
+        .chain(copies.then(|| {
+            "each step that changes a file keeps a copy of it first, which `housekeeper undo` puts back".into()
+        }))
         .chain(cautions.iter().map(|caution| format!("note: {caution}")))
         .chain(blockers.iter().map(|blocker| format!("blocked: {blocker}")))
         .collect();

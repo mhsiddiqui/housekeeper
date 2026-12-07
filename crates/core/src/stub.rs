@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::environment::{OwnFiles, Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
+use crate::environment::{Keyring, OwnFiles, Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
 use crate::helper::{HelperReply, HelperRequest, RootHelper};
 use crate::hold::{HoldPlan, Holds};
 use crate::host::Host;
@@ -258,6 +258,21 @@ impl RootHelper for FakeHelper {
     }
 }
 
+/// A keyring whose command, `keyring`, the test's runner answers.
+struct TestKeyring;
+
+impl Keyring for TestKeyring {
+    fn missing(&self, host: &Host) -> Option<String> {
+        (!host.has_program("keyring")).then(|| "keyring is not installed".into())
+    }
+    fn store(&self, name: &str) -> Vec<String> {
+        vec!["keyring".into(), "store".into(), name.into()]
+    }
+    fn lookup(&self, name: &str) -> Vec<String> {
+        vec!["keyring".into(), "lookup".into(), name.into()]
+    }
+}
+
 struct TestPlatform {
     system: SystemInfo,
     sources: Vec<Arc<dyn Source>>,
@@ -315,6 +330,9 @@ impl Platform for TestPlatform {
                 .map(|file| Path::new(HOME).join(file))
                 .collect(),
         })
+    }
+    fn keyring(&self) -> Option<&dyn Keyring> {
+        Some(&TestKeyring)
     }
     /// A file named `<name>.pkg` holds the package `<name>` 1.0, which the first source lists once installed.
     fn recognise_file(&self, _: &Host, path: &Path) -> Result<Option<Recognised>, SourceError> {
@@ -388,6 +406,18 @@ pub fn housekeeper_reading(fixture: &Fixture, sources: Vec<Stub>, startup: Vec<S
 pub fn housekeeper_reading_with(fixture: &Fixture, startup: Vec<StartupFiles>, vars: &[(&str, &str)]) -> Housekeeper {
     build(
         fixture.host_with_vars(FakeRunner::new(), vars),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+        startup,
+    )
+}
+
+/// Like [`housekeeper_reading`], with no sources and commands answered by `runner`.
+pub fn housekeeper_reading_running(fixture: &Fixture, startup: Vec<StartupFiles>, runner: FakeRunner) -> Housekeeper {
+    build(
+        fixture.host_with_vars(runner, &[("PATH", "/usr/bin")]),
         Vec::new(),
         Vec::new(),
         Vec::new(),
