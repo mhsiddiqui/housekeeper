@@ -42,12 +42,21 @@
     why it cannot be made now, when blocked). `--json` prints them.
   - **`housekeeper env fix ID`:** shows what it found and the plan, asks, checks again and makes it, like `env set`.
     It exits 2 for an unknown ID.
+- **Reading the files (D62), changed for findings to hold on every distribution** (CI's first run failed on
+  openSUSE, and a bare Debian or Fedora container offered no repeat):
+  - **A shell's own file is read at its turn.** One that another of its files loads before then is skipped there and
+    read where the shell reads it, without that file's conditions (`Visit::pending`). On openSUSE, `/etc/bash.bashrc`
+    loads `/etc/profile`, which loads `~/.bashrc` inside an `if`. That made every `~/.bashrc` line conditional, and
+    put its `PATH` changes before `/etc/bash.bashrc`'s own.
+  - **A `PATH` copy keeps its line's own condition** (`PathFolder::own_condition`, not in JSON) apart from its file's
+    loading. An earlier copy from the same file whose line has no condition of its own counts for a repeat: both hang
+    on that one loading. Debian's `~/.profile` and Fedora's `~/.bash_profile` load `~/.bashrc` inside `if`.
 - **Test stub:** `housekeeper_reading_with` (a chosen environment). `~/.zshrc` loads Housekeeper's file when zsh's
   files are read.
 - **`scripts/test-package.sh`:** a folder put on `PATH` twice in `~/.bashrc` must be suggested and fixed, and an
   interactive bash must still have it.
 - **Docs:**
-  - **Architecture:** D64 now says how 8.5 was built.
+  - **Architecture:** D64 now says how 8.5 was built; D62 has the own-file rule.
   - **README:** a new "Suggested fixes" section, and the roadmap.
   - **Plan and CHANGELOG:** plan 8.5 ✅; CHANGELOG has a new entry.
 - **0096's commit list:** the commit that fills in 0096's commit hash missed PR #86 (the branch was pushed before it
@@ -66,14 +75,15 @@ would break a later `export PATH="$GOPATH/bin:$PATH"`. Copying changes nothing b
 both copies.
 
 **A repeat must be a repeat for every shell that reads its line.** A line that is the only copy for a terminal's bash
-but a repeat for a login bash stays. So does a repeat whose earlier copy is guarded by a condition (it may not be there
-when the shell runs).
+but a repeat for a login bash stays. So does a repeat whose earlier copy has a condition of its own (it may not be
+there when the shell runs). An earlier copy whose only condition is its file's loading does count, when the repeat is
+in the same file, since the file is read once.
 
 ## How it was verified
 - **Workspace checks (after the last code change):** all passed.
   - `cargo fmt --all --check` and `rustfmt --check` on `sources/*.rs` and `tools/*.rs`: clean.
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: clean.
-  - `cargo test --workspace --all-features`: all passed (core 125, Linux 244, others 9 and 1).
+  - `cargo test --workspace --all-features`: all passed (core 127, Linux 244, others 9 and 1).
   - `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps`: clean.
   - `cargo deny check`: ok.
 - **Desktop crate (`src-tauri`):** `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` clean;
@@ -85,7 +95,11 @@ when the shell runs).
   - `a_fix_is_not_offered_where_it_would_change_what_a_shell_gets`: no fix is offered for a repeat that is the only
     copy for a terminal's bash, for a repeat whose earlier copy is guarded, or for a variable one line sets under a
     condition. A bash-only variable is a finding while `$SHELL` is zsh, and not while it is bash.
+  - `a_repeat_in_a_file_a_login_loads_under_a_condition_is_still_offered`: Debian's `~/.profile` layout.
   - `grep_aliases_are_rewritten_only_where_they_run_the_old_names`: `modern_grep` and `runs`.
+- **New test (`environment/mod.rs`):** `a_shells_own_file_loaded_early_under_a_condition_is_read_at_its_turn_without_one`
+  (openSUSE's layout): the `~/.bashrc` variable is not conditional, and its `PATH` change comes after
+  `/etc/bash.bashrc`'s.
 - **This machine (Ubuntu 26.04, bash), list only:** `housekeeper env fix` listed nine suggestions.
   - Menu: `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT` and `GRADLE_USER_HOME`, set in `~/.bashrc` only.
   - `LD_LIBRARY_PATH`: offered as blocked, because its line appends `$LD_LIBRARY_PATH`, which no file sets.
@@ -104,8 +118,13 @@ when the shell runs).
   - Each of the four fixes was carried out with `--yes`, and the list was then empty.
   - `bash -n` accepted the new `.bashrc`, and the history held four changes.
   - Four `housekeeper undo --yes` put `.bashrc` back byte for byte and took the `environment.d` file away.
-- **`scripts/test-package.sh`'s new block:** run on its own with this build, in a throwaway home holding Ubuntu's
-  `/etc/skel/.bashrc`, it printed "ok". CI runs it on every supported distribution.
+- **`scripts/test-package.sh`'s new block:**
+  - **First CI run (#87):** it failed on openSUSE Leap and Tumbleweed (x86_64 and aarch64). Every other distribution
+    passed.
+  - **Reproduced:** the block was run on its own with a debug build, as root in bare containers. `housekeeper env fix`
+    listed no repeat on openSUSE, Debian and Fedora; it printed "ok" on Arch.
+  - **After the two reading changes:** it printed "ok" in `opensuse/tumbleweed`, `opensuse/leap`, `fedora`,
+    `debian:stable` and `archlinux`.
 
 ## Known limits and follow-ups
 - **The user's shell** is `$SHELL`: a zsh started from a bash login, or set as a terminal's command, is not seen.
@@ -119,5 +138,12 @@ when the shell runs).
 - **Not in 8.5:**
   - A command installed twice on `PATH` is still shown by `housekeeper which`, with no fix of its own.
   - The desktop app's Environment view, with these suggestions, is 8.6.
+- **Conditions D62 could evaluate but does not:**
+  - A block that tests which shell runs it (`if [ "$BASH" ]; then …`), or for the file it then loads
+    (`if [ -f ~/.bashrc ]; then . ~/.bashrc; fi`), still makes what it wraps conditional for that reader. Only the
+    `[ -f FILE ] && . FILE` form does not.
+  - A conditional `PATH=` that replaces it drops what came before from the worked-out `PATH`. openSUSE's
+    restricted-shell line does this, so `housekeeper path` there shows `/usr/lib/restricted/bin` and little else.
+  - Both are older than 8.5 (8.1, 8.2), and are left for their own change.
 - **Not fixed here:** README's privacy section still says Housekeeper "makes no network connections", which has not
   been true since the update checks (7.7).

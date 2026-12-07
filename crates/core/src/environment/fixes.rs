@@ -704,6 +704,36 @@ mod tests {
     }
 
     #[test]
+    fn a_repeat_in_a_file_a_login_loads_under_a_condition_is_still_offered() {
+        // Debian's and Fedora's login files load ~/.bashrc inside `if`; both copies hang on that one loading.
+        let fixture = Fixture::new();
+        fixture.dir(&home("tools").to_string_lossy());
+        fixture.file(
+            &home(".profile").to_string_lossy(),
+            "if [ \"$BASH\" ]; then\n  if [ -f ~/.bashrc ]; then\n    . ~/.bashrc\n  fi\nfi\n",
+        );
+        fixture.file(
+            &home(".bashrc").to_string_lossy(),
+            "export PATH=\"$PATH:$HOME/tools\"\nexport PATH=\"$HOME/tools:$PATH\"\n",
+        );
+        let readers = vec![
+            reading(Reader::BashLogin, ".profile", Syntax::Sh),
+            reading(Reader::BashInteractive, ".bashrc", Syntax::Sh),
+        ];
+        let hk = housekeeper_reading_with(&fixture, readers, &[("PATH", "/usr/bin"), ("SHELL", "/bin/bash")]);
+
+        let suggestions = hk.suggestions();
+        assert_eq!(ids(&suggestions), [format!("repeated:path:{HOME}/tools").as_str()]);
+        assert_eq!(
+            suggestions.suggestions[0].lines,
+            [Location {
+                file: home(".bashrc"),
+                line: 1
+            }]
+        );
+    }
+
+    #[test]
     fn grep_aliases_are_rewritten_only_where_they_run_the_old_names() {
         assert_eq!(
             modern_grep("fgrep --color=auto"),

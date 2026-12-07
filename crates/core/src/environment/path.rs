@@ -36,6 +36,10 @@ pub struct PathFolder {
     /// Where the same folder comes earlier in the list (its index), so this one never counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub same_as: Option<usize>,
+    /// The line itself runs under a condition, besides any its file was loaded under: `conditional` without this
+    /// holds whenever its file is read.
+    #[serde(skip)]
+    pub(super) own_condition: bool,
 }
 
 /// A line that may change `PATH` in a way only running it would tell.
@@ -103,13 +107,20 @@ pub(super) enum PathEvent {
         replaces: bool,
         location: Location,
         conditional: bool,
+        own_condition: bool,
     },
     Uncertain(Uncertain),
 }
 
 impl PathEvent {
-    /// The event for a `PATH` setting found at `location` (`None`: computed), or for a line in a function.
-    pub(super) fn of(sets: Option<&Sets>, location: &Location, conditional: bool, in_function: bool) -> Self {
+    /// The event for a `PATH` setting found at `location` (`None`: computed), or for a line in a function; it runs
+    /// under a condition of its own line (`own_condition`), or of its file's loading too (`conditional`).
+    pub(super) fn of(
+        sets: Option<&Sets>,
+        location: &Location,
+        (conditional, own_condition): (bool, bool),
+        in_function: bool,
+    ) -> Self {
         let uncertain = |why| {
             Self::Uncertain(Uncertain {
                 location: location.clone(),
@@ -128,6 +139,7 @@ impl PathEvent {
                 replaces: *replaces,
                 location: location.clone(),
                 conditional,
+                own_condition,
             },
             _ => uncertain(Uncertainty::Computed),
         }
@@ -145,6 +157,7 @@ pub(super) fn work_out(host: &Host, login: &[PathBuf], visits: Vec<(Reader, Vec<
             conditional: false,
             exists: false,
             same_as: None,
+            own_condition: false,
         })
         .collect();
     let menu = visits
@@ -183,6 +196,7 @@ fn apply(mut folders: Vec<PathFolder>, events: &[PathEvent]) -> (Vec<PathFolder>
                 replaces,
                 location,
                 conditional,
+                own_condition,
             } => {
                 let made = |list: &[PathBuf]| {
                     list.iter()
@@ -192,6 +206,7 @@ fn apply(mut folders: Vec<PathFolder>, events: &[PathEvent]) -> (Vec<PathFolder>
                             conditional: *conditional,
                             exists: false,
                             same_as: None,
+                            own_condition: *own_condition,
                         })
                         .collect::<Vec<_>>()
                 };
@@ -218,7 +233,9 @@ fn earlier(seen: &mut HashMap<PathBuf, usize>, folder: PathBuf, index: usize) ->
 }
 
 /// The lines whose copy of the folder `real` (canonical) comes, in every worked-out `PATH` that has it, after an
-/// earlier copy no condition guards: taking it out of them leaves each `PATH` finding the same programs.
+/// earlier copy that is there whenever it is: one no condition guards, or one from the same file whose own line has
+/// no condition (a file is read once, so both hang on its loading). Taking it out of them leaves each `PATH` finding
+/// the same programs.
 pub(super) fn repeats(paths: &[ShellPath], host: &Host, real: &Path) -> Vec<Location> {
     let mut lines: Vec<(&Location, bool)> = Vec::new();
     for path in paths {
@@ -232,7 +249,10 @@ pub(super) fn repeats(paths: &[ShellPath], host: &Host, real: &Path) -> Vec<Loca
             let repeat = folder
                 .same_as
                 .and_then(|first| path.folders.get(first))
-                .is_some_and(|first| !first.conditional);
+                .is_some_and(|first| {
+                    !first.conditional
+                        || (!first.own_condition && first.from.as_ref().is_some_and(|f| f.file == from.file))
+                });
             match lines.iter_mut().find(|(line, _)| *line == from) {
                 Some((_, every)) => *every &= repeat,
                 None => lines.push((from, repeat)),
@@ -352,6 +372,7 @@ mod tests {
                 conditional: false,
                 exists: true,
                 same_as: None,
+                own_condition: false,
             }],
             uncertain: Vec::new(),
         }];
