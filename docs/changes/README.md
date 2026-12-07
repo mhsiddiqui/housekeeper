@@ -113,3 +113,4 @@ links back.
 | [0097](0097-suggested-fixes.md) | Suggest fixes for the environment, each a reviewed plan (`housekeeper env fix`) | 8.5 | #87 |
 | [0098](0098-desktop-environment.md) | Show and change the environment in the desktop app, and undo from History | 8.6 | #88 |
 | [0099](0099-secrets-in-the-keyring.md) | Keep secrets in the system keyring, never in a file (`env set`, `env fix`) | 8.7 | #89 |
+| [0100](0100-release-0.6.0.md) | Prepare release 0.6.0 (Phase 8) and correct the README's network claim | Phase 8 | #90 |

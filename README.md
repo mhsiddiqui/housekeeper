@@ -753,7 +753,14 @@ which keeps the groups it shows and their installs.
   lines of yours the plan showed and a secret's value in your keyring (never in a file), and for a removal, the lines
   of your startup files you chose, each file copied first (undoing a change removes a file it created, after copying
   it too).
-- **Nothing leaves the machine.** Housekeeper makes no network connections, and has no account and no telemetry.
+- **No account, no telemetry, and the network only when you ask.** Housekeeper has no account and sends nothing about
+  your computer anywhere. Listing, showing, planning, removing and changing your environment need no network. It
+  reaches the network only for what you ask: `housekeeper updates` and the desktop app's Updates view (the package
+  tools it runs, such as apt, dnf and Flatpak, talk to their own repositories; for tools installed with pip, uv,
+  pipx, cargo or from a downloaded file, Housekeeper itself asks PyPI, the crates.io index, GitHub's releases or the
+  address an AppImage's update information names), reading what is new in an update, and updating (which may download
+  a new AppImage). Its own lookups are HTTPS GET requests that name no more than the project they ask about, and it
+  identifies itself as `housekeeper` with its address in the request's user agent.
 
 ## Supported distributions
 Every release is installed, run and removed on these, for x86_64 and aarch64, before it is published:

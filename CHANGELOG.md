@@ -5,6 +5,12 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.6.0 (2026-12-07)
+
+Your environment: Housekeeper shows every variable, `PATH` change and alias your shells and apps get and where each is
+set, suggests fixes, changes them with a copy of every file and undo, and keeps secrets in the system keyring, from
+the command line and the desktop app.
+
 ### Added
 - `housekeeper env` lists every environment variable, `PATH` change and alias your shells (bash, zsh, sh, fish) and
   the apps started from the menu get from their startup files: where each is set (file and line, and the line that
@@ -59,6 +65,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 - `housekeeper history` numbers each change, as `housekeeper undo` takes them.
 - A line that loads a file right after testing that it is there (`[ -f ~/.fzf.bash ] && . ~/.fzf.bash`) no longer
   makes what that file sets conditional in `housekeeper env` and `path`.
+- The README's privacy section no longer says Housekeeper makes no network connections: it says when it does (update
+  checks, what's new, and updates). Housekeeper's own web lookups were added in 0.5.0.
 
 ## 0.5.0 (2026-12-05)
 
