@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07
 - **Branch / PR:** `fix/desktop-ui-issues`, #92
 - **Plan chunks:** none (fixes to the views of Phases 6 to 8 before the next phase)
-- **Commits:** `a23b084`, and the commit list
+- **Commits:** `a23b084`, `9df14d5`, and the commit list
 
 ## What changed
 Desktop page only (`crates/desktop/src`); no Rust, no new dependency, no decision changed.
