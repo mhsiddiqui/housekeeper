@@ -86,6 +86,8 @@ export function describeStep(step: Step): StepText {
             : `Put back ${action.path} from ${action.copy}`,
         command: null,
       };
+    case "store-secret":
+      return { who, text: `Keep ${action.name}'s value in the keyring`, command: commandLine(action.argv) };
   }
 }
 

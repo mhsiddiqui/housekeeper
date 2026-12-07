@@ -6,19 +6,20 @@
 //! own, and one for the apps started from the menu. A line the user or an installer wrote changes only when it is the
 //! entry being changed and sets that one thing plainly; the step that changes it refuses when the line no longer reads
 //! as the plan showed. Every step runs as the user and keeps a copy of the file first, so the change can be undone
-//! (`crate::undo`). Nothing outside the home folder is written.
+//! (`crate::undo`). Nothing outside the home folder is written. A secret's value goes into the system keyring, never
+//! into a file, and Housekeeper's files read it from there (D65).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use super::path::repeats;
 use super::script::{self, Piece};
 use super::{Environment, Location, Reader, Sets, Setting, Syntax, is_secret, parse_as, read};
 use crate::host::{Host, sha256_of};
 use crate::inventory::Housekeeper;
-use crate::remove::{Action, Actor, Step};
+use crate::remove::{Action, Actor, SecretValue, Step};
 
 /// Version of Housekeeper's record of its entries.
 const RECORD_SCHEMA: u32 = 1;
@@ -42,6 +43,18 @@ pub struct OwnFiles {
     pub menu: Option<PathBuf>,
     /// The startup files of the shells installed that get a line loading `shells`: `~/.bashrc`, zsh's `.zshrc`.
     pub loaders: Vec<PathBuf>,
+}
+
+/// Keeping a variable's value in the system keyring instead of a startup file (D65).
+pub trait Keyring: Send + Sync {
+    /// Why the keyring cannot keep a value now (its command is not installed); `None` when it can.
+    fn missing(&self, host: &Host) -> Option<String>;
+
+    /// The command that keeps the value it reads on its standard input as `name`'s, replacing one kept before.
+    fn store(&self, name: &str) -> Vec<String>;
+
+    /// The command that prints `name`'s value, which the shells' startup files run; it fails when none is kept.
+    fn lookup(&self, name: &str) -> Vec<String>;
 }
 
 /// Who gets an entry of Housekeeper's.
@@ -122,13 +135,20 @@ pub enum EnvChange {
         alias: bool,
         reach: Reach,
     },
+    /// Moves a secret the user's lines write in plain text into the keyring (D65): its value is kept there, those
+    /// lines are taken out, and Housekeeper's own entry reads it from the keyring for the shells.
+    MoveToKeyring {
+        name: String,
+    },
 }
 
 impl EnvChange {
     /// What it changes, for the history: `variable:JAVA_HOME`, `alias:ll`, `path:/opt/go/bin`.
     pub fn item(&self) -> String {
         match self {
-            Self::SetVariable { name, .. } | Self::UnsetVariable { name } => format!("variable:{name}"),
+            Self::SetVariable { name, .. } | Self::UnsetVariable { name } | Self::MoveToKeyring { name } => {
+                format!("variable:{name}")
+            }
             Self::SetAlias { name, .. } | Self::UnsetAlias { name } => format!("alias:{name}"),
             Self::Share { name, alias: true, .. } => format!("alias:{name}"),
             Self::Share { name, .. } => format!("variable:{name}"),
@@ -168,6 +188,7 @@ impl EnvChange {
                 },
                 if *alias { "the alias " } else { "" }
             ),
+            Self::MoveToKeyring { name } => format!("move {name} into the keyring"),
         }
     }
 }
@@ -188,12 +209,14 @@ pub struct LineChange {
 }
 
 /// A change to the environment, planned for review (D63).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EnvReview {
+    /// As JSON, without the value when it sets a secret (D65).
+    #[serde(serialize_with = "without_secret")]
     pub change: EnvChange,
-    /// What the files will say differently.
+    /// What the files will say differently; a line that sets a secret is shown without its value.
     pub lines: Vec<LineChange>,
-    /// Each run as the user, each keeping a copy of its file first.
+    /// Each run as the user, each that changes a file keeping a copy of it first.
     pub steps: Vec<Step>,
     pub blockers: Vec<String>,
     pub cautions: Vec<String>,
@@ -212,13 +235,50 @@ impl EnvReview {
     }
 }
 
+/// `change`, with `secret: true` in place of the value when it sets a secret (D65).
+fn without_secret<S: Serializer>(change: &EnvChange, serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct SetSecret<'a> {
+        kind: &'static str,
+        name: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reach: Option<Reach>,
+        secret: bool,
+    }
+    match change {
+        EnvChange::SetVariable { name, reach, .. } if is_secret(name) => SetSecret {
+            kind: "set-variable",
+            name,
+            reach: *reach,
+            secret: true,
+        }
+        .serialize(serializer),
+        _ => change.serialize(serializer),
+    }
+}
+
 /// One of Housekeeper's entries.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 enum Entry {
-    Variable { name: String, value: String, reach: Reach },
-    Alias { name: String, value: String },
-    Path { folder: PathBuf, end: bool, reach: Reach },
+    Variable {
+        name: String,
+        value: String,
+        reach: Reach,
+    },
+    /// A variable whose value the keyring keeps (D65), for the shells.
+    Secret {
+        name: String,
+    },
+    Alias {
+        name: String,
+        value: String,
+    },
+    Path {
+        folder: PathBuf,
+        end: bool,
+        reach: Reach,
+    },
 }
 
 /// Housekeeper's record of its entries and of the files it wrote from them (D63).
@@ -296,12 +356,14 @@ impl Housekeeper {
         let mut planner = Planner {
             host: &self.host,
             files: &files,
+            keyring: self.platform.keyring(),
             home: self.host.canonical(self.host.home()),
             own,
             login,
             environment,
             entries: record.entries.clone(),
             edits: Vec::new(),
+            store: None,
             review,
         };
         planner.apply(&change);
@@ -322,11 +384,13 @@ impl Housekeeper {
 /// A line of the user's that sets one thing plainly, so it can change in place.
 struct Line {
     location: Location,
-    /// Trimmed, as the step checks it.
+    /// Trimmed, as the step checks it; for a line that sets a secret, as the plan shows it: without the value.
     text: String,
     /// As written.
     raw: String,
     syntax: Syntax,
+    /// For a line that sets a secret: the checksum of the line, trimmed, which the step checks instead of `text`.
+    sha256: Option<String>,
 }
 
 /// A line of the user's to replace (`with`) or take out.
@@ -335,11 +399,13 @@ struct Edit {
     text: String,
     with: Option<String>,
     syntax: Syntax,
+    sha256: Option<String>,
 }
 
 struct Planner<'a> {
     host: &'a Host,
     files: &'a OwnFiles,
+    keyring: Option<&'a dyn Keyring>,
     /// The home folder with its symlinks resolved, as the startup files' paths are.
     home: PathBuf,
     /// Housekeeper's files with their symlinks resolved: their lines are its entries, not the user's.
@@ -349,10 +415,12 @@ struct Planner<'a> {
     environment: Environment,
     entries: Vec<Entry>,
     edits: Vec<Edit>,
+    /// The step that keeps a secret's value in the keyring, which comes first.
+    store: Option<Step>,
     review: EnvReview,
 }
 
-impl Planner<'_> {
+impl<'a> Planner<'a> {
     fn apply(&mut self, change: &EnvChange) {
         match change {
             EnvChange::SetVariable { name, value, reach } => self.set_variable(name, value, *reach),
@@ -368,6 +436,7 @@ impl Planner<'_> {
             EnvChange::RemovePath { folder } => self.remove_path(folder),
             EnvChange::DropRepeats { folder } => self.drop_repeats(folder),
             EnvChange::Share { name, alias, reach } => self.share(name, *alias, *reach),
+            EnvChange::MoveToKeyring { name } => self.move_to_keyring(name),
         }
     }
 
@@ -383,13 +452,11 @@ impl Planner<'_> {
         if !self.variable_name(name, "set") {
             return;
         }
-        if is_secret(name) {
-            return self.block(format!(
-                "{name}'s name says it holds a secret, and Housekeeper does not write secrets to startup files (D65)"
-            ));
-        }
         if value.contains(['\n', '\0']) {
             return self.block("the value holds a line break");
+        }
+        if is_secret(name) {
+            return self.set_secret(name, value, reach);
         }
         let mut set_by_user = false;
         for setting in self.user_settings(|sets| matches!(sets, Sets::Variable { name: n, .. } if n == name)) {
@@ -448,15 +515,135 @@ impl Planner<'_> {
         }
     }
 
+    /// Keeps a secret's value in the keyring and takes out the user's lines that set it (D65): Housekeeper's own entry
+    /// reads it from the keyring, for the shells only.
+    fn set_secret(&mut self, name: &str, value: &str, reach: Option<Reach>) {
+        if reach == Some(Reach::Menu) {
+            return self
+                .block("the apps started from the menu cannot get a secret: their file cannot read the keyring");
+        }
+        let Some(keyring) = self.usable_keyring() else {
+            return;
+        };
+        for setting in self.user_settings(|sets| matches!(sets, Sets::Variable { name: n, .. } if n == name)) {
+            match self.line(&setting) {
+                Ok(line) => self.take_out(line),
+                Err(why) => self.caution(format!("{} also sets {name} and stays as it is: {why}", at(&setting))),
+            }
+        }
+        self.keep_in_keyring(keyring, name, value);
+        if reach == Some(Reach::Everywhere) {
+            self.caution("the apps started from the menu do not get it: their file cannot read the keyring");
+        }
+    }
+
+    /// Takes the secret `name` out of the lines of the user's that write it in plain text, keeping the value they give
+    /// in the keyring (D65). Every such line in the home folder must set it plainly, to the same value.
+    fn move_to_keyring(&mut self, name: &str) {
+        if !script::is_name(name) {
+            return self.block(format!("{name} is not a variable's name"));
+        }
+        if !is_secret(name) {
+            return self.block(format!(
+                "{name}'s name does not say it holds a secret; only secrets are kept in the keyring"
+            ));
+        }
+        let Some(keyring) = self.usable_keyring() else {
+            return;
+        };
+        let mut kept: Option<(String, String)> = None;
+        for setting in self.user_settings(|sets| matches!(sets, Sets::Variable { name: n, .. } if n == name)) {
+            let line = match self.line(&setting) {
+                Ok(line) => line,
+                Err(why) if !setting.location.file.starts_with(&self.home) => {
+                    self.caution(format!("{} also sets {name} and stays as it is: {why}", at(&setting)));
+                    continue;
+                }
+                Err(why) => {
+                    return self.block(format!(
+                        "{} sets {name}, and Housekeeper cannot take it out: {why}",
+                        at(&setting)
+                    ));
+                }
+            };
+            let Some(value) = plain_value_of(&line, &self.host.home().to_string_lossy()) else {
+                return self.block(format!(
+                    "{} sets {name} from other variables, which only running the files would tell",
+                    at(&setting)
+                ));
+            };
+            match &kept {
+                Some((first, earlier)) if *first != value => {
+                    return self.block(format!("{earlier} and {} set {name} to different values", at(&setting)));
+                }
+                Some(_) => {}
+                None => kept = Some((value, at(&setting))),
+            }
+            self.take_out(line);
+        }
+        match kept {
+            Some((value, _)) => self.keep_in_keyring(keyring, name, &value),
+            None => self.block(format!("no line of yours sets {name}")),
+        }
+    }
+
+    /// The keyring, when it can keep a value now; otherwise the plan is blocked, saying why.
+    fn usable_keyring(&mut self) -> Option<&'a dyn Keyring> {
+        let Some(keyring) = self.keyring else {
+            self.block("this system has no keyring Housekeeper can keep secrets in");
+            return None;
+        };
+        match keyring.missing(self.host) {
+            Some(why) => {
+                self.block(why);
+                None
+            }
+            None => Some(keyring),
+        }
+    }
+
+    /// Housekeeper's entry that reads `name` from the keyring, and the step that keeps `value` there.
+    fn keep_in_keyring(&mut self, keyring: &dyn Keyring, name: &str, value: &str) {
+        self.entries
+            .retain(|entry| !matches!(entry, Entry::Variable { name: n, .. } if n == name));
+        if !self
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Secret { name: n } if n == name))
+        {
+            self.entries.push(Entry::Secret { name: name.to_string() });
+        }
+        self.store = Some(user_step(Action::StoreSecret {
+            name: name.to_string(),
+            argv: keyring.store(name),
+            value: SecretValue::new(value),
+        }));
+        self.caution(
+            "the value goes into the keyring, never into a file; a shell reads it from there as it starts, so one \
+             started where the keyring is locked or cannot be reached (an SSH login, often) does not get it",
+        );
+    }
+
     fn unset_variable(&mut self, name: &str) {
         if !self.variable_name(name, "remove") {
             return;
         }
         let settings = self.user_settings(|sets| matches!(sets, Sets::Variable { name: n, .. } if n == name));
         let before = self.entries.len();
-        self.entries
-            .retain(|entry| !matches!(entry, Entry::Variable { name: n, .. } if n == name));
+        let kept_secret = self
+            .entries
+            .iter()
+            .any(|entry| matches!(entry, Entry::Secret { name: n } if n == name));
+        self.entries.retain(|entry| match entry {
+            Entry::Variable { name: n, .. } | Entry::Secret { name: n } => n != name,
+            _ => true,
+        });
         let mut removed = self.entries.len() != before;
+        if kept_secret {
+            self.caution(
+                "its value stays in the keyring, so undoing this gives it back; a passwords app can delete it",
+            );
+        }
         for setting in &settings {
             match self.line(setting) {
                 Ok(line) => {
@@ -756,7 +943,7 @@ impl Planner<'_> {
         let own = self.entries.iter_mut().find(|entry| match entry {
             Entry::Variable { name: n, .. } => !alias && n == name,
             Entry::Alias { name: n, .. } => alias && n == name,
-            Entry::Path { .. } => false,
+            Entry::Secret { .. } | Entry::Path { .. } => false,
         });
         match own {
             Some(Entry::Variable {
@@ -887,9 +1074,6 @@ impl Planner<'_> {
         if setting.conditional {
             return Err("it runs only under a condition".into());
         }
-        let Some(text) = &setting.text else {
-            return Err("it sets a secret, which Housekeeper does not change".into());
-        };
         let syntax = self
             .environment
             .files
@@ -897,6 +1081,7 @@ impl Planner<'_> {
             .find(|file| file.path == location.file)
             .map(|file| file.syntax)
             .ok_or_else(|| "its file was not read".to_string())?;
+        let changed = || "it changed while Housekeeper read it".to_string();
         let raw = self
             .host
             .read_optional(&location.file)
@@ -906,19 +1091,30 @@ impl Planner<'_> {
                 let index = location.line.checked_sub(1)?;
                 file.lines().nth(index).map(str::to_string)
             })
-            .filter(|raw| raw.trim() == text)
-            .ok_or_else(|| "it changed while Housekeeper read it".to_string())?;
+            // The reader does not keep a line that sets a secret (D65): what it sets is checked below instead.
+            .filter(|raw| setting.text.as_ref().is_none_or(|text| raw.trim() == text))
+            .ok_or_else(changed)?;
         if raw.trim_end().ends_with('\\') {
             return Err("it goes on over the next line".into());
         }
-        if parse_as(&raw, syntax).statements.len() != 1 {
+        let parsed = parse_as(&raw, syntax);
+        let [statement] = parsed.statements.as_slice() else {
             return Err("it does something else on the same line".into());
-        }
+        };
+        let (text, sha256) = match (&setting.text, &statement.action, &setting.sets) {
+            (Some(text), _, _) => (text.clone(), None),
+            (None, script::Action::Set { name, .. }, Sets::Variable { name: secret, .. }) if name == secret => {
+                let trimmed = raw.trim();
+                (without_value(trimmed, name), Some(sha256_of(trimmed.as_bytes())))
+            }
+            (None, _, _) => return Err(changed()),
+        };
         Ok(Line {
             location: location.clone(),
-            text: text.clone(),
+            text,
             raw,
             syntax,
+            sha256,
         })
     }
 
@@ -939,6 +1135,7 @@ impl Planner<'_> {
                 text: line.text,
                 with,
                 syntax: line.syntax,
+                sha256: line.sha256,
             });
         }
     }
@@ -992,7 +1189,8 @@ impl Planner<'_> {
     /// line that loads its shells' file, then its record.
     fn finish(mut self, record: &Record, record_text: Option<&str>) -> EnvReview {
         let (host, files) = (self.host, self.files);
-        let mut steps = Vec::new();
+        // The value goes into the keyring before any line that holds it comes out.
+        let mut steps: Vec<Step> = self.store.take().into_iter().collect();
         let mut lines = Vec::new();
         let (mut shells, mut menu) = (false, false);
         self.edits
@@ -1013,12 +1211,17 @@ impl Planner<'_> {
                 line: edit.location.line,
                 text: edit.text.clone(),
                 with: edit.with.clone(),
+                sha256: edit.sha256.clone(),
             }));
         }
         let mut written = record.written.clone();
         let rendered = [
-            (Some(&files.shells), render_shells(host, &self.entries), true),
-            (files.fish.as_ref(), render_fish(&self.entries), true),
+            (
+                Some(&files.shells),
+                render_shells(host, self.keyring, &self.entries),
+                true,
+            ),
+            (files.fish.as_ref(), render_fish(self.keyring, &self.entries), true),
             (files.menu.as_ref(), render_menu(&self.entries), false),
         ];
         let mut writes_shells = false;
@@ -1063,7 +1266,7 @@ impl Planner<'_> {
                 sha256,
             }));
         }
-        let has_shell_entries = render_shells(host, &self.entries).lines().count() > 1;
+        let has_shell_entries = render_shells(host, self.keyring, &self.entries).lines().count() > 1;
         if has_shell_entries {
             let file = format!("\"{}\"", sh_folder(host, &files.shells));
             let command = format!("[ -f {file} ] && . {file}");
@@ -1124,6 +1327,10 @@ impl Planner<'_> {
         }
         if menu {
             self.caution("the apps started from the menu get it once you log out and back in");
+        }
+        // Undo puts files back; what the keyring keeps stays.
+        if steps.len() > 1 && matches!(steps.first().map(|step| &step.action), Some(Action::StoreSecret { .. })) {
+            self.caution("undoing this change puts the files back as they were; the keyring keeps the value");
         }
         self.review.lines = lines;
         self.review.steps = steps;
@@ -1263,6 +1470,40 @@ fn named(raw: &str, name: &str) -> Option<usize> {
         .map(|(at, _)| at + name.len())
 }
 
+/// A line that sets a secret, as a plan shows it: up to where the value starts, then `…` (D65).
+fn without_value(line: &str, name: &str) -> String {
+    match (assigned(line, name), named(line, name)) {
+        (Some(at), _) => format!("{}…", &line[..at]),
+        (None, Some(at)) => format!("{} …", &line[..at]),
+        (None, None) => format!("{name}=…"),
+    }
+}
+
+/// The value the plain line `line` gives the variable it sets, `home` standing for `~`; `None` when the value names
+/// another variable or runs a command.
+fn plain_value_of(line: &Line, home: &str) -> Option<String> {
+    let parsed = parse_as(&line.raw, line.syntax);
+    let [statement] = parsed.statements.as_slice() else {
+        return None;
+    };
+    let script::Action::Set { value, .. } = &statement.action else {
+        return None;
+    };
+    let words: Option<Vec<String>> = value
+        .iter()
+        .map(|word| {
+            word.iter()
+                .map(|piece| match piece {
+                    Piece::Text(text) | Piece::Quoted(text) => Some(text.as_str()),
+                    Piece::Home => Some(home),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    words.map(|words| words.join(" "))
+}
+
 /// `line` with its value replaced by `value`, what comes before the value kept as written; `None` when Housekeeper
 /// cannot write the value in that kind of line.
 fn with_value(line: &Line, name: &str, value: &str) -> Option<String> {
@@ -1333,13 +1574,31 @@ fn menu_value(text: &str) -> Option<String> {
     }
 }
 
-/// The shells' file: `export NAME='value'`, `alias NAME='value'`, `export PATH="/folder:$PATH"`.
-fn render_shells(host: &Host, entries: &[Entry]) -> String {
+/// `argv` as a command line, each word that needs it quoted with `quoted`.
+fn command_line(argv: &[String], quoted: fn(&str) -> String) -> String {
+    argv.iter()
+        .map(|arg| if plain_value(arg) { arg.clone() } else { quoted(arg) })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The shells' file: `export NAME='value'`, a secret read from the keyring, `alias NAME='value'`,
+/// `export PATH="/folder:$PATH"`.
+fn render_shells(host: &Host, keyring: Option<&dyn Keyring>, entries: &[Entry]) -> String {
     let mut out = format!("{HEADER}\n");
     for entry in entries {
         match entry {
             Entry::Variable { name, value, reach } if reach.shells() => {
                 out.push_str(&format!("export {name}={}\n", single_quoted(value)));
+            }
+            // Exported only when the keyring gives a value, so a locked one leaves no empty variable behind.
+            Entry::Secret { name } => {
+                if let Some(keyring) = keyring {
+                    let lookup = command_line(&keyring.lookup(name), single_quoted);
+                    out.push_str(&format!(
+                        "{name}=\"$({lookup} 2>/dev/null)\" && export {name} || unset {name}\n"
+                    ));
+                }
             }
             Entry::Alias { name, value } => out.push_str(&format!("alias {name}={}\n", single_quoted(value))),
             Entry::Path { folder, end, reach } if reach.shells() => {
@@ -1356,13 +1615,21 @@ fn render_shells(host: &Host, entries: &[Entry]) -> String {
     out
 }
 
-/// Fish's file: `set -gx NAME 'value'`, `abbr --add NAME 'value'`, `fish_add_path --global --move '/folder'`.
-fn render_fish(entries: &[Entry]) -> String {
+/// Fish's file: `set -gx NAME 'value'`, a secret read from the keyring, `abbr --add NAME 'value'`,
+/// `fish_add_path --global --move '/folder'`.
+fn render_fish(keyring: Option<&dyn Keyring>, entries: &[Entry]) -> String {
     let mut out = format!("{HEADER}\n");
     for entry in entries {
         match entry {
             Entry::Variable { name, value, reach } if reach.shells() => {
                 out.push_str(&format!("set -gx {name} {}\n", fish_quoted(value)));
+            }
+            // `set` passes on the status of the command it ran.
+            Entry::Secret { name } => {
+                if let Some(keyring) = keyring {
+                    let lookup = command_line(&keyring.lookup(name), fish_quoted);
+                    out.push_str(&format!("set -gx {name} ({lookup} 2>/dev/null); or set -e {name}\n"));
+                }
             }
             Entry::Alias { name, value } => out.push_str(&format!("abbr --add {name} {}\n", fish_quoted(value))),
             Entry::Path { folder, end, reach } if reach.shells() => out.push_str(&format!(
@@ -1429,8 +1696,8 @@ mod tests {
     use super::*;
     use crate::history::{ChangeOutcome, StepOutcome};
     use crate::queue::Cancel;
-    use crate::stub::housekeeper_reading;
-    use crate::testing::{Fixture, HOME};
+    use crate::stub::{housekeeper_reading, housekeeper_reading_running};
+    use crate::testing::{FakeRunner, Fixture, HOME};
     use crate::{StartupFile, StartupFiles};
 
     fn home(path: &str) -> PathBuf {
@@ -1678,7 +1945,7 @@ mod tests {
     }
 
     #[test]
-    fn housekeepers_file_changed_by_hand_and_secrets_block_the_plan() {
+    fn housekeepers_file_changed_by_hand_and_a_secret_without_a_keyring_block_the_plan() {
         let fixture = Fixture::new();
         let hk = housekeeper_reading(&fixture, Vec::new(), readers());
         assert_eq!(
@@ -1704,12 +1971,175 @@ mod tests {
         );
 
         let secret = hk.plan_environment_change(set("GITHUB_TOKEN", "x"));
-        assert!(secret.blockers[0].contains("holds a secret"), "{:?}", secret.blockers);
+        assert_eq!(secret.blockers[0], "keyring is not installed");
         let path = hk.plan_environment_change(set("PATH", "/bin"));
         assert!(
             path.blockers[0].starts_with("PATH is not set whole"),
             "{:?}",
             path.blockers
+        );
+    }
+
+    #[test]
+    fn a_secret_goes_into_the_keyring_and_out_of_the_users_lines_and_is_never_written_down() {
+        let fixture = Fixture::new();
+        fixture.file(
+            &home(".bashrc").to_string_lossy(),
+            "export EDITOR=vim\nexport GITHUB_TOKEN=ghp_old # mine\n",
+        );
+        let runner = FakeRunner::new().respond("keyring store GITHUB_TOKEN < ghp_new", "");
+        let hk = housekeeper_reading_running(&fixture, readers(), runner);
+
+        let review = hk.plan_environment_change(set("GITHUB_TOKEN", "ghp_new"));
+        assert_eq!(review.blockers, Vec::<String>::new());
+        assert!(
+            matches!(&review.steps[0].action, Action::StoreSecret { argv, .. } if argv == &["keyring", "store", "GITHUB_TOKEN"]),
+            "the value goes into the keyring first: {:?}",
+            review.steps
+        );
+        let lookup =
+            "GITHUB_TOKEN=\"$(keyring lookup GITHUB_TOKEN 2>/dev/null)\" && export GITHUB_TOKEN || unset GITHUB_TOKEN";
+        assert_eq!(
+            review.lines[..2],
+            [
+                LineChange {
+                    file: home(".bashrc"),
+                    line: Some(2),
+                    old: Some("export GITHUB_TOKEN=…".into()),
+                    new: None,
+                },
+                LineChange {
+                    file: home(".config/housekeeper/env.sh"),
+                    line: None,
+                    old: None,
+                    new: Some(lookup.into()),
+                },
+            ]
+        );
+        assert!(
+            review
+                .lines
+                .iter()
+                .all(|line| !line.file.ends_with("60-housekeeper.conf")),
+            "the menu apps' file cannot read the keyring"
+        );
+        let json = serde_json::to_string(&review).unwrap();
+        assert!(!json.contains("ghp_"), "{json}");
+        assert!(json.contains(r#""change":{"kind":"set-variable","name":"GITHUB_TOKEN","secret":true}"#));
+
+        assert_eq!(carry(&hk, &review), ChangeOutcome::Done);
+        assert!(!read(&hk, ".bashrc").unwrap().contains("ghp_"));
+        assert_eq!(
+            read(&hk, ".config/housekeeper/env.sh").unwrap(),
+            format!("{HEADER}\n{lookup}\n")
+        );
+        let history = read(&hk, ".local/state/housekeeper/history.jsonl").unwrap();
+        assert!(
+            history.contains("store-secret") && !history.contains("ghp_"),
+            "{history}"
+        );
+        // Shells get it from Housekeeper's file now, still as a secret.
+        let found: Vec<(PathBuf, bool)> = hk
+            .environment()
+            .settings
+            .iter()
+            .filter_map(|setting| match &setting.sets {
+                Sets::Variable { name, secret, .. } if name == "GITHUB_TOKEN" => {
+                    Some((setting.location.file.clone(), *secret))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, [(home(".config/housekeeper/env.sh"), true)]);
+
+        let unset = hk.plan_environment_change(EnvChange::UnsetVariable {
+            name: "GITHUB_TOKEN".into(),
+        });
+        assert!(
+            unset.cautions[0].starts_with("its value stays in the keyring"),
+            "{:?}",
+            unset.cautions
+        );
+        let menu = hk.plan_environment_change(EnvChange::SetVariable {
+            name: "GITHUB_TOKEN".into(),
+            value: "ghp_new".into(),
+            reach: Some(Reach::Menu),
+        });
+        assert_eq!(
+            menu.blockers,
+            ["the apps started from the menu cannot get a secret: their file cannot read the keyring"]
+        );
+    }
+
+    #[test]
+    fn a_plain_secret_moves_into_the_keyring_with_the_value_its_lines_give_while_they_read_as_planned() {
+        let fixture = Fixture::new();
+        let bashrc = "export OPENAI_API_KEY='sk-1'\nexport GITHUB_TOKEN=\"$(pass show gh)\"\n";
+        fixture.file(&home(".bashrc").to_string_lossy(), bashrc);
+        let runner = FakeRunner::new().respond("keyring store OPENAI_API_KEY < sk-1", "");
+        let hk = housekeeper_reading_running(&fixture, readers(), runner);
+        let moving = |name: &str| EnvChange::MoveToKeyring { name: name.into() };
+
+        let review = hk.plan_environment_change(moving("OPENAI_API_KEY"));
+        assert_eq!(review.blockers, Vec::<String>::new());
+        assert_eq!(
+            review.lines[0],
+            LineChange {
+                file: home(".bashrc"),
+                line: Some(1),
+                old: Some("export OPENAI_API_KEY=…".into()),
+                new: None,
+            }
+        );
+        assert!(!serde_json::to_string(&review).unwrap().contains("sk-1"));
+        let bashrc_at = |line: usize| format!("{}:{line}", home(".bashrc").display());
+        assert_eq!(
+            hk.plan_environment_change(moving("GITHUB_TOKEN")).blockers,
+            [format!(
+                "{} sets GITHUB_TOKEN, and Housekeeper cannot take it out: only running it would tell what it sets",
+                bashrc_at(2)
+            )]
+        );
+        assert_eq!(
+            hk.plan_environment_change(moving("EDITOR")).blockers,
+            ["EDITOR's name does not say it holds a secret; only secrets are kept in the keyring"]
+        );
+
+        // The line changed after the review: it stays, checked by its checksum, and nothing after it changes.
+        let edited = bashrc.replace("sk-1", "sk-2");
+        fixture.file(&home(".bashrc").to_string_lossy(), &edited);
+        let failed = hk.change_environment(&review, &Cancel::default(), &|_| {});
+        assert_eq!(failed.entry.outcome, ChangeOutcome::Failed);
+        assert!(
+            matches!(&failed.entry.steps[1].outcome, StepOutcome::Failed { reason } if reason.contains("no longer reads `export OPENAI_API_KEY=…`")),
+            "{failed:?}"
+        );
+        assert_eq!(read(&hk, ".bashrc").unwrap(), edited);
+
+        fixture.file(&home(".bashrc").to_string_lossy(), bashrc);
+        assert_eq!(
+            carry(&hk, &hk.plan_environment_change(moving("OPENAI_API_KEY"))),
+            ChangeOutcome::Done
+        );
+        assert!(!read(&hk, ".bashrc").unwrap().contains("sk-1"));
+        assert!(
+            read(&hk, ".config/housekeeper/env.sh")
+                .unwrap()
+                .contains("keyring lookup OPENAI_API_KEY")
+        );
+
+        // Lines that give it different values: which one to keep is the user's call.
+        fixture.file(
+            &home(".bashrc").to_string_lossy(),
+            "export OPENAI_API_KEY=sk-1\nexport OPENAI_API_KEY=sk-2\n",
+        );
+        assert_eq!(
+            hk.plan_environment_change(moving("OPENAI_API_KEY")).blockers,
+            [format!(
+                "{} and {} set OPENAI_API_KEY to different values",
+                bashrc_at(1),
+                bashrc_at(2)
+            )]
         );
     }
 }

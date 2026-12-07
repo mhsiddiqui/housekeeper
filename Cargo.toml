@@ -32,6 +32,8 @@ toml = "0.9"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-native-certs = "0.8"
 ureq = { version = "3.5", default-features = false, features = ["rustls-no-provider"] }
+# Only to stop the terminal showing a secret as it is typed (D65).
+rustix = { version = "1", default-features = false, features = ["std", "termios"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

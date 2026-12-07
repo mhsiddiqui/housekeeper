@@ -455,8 +455,27 @@ impl Housekeeper {
                 }
                 Err(reason) => StepOutcome::Failed { reason },
             },
+            (Actor::User, Action::StoreSecret { argv, value, .. }) => {
+                let Some((program, args)) = argv.split_first() else {
+                    return StepOutcome::Failed {
+                        reason: "the step has no command".into(),
+                    };
+                };
+                // The keyring may ask the user to unlock it first, so it is given as long as any step.
+                let cmd = Cmd::new(program).args(args).stdin(value.as_str()).timeout(STEP_TIMEOUT);
+                match self.host.run(&cmd) {
+                    Ok(output) if output.success() => StepOutcome::Done,
+                    Ok(output) => StepOutcome::Failed {
+                        reason: failure(output.code, &output.stderr),
+                    },
+                    Err(e) => StepOutcome::Failed { reason: e.to_string() },
+                }
+            }
             (Actor::Helper, Action::Run { .. }) => StepOutcome::Failed {
                 reason: "the root helper does not run commands it is given".into(),
+            },
+            (Actor::Helper, Action::StoreSecret { .. }) => StepOutcome::Failed {
+                reason: "the root helper does not keep secrets".into(),
             },
             (
                 Actor::Helper,
@@ -517,12 +536,22 @@ impl Housekeeper {
                 }
                 self.write_kept(path, now.as_deref(), Some(contents))
             }
-            Action::EditLine { path, line, text, with } => {
+            Action::EditLine {
+                path,
+                line,
+                text,
+                with,
+                sha256,
+            } => {
                 let now = self.text_of(path)?.ok_or_else(|| changed(path))?;
                 let mut lines: Vec<&str> = now.split_inclusive('\n').collect();
+                let reads_as_planned = |found: &str| match sha256 {
+                    Some(sha256) => sha256_of(found.trim().as_bytes()) == *sha256,
+                    None => found.trim() == text,
+                };
                 let index = line
                     .checked_sub(1)
-                    .filter(|index| lines.get(*index).is_some_and(|found| found.trim() == text))
+                    .filter(|index| lines.get(*index).is_some_and(|found| reads_as_planned(found)))
                     .ok_or_else(|| format!("line {line} of {} no longer reads `{text}`", path.display()))?;
                 let replaced;
                 match with {
@@ -868,6 +897,7 @@ fn line_step(line: &ShellLine) -> Step {
             line: line.line,
             text: line.text.clone(),
             with: None,
+            sha256: None,
         },
     }
 }

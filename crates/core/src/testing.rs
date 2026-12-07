@@ -31,7 +31,8 @@ impl FakeRunner {
         self
     }
 
-    /// `command` is the space-joined command line (`Cmd`'s `Display`). Also declares the program installed.
+    /// `command` is the space-joined command line (`Cmd`'s `Display`), then ` < ` and what it reads on its standard
+    /// input when it is answered only for that input. Also declares the program installed.
     pub fn respond(self, command: &str, stdout: &str) -> Self {
         self.respond_with(
             command,
@@ -71,13 +72,21 @@ impl CommandRunner for FakeRunner {
         if !self.programs.contains_key(&cmd.program) {
             return Err(RunError::NotFound(cmd.program.clone()));
         }
-        match self.responses.get(&line) {
+        let with_input = cmd
+            .stdin
+            .as_ref()
+            .map(|input| format!("{line} < {}", String::from_utf8_lossy(input)));
+        let response = with_input
+            .as_ref()
+            .and_then(|key| self.responses.get(key))
+            .or_else(|| self.responses.get(&line));
+        match response {
             Some(Ok(output)) => Ok(output.clone()),
             Some(Err(message)) => Err(RunError::Io {
                 program: cmd.program.clone(),
                 source: std::io::Error::other(message.clone()),
             }),
-            None => panic!("FakeRunner: unexpected command `{line}`"),
+            None => panic!("FakeRunner: unexpected command `{}`", with_input.unwrap_or(line)),
         }
     }
 

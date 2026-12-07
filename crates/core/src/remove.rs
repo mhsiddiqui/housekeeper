@@ -3,6 +3,7 @@
 //! A plan only describes; nothing here changes the system (D4). Carrying plans out comes with the root helper in
 //! Phase 4.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -399,9 +400,14 @@ pub enum Action {
     EditLine {
         path: PathBuf,
         line: usize,
+        /// The line as the plan shows it; for a line that sets a secret, without the value (D65).
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         with: Option<String>,
+        /// For a line that sets a secret: the SHA-256 checksum of the line, trimmed, which the step checks instead of
+        /// `text`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
     },
     /// Adds `text` at the end of a file, creating it, keeping a copy of it first (D63).
     AppendText { path: PathBuf, text: String },
@@ -415,4 +421,34 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sha256: Option<String>,
     },
+    /// Keeps a variable's value in the system keyring (D65): runs `argv`, which reads `value` on its standard input
+    /// and replaces any value kept for `name` before.
+    StoreSecret {
+        name: String,
+        argv: Vec<String>,
+        /// Never written down: left out of the plan shown and of the history.
+        #[serde(skip)]
+        value: SecretValue,
+    },
+}
+
+/// A secret's value (D65), held only in memory for the step that keeps it in the keyring: never serialized, and
+/// `Debug` does not show it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretValue(…)")
+    }
 }

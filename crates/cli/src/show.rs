@@ -245,6 +245,9 @@ pub fn step_text(step: &Step) -> String {
             path, copy: Some(copy), ..
         } => format!("put back {} from {}", path.display(), copy.display()),
         Action::RestoreFile { path, .. } => format!("remove {}, which was not there before", path.display()),
+        Action::StoreSecret { name, argv, .. } => {
+            format!("keep {name}'s value in the keyring: {}", command_line(argv))
+        }
     };
     format!("{by}: {what}")
 }

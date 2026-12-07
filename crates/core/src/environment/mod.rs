@@ -15,7 +15,7 @@ mod lines;
 mod path;
 mod script;
 
-pub use change::{EnvChange, EnvReview, LineChange, OwnFiles, Reach};
+pub use change::{EnvChange, EnvReview, Keyring, LineChange, OwnFiles, Reach};
 pub use fixes::{Finding, Suggestion, Suggestions};
 pub use lines::LineUse;
 pub(crate) use lines::StartupText;

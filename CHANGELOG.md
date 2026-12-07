@@ -45,6 +45,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   running apps yet; what runs for a command; and the suggested fixes. Setting a variable or an alias, putting a folder
   on `PATH`, moving it to the front or the end, taking one out and each fix show the lines they would change before
   they run in Activity, and History offers undoing each change to the environment.
+- A variable whose name looks like a secret (`*_KEY`, or holding `TOKEN`, `SECRET` or `PASSWORD`) goes into the
+  system keyring, never into a file: `housekeeper env set GITHUB_TOKEN` keeps the value with `secret-tool` (GNOME
+  Keyring, KWallet, KeePassXC), Housekeeper's file reads it from there as each shell starts, and lines of yours that
+  set it are taken out. Without a value, `env set` asks for one (a secret's not shown as you type it) or reads it
+  from standard input, so it stays out of your shell's history. `housekeeper env fix` suggests moving a secret written
+  in plain text into the keyring. The value never appears in a plan, its JSON output or the history, and the desktop
+  app hides it as you type it.
 
 ### Changed
 - The shell lines `housekeeper show` lists as an item's leftovers are also looked for in fish's `conf.d` files and

@@ -160,6 +160,18 @@ housekeeper env fix "$fix" --yes > /tmp/fix.txt 2>&1 || { cat /tmp/fix.txt >&2; 
   && case ":$(bash -ic 'printf %s "$PATH"' 2>/dev/null):" in *":$HOME/hk-tools:"*) true ;; *) false ;; esac \
   || { cat /tmp/fix.txt "$HOME/.bashrc" >&2; fail "the fix for a repeated PATH folder took the wrong line out"; }
 
+# A secret written in plain text gets a suggested fix that moves it into the keyring, and its value shows nowhere:
+# not in the list, the fix's plan or its JSON, nor in what `env` reports. The test images have no `secret-tool`, so
+# the plan is blocked and says so; it is still shown and still has no value.
+printf '\nexport HK_TEST_TOKEN=hk-secret-value\n' >> "$HOME/.bashrc"
+fix="plain-secret:variable:HK_TEST_TOKEN"
+housekeeper env fix > /tmp/fixes.txt 2>&1 && grep -qxF "$fix" /tmp/fixes.txt \
+  || { cat /tmp/fixes.txt >&2; fail "housekeeper env fix did not suggest moving a plain-text secret into the keyring"; }
+{ housekeeper env fix "$fix" --dry-run; housekeeper env fix "$fix" --dry-run --json; housekeeper env --json; } \
+  > /tmp/secret.txt 2>&1 || { cat /tmp/secret.txt >&2; fail "housekeeper could not show the plan for a plain-text secret"; }
+grep -q 'Move HK_TEST_TOKEN into the keyring' /tmp/secret.txt && ! grep -q 'hk-secret-value' /tmp/fixes.txt /tmp/secret.txt \
+  || { cat /tmp/fixes.txt /tmp/secret.txt >&2; fail "housekeeper showed a secret's value, or not the fix for it"; }
+
 if [ "$installed" = yes ]; then
   # The package just installed is this system's own format, read with the format's tool (dpkg-deb, rpm, bsdtar),
   # built for this processor. Its install plan goes through the package tool and knows this version is installed

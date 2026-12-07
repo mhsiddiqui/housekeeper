@@ -137,6 +137,8 @@ export function findingText(finding: Finding, home: string): string {
       return `The alias ${finding.name} hides ${finding.program}: typing ${finding.name} runs ${finding.runs} instead (scripts still run the program).`;
     case "obsolete":
       return `The alias ${finding.name} runs ${finding.command}, which GNU grep calls obsolescent (newer versions warn each time); grep ${finding.command === "fgrep" ? "-F" : "-E"} does the same.`;
+    case "plain-secret":
+      return `${finding.name} looks like a secret and is written in plain text, where any program that reads the file, and any copy of it, has it; the keyring keeps it encrypted.`;
   }
 }
 
@@ -168,6 +170,8 @@ export function changeTitle(change: EnvChange): string {
         return `take the repeats of ${change.folder} off PATH`;
       case "share":
         return `give ${REACH_TEXT[change.reach]} ${change.alias ? "the alias " : ""}${change.name}`;
+      case "move-to-keyring":
+        return `move ${change.name} into the keyring`;
     }
   })();
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -175,8 +179,7 @@ export function changeTitle(change: EnvChange): string {
 
 /** Whether a variable's name says it holds a secret (D65): it ends in `_KEY`, or holds TOKEN, SECRET or PASSWORD. */
 export function isSecret(name: string): boolean {
-  const upper = name.toUpperCase();
-  return upper.endsWith("_KEY") || ["TOKEN", "SECRET", "PASSWORD"].some((word) => upper.includes(word));
+  return name.endsWith("_KEY") || ["TOKEN", "SECRET", "PASSWORD"].some((word) => name.includes(word));
 }
 
 /** The lines a change writes, changes or takes out, one group per file (and line, for a line of the user's). */

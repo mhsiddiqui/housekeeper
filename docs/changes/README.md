@@ -112,3 +112,4 @@ links back.
 | [0096](0096-remove-shell-lines.md) | Take an app's shell lines out with it when it is removed (`remove --lines`) | 8.4 | #86 |
 | [0097](0097-suggested-fixes.md) | Suggest fixes for the environment, each a reviewed plan (`housekeeper env fix`) | 8.5 | #87 |
 | [0098](0098-desktop-environment.md) | Show and change the environment in the desktop app, and undo from History | 8.6 | #88 |
+| [0099](0099-secrets-in-the-keyring.md) | Keep secrets in the system keyring, never in a file (`env set`, `env fix`) | 8.7 | #89 |

@@ -12,7 +12,7 @@ mod updates;
 mod who;
 
 use std::collections::HashMap;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +23,7 @@ use housekeeper_core::{
     Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Event, Host, Housekeeper, Inspection,
     InstallAfter, Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded,
     RemovalPlan, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
+    is_secret,
 };
 use serde::Serialize;
 
@@ -301,16 +302,21 @@ enum EnvCommand {
     /// Set a variable. A line of yours that sets it plainly gets the new value in place; otherwise Housekeeper's own
     /// files set it: `~/.config/housekeeper/env.sh` for bash and zsh (a line added once to `~/.bashrc` and `.zshrc`
     /// loads it), fish's `conf.d/housekeeper.fish`, and `~/.config/environment.d/60-housekeeper.conf` for the apps
-    /// started from the menu. Shows the lines it changes, asks, checks again, then changes the files as you, each
-    /// copied first so `housekeeper undo` can put it back. Files outside your home folder are never changed, and
-    /// variables whose names look like secrets are not written. Exits 0 when done (with `--dry-run`: after showing the
-    /// plan), 3 when nothing was changed (blocked, nothing to change, declined, changed since it was planned), 4 when
-    /// a step failed.
+    /// started from the menu. A variable whose name looks like a secret (it ends in `_KEY`, or holds `TOKEN`, `SECRET`
+    /// or `PASSWORD`) is never written to a file: its value goes into the system keyring (`secret-tool`), Housekeeper's
+    /// files read it from there for the shells as each starts, and lines of yours that set it are taken out. Shows the
+    /// lines it changes, asks, checks again, then changes the files as you, each copied first so `housekeeper undo`
+    /// can put it back. Files outside your home folder are never changed. Exits 0 when done (with `--dry-run`: after
+    /// showing the plan), 3 when nothing was changed (blocked, nothing to change, declined, changed since it was
+    /// planned), 4 when a step failed.
     Set {
         #[arg(value_name = "NAME")]
         name: String,
+        /// Without it, the value is read from standard input, so it stays out of your shell's history: asked for on a
+        /// terminal (not shown as you type it when the name looks like a secret); else all of it, less a line break
+        /// at the end, and then `--yes` is needed.
         #[arg(value_name = "VALUE")]
-        value: String,
+        value: Option<String>,
         /// Who gets it from Housekeeper's own files: `everywhere` (the shells and the apps started from the menu, the
         /// default when no line of yours sets it), `shells` or `menu`.
         #[arg(long = "for", value_enum, value_name = "WHO")]
@@ -318,8 +324,8 @@ enum EnvCommand {
         #[command(flatten)]
         args: ChangeArgs,
     },
-    /// Unset a variable: take it out of Housekeeper's files and the lines of yours that set it plainly. Exit codes as
-    /// for `env set`.
+    /// Unset a variable: take it out of Housekeeper's files and the lines of yours that set it plainly. A secret's
+    /// value stays in the keyring. Exit codes as for `env set`.
     Unset {
         #[arg(value_name = "NAME")]
         name: String,
@@ -328,10 +334,11 @@ enum EnvCommand {
     },
     /// Suggested fixes: a variable or alias only bash gets while your shell is zsh, a variable development tools look
     /// for (`JAVA_HOME`, `ANDROID_HOME`…) that apps started from the menu do not get, a global `LD_LIBRARY_PATH`,
-    /// folders on `PATH` again or missing, an alias that hides a program or runs `fgrep` or `egrep`. Without an ID,
-    /// lists them, each with its ID and the change that fixes it; with one, shows that change's plan, asks, checks
-    /// again, then makes it as `env set` does. Exits 0 when listed or done (with `--dry-run`: after showing the plan),
-    /// 2 when no suggested fix has that ID, 3 when nothing was changed, 4 when a step failed.
+    /// folders on `PATH` again or missing, an alias that hides a program or runs `fgrep` or `egrep`, a secret written
+    /// in plain text (moved into the keyring). Without an ID, lists them, each with its ID and the change that fixes
+    /// it; with one, shows that change's plan, asks, checks again, then makes it as `env set` does. Exits 0 when listed
+    /// or done (with `--dry-run`: after showing the plan), 2 when no suggested fix has that ID, 3 when nothing was
+    /// changed, 4 when a step failed.
     Fix {
         /// The fix's ID, as the list gives it: `menu-lacks:variable:JAVA_HOME`.
         #[arg(value_name = "ID")]
@@ -572,8 +579,11 @@ fn main() -> Result<ExitCode> {
                     args,
                 } => (
                     EnvChange::SetVariable {
+                        value: match value {
+                            Some(value) => value,
+                            None => read_value(&name)?,
+                        },
                         name,
-                        value,
                         reach: reach.map(ReachArg::reach),
                     },
                     args,
@@ -1538,6 +1548,60 @@ fn install(housekeeper: &Housekeeper, file: &str, yes: bool, json: bool, out: &m
         &progress(format!("Installing {title}")),
     );
     finish(&installed, json, out)
+}
+
+/// The value of the variable `name`, from standard input: asked for on a terminal, and not shown as it is typed when
+/// the name looks like a secret (D65); otherwise all of it, less a line break at the end.
+fn read_value(name: &str) -> io::Result<String> {
+    let mut value = String::new();
+    if !io::stdin().is_terminal() {
+        io::stdin().read_to_string(&mut value)?;
+        let value = value
+            .strip_suffix('\n')
+            .map_or(value.as_str(), |rest| rest.strip_suffix('\r').unwrap_or(rest));
+        return Ok(value.to_string());
+    }
+    let hidden = if is_secret(name) { Hidden::new()? } else { None };
+    eprint!(
+        "Value of {name}{}: ",
+        if hidden.is_some() {
+            " (not shown as you type it)"
+        } else {
+            ""
+        }
+    );
+    io::stdin().read_line(&mut value)?;
+    if hidden.is_some() {
+        eprintln!();
+    }
+    Ok(value.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// The terminal not showing what is typed, for as long as this lives.
+struct Hidden(#[cfg(unix)] rustix::termios::Termios);
+
+impl Hidden {
+    /// `None` where the terminal cannot be told not to show it.
+    fn new() -> io::Result<Option<Self>> {
+        #[cfg(unix)]
+        {
+            use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+            let shown = tcgetattr(io::stdin())?;
+            let mut hidden = shown.clone();
+            hidden.local_modes.remove(LocalModes::ECHO);
+            tcsetattr(io::stdin(), OptionalActions::Now, &hidden)?;
+            Ok(Some(Self(shown)))
+        }
+        #[cfg(not(unix))]
+        Ok(None)
+    }
+}
+
+impl Drop for Hidden {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        let _ = rustix::termios::tcsetattr(io::stdin(), rustix::termios::OptionalActions::Now, &self.0);
+    }
 }
 
 /// Asks `question` on the terminal; `false` (after saying so) when the answer is not yes or there is no terminal to
