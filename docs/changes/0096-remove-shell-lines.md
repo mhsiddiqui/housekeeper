@@ -3,7 +3,7 @@
 - **Date:** 2026-12-06
 - **Branch / PR:** `feat/remove-shell-lines`, #86
 - **Plan chunks:** 8.4 (see [plan](../planning/plan.md))
-- **Commits:** fill in before merging
+- **Commits:** `d0f22b6`, and the commit list
 
 ## What changed
 - **Core, `environment::lines`** (new):

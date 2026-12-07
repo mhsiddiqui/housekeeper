@@ -9,12 +9,14 @@
 //! the running session's environment is read beside it (D64).
 
 mod change;
+mod fixes;
 mod keyvalue;
 mod lines;
 mod path;
 mod script;
 
 pub use change::{EnvChange, EnvReview, LineChange, OwnFiles, Reach};
+pub use fixes::{Finding, Suggestion, Suggestions};
 pub use lines::LineUse;
 pub(crate) use lines::StartupText;
 pub use path::{PathFolder, Session, SessionFolder, SessionVariable, ShellPath, Uncertain, Uncertainty};
@@ -317,9 +319,14 @@ pub(crate) fn read(host: &Host, login: &[PathBuf], readers: &[StartupFiles]) -> 
             exported: HashSet::new(),
             allexport: false,
             read: HashSet::new(),
+            pending: startup.files.iter().map(|file| host.canonical(&file.path)).collect(),
             path: Vec::new(),
         };
         for file in &startup.files {
+            let own = host.canonical(&file.path);
+            if let Some(at) = visit.pending.iter().position(|pending| *pending == own) {
+                visit.pending.remove(at);
+            }
             walker.file(&mut visit, &file.path, file.syntax, &Route::default(), 0);
         }
         visits.push((visit.reader, visit.path));
@@ -373,6 +380,10 @@ struct Visit {
     allexport: bool,
     /// Files this reader read already (real paths): a file loaded twice, or loading itself, is read once.
     read: HashSet<PathBuf>,
+    /// This reader's own files it has not reached yet (real paths). One that another file loads before then is read
+    /// at its own turn, as the shell reads it, not under that file's conditions: openSUSE's `/etc/bash.bashrc` loads
+    /// `/etc/profile`, which loads `~/.bashrc` when the shell is bash, before bash reads `~/.bashrc` itself.
+    pending: Vec<PathBuf>,
     /// What its lines do to `PATH`, in order.
     path: Vec<PathEvent>,
 }
@@ -414,6 +425,9 @@ impl Walker<'_> {
 
     fn file(&mut self, visit: &mut Visit, path: &Path, syntax: Syntax, route: &Route, depth: usize) {
         let path = self.host.canonical(path);
+        if depth > 0 && visit.pending.contains(&path) {
+            return;
+        }
         if !visit.read.insert(path.clone()) {
             return;
         }
@@ -447,6 +461,7 @@ impl Walker<'_> {
                     .then(|| loaded.lines.get(statement.line - 1).cloned())
                     .flatten(),
                 conditional: statement.conditional || route.conditional,
+                own_condition: statement.conditional,
                 from: route.from.clone(),
             };
             match &statement.action {
@@ -534,7 +549,7 @@ impl Walker<'_> {
         visit.path.push(PathEvent::of(
             sets.as_ref(),
             &found.location,
-            found.conditional,
+            (found.conditional, found.own_condition),
             in_function,
         ));
         let computed = sets.is_none();
@@ -590,6 +605,8 @@ struct Found {
     location: Location,
     text: Option<String>,
     conditional: bool,
+    /// The line itself runs under a condition, besides any its file was loaded under.
+    own_condition: bool,
     from: Option<Location>,
 }
 
@@ -891,6 +908,42 @@ mod tests {
             )
         );
         assert_eq!(colors.text.as_deref(), Some("export LS_COLORS=$(dircolors -b)"));
+    }
+
+    #[test]
+    fn a_shells_own_file_loaded_early_under_a_condition_is_read_at_its_turn_without_one() {
+        // openSUSE: bash in a terminal reads /etc/bash.bashrc, which loads /etc/profile, which loads ~/.bashrc when
+        // the shell is bash; bash then reads ~/.bashrc itself.
+        let fixture = Fixture::new();
+        fixture
+            .file(
+                "/etc/bash.bashrc",
+                "test -z \"$PROFILEREAD\" && . /etc/profile\nPATH=/usr/bin\n",
+            )
+            .file(
+                "/etc/profile",
+                "if test \"$is\" = bash ; then\n  test -r $HOME/.bashrc && . $HOME/.bashrc\nfi\n",
+            )
+            .file(&home(".bashrc"), "export EDITOR=vim\nexport PATH=\"$HOME/bin:$PATH\"\n");
+        let host = fixture.host(FakeRunner::new());
+        let environment = read(
+            &host,
+            &[],
+            &[files(
+                Reader::BashInteractive,
+                &[("/etc/bash.bashrc", Syntax::Sh), (home(".bashrc").as_str(), Syntax::Sh)],
+            )],
+        );
+
+        let editor = variable(&environment, "EDITOR");
+        assert_eq!((editor.conditional, editor.loaded_from), (false, Vec::new()));
+        // Its PATH change comes after /etc/bash.bashrc's, as bash runs them.
+        let folders: Vec<&Path> = environment.paths[0]
+            .folders
+            .iter()
+            .map(|folder| folder.folder.as_path())
+            .collect();
+        assert_eq!(folders, [Path::new(&home("bin")), Path::new("/usr/bin")]);
     }
 
     #[test]

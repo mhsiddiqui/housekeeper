@@ -299,14 +299,21 @@ impl Platform for TestPlatform {
     fn root_helper(&self) -> Option<&dyn RootHelper> {
         self.helper.as_deref().map(|helper| helper as &dyn RootHelper)
     }
-    /// Housekeeper's files under `~/.config`, loaded by `~/.bashrc`.
+    /// Housekeeper's files under `~/.config`, loaded by `~/.bashrc`, and by `~/.zshrc` when zsh's files are read.
     fn own_environment(&self, _: &Host) -> Option<OwnFiles> {
         let config = Path::new(HOME).join(".config");
+        let zsh = self
+            .startup
+            .iter()
+            .any(|files| matches!(files.reader, Reader::ZshLogin | Reader::ZshInteractive));
         Some(OwnFiles {
             shells: config.join("housekeeper/env.sh"),
             fish: None,
             menu: Some(config.join("environment.d/60-housekeeper.conf")),
-            loaders: vec![Path::new(HOME).join(".bashrc")],
+            loaders: std::iter::once(".bashrc")
+                .chain(zsh.then_some(".zshrc"))
+                .map(|file| Path::new(HOME).join(file))
+                .collect(),
         })
     }
     /// A file named `<name>.pkg` holds the package `<name>` 1.0, which the first source lists once installed.
@@ -370,6 +377,18 @@ pub fn housekeeper_reading(fixture: &Fixture, sources: Vec<Stub>, startup: Vec<S
     build(
         fixture.host_with_vars(FakeRunner::new(), &[("PATH", "/usr/bin")]),
         sources,
+        Vec::new(),
+        Vec::new(),
+        None,
+        startup,
+    )
+}
+
+/// Like [`housekeeper_reading`], with no sources and the environment Housekeeper runs in set to `vars`.
+pub fn housekeeper_reading_with(fixture: &Fixture, startup: Vec<StartupFiles>, vars: &[(&str, &str)]) -> Housekeeper {
+    build(
+        fixture.host_with_vars(FakeRunner::new(), vars),
+        Vec::new(),
         Vec::new(),
         Vec::new(),
         None,

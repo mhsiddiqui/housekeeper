@@ -114,7 +114,7 @@ impl Housekeeper {
 
     /// The files a query names: an absolute path that exists, or every executable of that name on the `PATH` (one
     /// per real file, so `/bin/git` and `/usr/bin/git` count once when `/bin` links to `/usr/bin`).
-    fn locate(&self, query: &str) -> Vec<PathBuf> {
+    pub(crate) fn locate(&self, query: &str) -> Vec<PathBuf> {
         if query.contains('/') {
             let path = normalize(Path::new(query));
             let exists = self.host.file_type(&path).is_some() || self.host.link_target(&path).is_some();

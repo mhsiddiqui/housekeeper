@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::path::repeats;
 use super::script::{self, Piece};
 use super::{Environment, Location, Reader, Sets, Setting, Syntax, is_secret, parse_as, read};
 use crate::host::{Host, sha256_of};
@@ -107,6 +108,20 @@ pub enum EnvChange {
     RemovePath {
         folder: PathBuf,
     },
+    /// Takes a folder out of the lines that put it on `PATH` only where an earlier copy already is, in every shell
+    /// that reads them, so no shell's `PATH` loses it (D64).
+    DropRepeats {
+        folder: PathBuf,
+    },
+    /// Gives the shells, or the apps started from the menu (`reach`), a variable (an alias when `alias`, for the
+    /// shells) with the value the shells' startup files give it: Housekeeper's own entry sets it, and those lines
+    /// stay (D64).
+    Share {
+        name: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alias: bool,
+        reach: Reach,
+    },
 }
 
 impl EnvChange {
@@ -115,7 +130,11 @@ impl EnvChange {
         match self {
             Self::SetVariable { name, .. } | Self::UnsetVariable { name } => format!("variable:{name}"),
             Self::SetAlias { name, .. } | Self::UnsetAlias { name } => format!("alias:{name}"),
-            Self::AddPath { folder, .. } | Self::RemovePath { folder } => format!("path:{}", folder.display()),
+            Self::Share { name, alias: true, .. } => format!("alias:{name}"),
+            Self::Share { name, .. } => format!("variable:{name}"),
+            Self::AddPath { folder, .. } | Self::RemovePath { folder } | Self::DropRepeats { folder } => {
+                format!("path:{}", folder.display())
+            }
         }
     }
 
@@ -139,6 +158,16 @@ impl EnvChange {
                 }
             ),
             Self::RemovePath { folder } => format!("take {} off PATH", folder.display()),
+            Self::DropRepeats { folder } => format!("take the repeats of {} off PATH", folder.display()),
+            Self::Share { name, alias, reach } => format!(
+                "give {} {}{name}",
+                match reach {
+                    Reach::Everywhere => "every shell and the apps started from the menu",
+                    Reach::Shells => "every shell",
+                    Reach::Menu => "the apps started from the menu",
+                },
+                if *alias { "the alias " } else { "" }
+            ),
         }
     }
 }
@@ -234,6 +263,14 @@ impl Housekeeper {
     /// How `change` would be made (D63), from the startup files as they are now: the lines it writes, replaces or
     /// removes, the steps (each run as the user), what blocks it and what to know. Reads only.
     pub fn plan_environment_change(&self, change: EnvChange) -> EnvReview {
+        let login = self.platform.login_path(&self.host);
+        let environment = read(&self.host, &login, &self.platform.environment_files(&self.host));
+        self.plan_change_in(change, login, environment)
+    }
+
+    /// How `change` would be made to the startup files as `environment` read them, `login` being the `PATH` a login
+    /// starts with.
+    pub(super) fn plan_change_in(&self, change: EnvChange, login: Vec<PathBuf>, environment: Environment) -> EnvReview {
         let mut review = EnvReview {
             change,
             lines: Vec::new(),
@@ -254,13 +291,7 @@ impl Housekeeper {
                 return review;
             }
         };
-        let login = self.platform.login_path(&self.host);
-        let environment = read(&self.host, &login, &self.platform.environment_files(&self.host));
-        let own = std::iter::once(&files.shells)
-            .chain(&files.fish)
-            .chain(&files.menu)
-            .map(|path| self.host.canonical(path))
-            .collect();
+        let own = own_paths(&self.host, &files);
         let change = review.change.clone();
         let mut planner = Planner {
             host: &self.host,
@@ -335,6 +366,8 @@ impl Planner<'_> {
                 reach,
             } => self.add_path(folder, *end, *moves, *reach),
             EnvChange::RemovePath { folder } => self.remove_path(folder),
+            EnvChange::DropRepeats { folder } => self.drop_repeats(folder),
+            EnvChange::Share { name, alias, reach } => self.share(name, *alias, *reach),
         }
     }
 
@@ -657,6 +690,100 @@ impl Planner<'_> {
                 )
             });
         }
+    }
+
+    fn drop_repeats(&mut self, folder: &Path) {
+        if !self.path_folder(folder) {
+            return;
+        }
+        let real = self.host.canonical(folder);
+        let repeats = repeats(&self.environment.paths, self.host, &real);
+        let lines: Vec<Setting> = self
+            .path_lines(&real)
+            .into_iter()
+            .filter(|setting| repeats.contains(&setting.location))
+            .collect();
+        let mut removed = false;
+        for setting in &lines {
+            removed |= self.take_folder_out(setting, &real);
+        }
+        if !removed {
+            self.block(if lines.is_empty() {
+                format!(
+                    "no line of yours puts {} on PATH again where an earlier copy already is",
+                    folder.display()
+                )
+            } else {
+                format!(
+                    "only lines Housekeeper does not change put {} on PATH again",
+                    folder.display()
+                )
+            });
+        }
+    }
+
+    fn share(&mut self, name: &str, alias: bool, reach: Reach) {
+        if alias {
+            if !alias_name(name) {
+                return self.block(format!("{name} is not an alias's name"));
+            }
+            if reach != Reach::Shells {
+                return self.block("an alias is for shells only");
+            }
+        } else {
+            if !self.variable_name(name, "shared") {
+                return;
+            }
+            if is_secret(name) {
+                return self.block(format!(
+                    "{name}'s name says it holds a secret, and Housekeeper does not write secrets to startup files (D65)"
+                ));
+            }
+        }
+        let value = match shared_value(&self.environment.settings, name, alias) {
+            Ok(value) => value,
+            Err(why) => return self.block(why),
+        };
+        if reach.menu() {
+            if self.files.menu.is_none() {
+                return self.block("this system has no file for the apps started from the menu");
+            }
+            if menu_value(&value).is_none() {
+                return self.block("the apps started from the menu cannot get a value with `$` or a backquote");
+            }
+        }
+        let command = if alias { "alias set" } else { "env set" };
+        let own = self.entries.iter_mut().find(|entry| match entry {
+            Entry::Variable { name: n, .. } => !alias && n == name,
+            Entry::Alias { name: n, .. } => alias && n == name,
+            Entry::Path { .. } => false,
+        });
+        match own {
+            Some(Entry::Variable {
+                value: own_value,
+                reach: own_reach,
+                ..
+            }) if *own_value == value => *own_reach = own_reach.with(reach),
+            Some(Entry::Alias { value: own_value, .. }) if *own_value == value => {}
+            Some(_) => {
+                return self.block(format!(
+                    "Housekeeper's own entry gives it another value; `housekeeper {command}` changes it"
+                ));
+            }
+            None if alias => self.entries.push(Entry::Alias {
+                name: name.to_string(),
+                value,
+            }),
+            None => self.entries.push(Entry::Variable {
+                name: name.to_string(),
+                value,
+                reach,
+            }),
+        }
+        self.caution(format!(
+            "the lines that set it now stay as they are; `housekeeper {command}` changes them and Housekeeper's entry \
+             together"
+        ));
     }
 
     /// Whether `folder` can go on `PATH`.
@@ -1046,6 +1173,56 @@ fn user_step(action: Action) -> Step {
 /// `file:line`.
 fn at(setting: &Setting) -> String {
     format!("{}:{}", setting.location.file.display(), setting.location.line)
+}
+
+/// Housekeeper's own files, with their symlinks resolved as the startup files' paths are.
+pub(super) fn own_paths(host: &Host, files: &OwnFiles) -> Vec<PathBuf> {
+    std::iter::once(&files.shells)
+        .chain(&files.fish)
+        .chain(&files.menu)
+        .map(|path| host.canonical(path))
+        .collect()
+}
+
+/// The value the shells' startup files give `name` (an alias when `alias`): every line a shell reads that sets it
+/// must set it plainly, and to the same value. `Err` says why there is none to share.
+pub(super) fn shared_value(settings: &[Setting], name: &str, alias: bool) -> Result<String, String> {
+    let what = if alias {
+        format!("the alias {name}")
+    } else {
+        name.to_string()
+    };
+    let mut shared: Option<(&str, &Setting)> = None;
+    for setting in settings
+        .iter()
+        .filter(|setting| setting.seen_by.iter().any(|reader| reader.shell().is_some()))
+    {
+        let value = match &setting.sets {
+            Sets::Variable { name: n, value, .. } if !alias && n == name => value.as_deref(),
+            Sets::Alias { name: n, value } if alias && n == name => Some(value.as_str()),
+            _ => continue,
+        };
+        let Some(value) = value.filter(|_| !setting.conditional && !setting.computed) else {
+            return Err(format!(
+                "{} sets {what} only under a condition, or to what only running it tells",
+                at(setting)
+            ));
+        };
+        match shared {
+            Some((first, earlier)) if first != value => {
+                return Err(format!(
+                    "{} and {} set {what} to different values",
+                    at(earlier),
+                    at(setting)
+                ));
+            }
+            Some(_) => {}
+            None => shared = Some((value, setting)),
+        }
+    }
+    shared
+        .map(|(value, _)| value.to_string())
+        .ok_or_else(|| format!("no shell's startup file sets {what}"))
 }
 
 /// Whether the `PATH` change puts only `real` there, before or after what it held.

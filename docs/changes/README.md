@@ -110,3 +110,4 @@ links back.
 | [0094](0094-path-and-which.md) | Work out each shell's PATH beside the session's (`housekeeper path`, `which`) | 8.2 | #84 |
 | [0095](0095-change-environment.md) | Change the environment with a copy of every file, and undo it (`env set`, `alias set`, `path add`, `undo`) | 8.3 | #85 |
 | [0096](0096-remove-shell-lines.md) | Take an app's shell lines out with it when it is removed (`remove --lines`) | 8.4 | #86 |
+| [0097](0097-suggested-fixes.md) | Suggest fixes for the environment, each a reviewed plan (`housekeeper env fix`) | 8.5 | #87 |

@@ -148,6 +148,18 @@ housekeeper remove --yes manual:installer/bun > /tmp/remove-bun.txt 2>&1 \
 [ ! -e "$HOME/.bun" ] && ! grep -q 'BUN_INSTALL\|# bun' "$HOME/.bashrc" \
   || { cat /tmp/remove-bun.txt "$HOME/.bashrc" >&2; fail "removing Bun left its folder or the lines it added"; }
 
+# A folder put on PATH again where an earlier copy already is gets a suggested fix that takes the repeat out of its
+# line, and an interactive bash still has the folder.
+mkdir -p "$HOME/hk-tools"
+printf '\nexport PATH="$PATH:$HOME/hk-tools"\nexport PATH="$HOME/hk-tools:$PATH"\n' >> "$HOME/.bashrc"
+fix="repeated:path:$HOME/hk-tools"
+housekeeper env fix > /tmp/fixes.txt 2>&1 && grep -qxF "$fix" /tmp/fixes.txt \
+  || { cat /tmp/fixes.txt >&2; fail "housekeeper env fix did not suggest taking the repeated folder out"; }
+housekeeper env fix "$fix" --yes > /tmp/fix.txt 2>&1 || { cat /tmp/fix.txt >&2; fail "housekeeper env fix failed"; }
+! grep -qF 'export PATH="$PATH:$HOME/hk-tools"' "$HOME/.bashrc" \
+  && case ":$(bash -ic 'printf %s "$PATH"' 2>/dev/null):" in *":$HOME/hk-tools:"*) true ;; *) false ;; esac \
+  || { cat /tmp/fix.txt "$HOME/.bashrc" >&2; fail "the fix for a repeated PATH folder took the wrong line out"; }
+
 if [ "$installed" = yes ]; then
   # The package just installed is this system's own format, read with the format's tool (dpkg-deb, rpm, bsdtar),
   # built for this processor. Its install plan goes through the package tool and knows this version is installed
