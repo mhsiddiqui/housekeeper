@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07
 - **Branch / PR:** `feat/desktop-environment`, #88
 - **Plan chunks:** 8.6 (see [plan](../planning/plan.md))
-- **Commits:** filled in by the commit list
+- **Commits:** `3d91e9f`, and this commit list
 
 ## What changed
 - **Desktop backend (`crates/desktop/src-tauri`):**
