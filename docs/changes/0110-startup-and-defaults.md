@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/startup-defaults`, #100
 - **Plan chunks:** 10.5 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `05b9cc0`, and the commit list
 
 ## What changed
 - **`core::startup`, `core::defaults` (new):** `Housekeeper::startup(&Scan)` and `defaults(&Scan)`, with the types
