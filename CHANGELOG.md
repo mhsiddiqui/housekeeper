@@ -5,6 +5,12 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- `housekeeper storage` shows where the disk goes: what each installed item takes in its own files (where its source
+  reports a size) and in the settings, cache, data and state folders named after it, by source and by item, biggest
+  first (`--limit`, `--all`, `--folders`). A folder two items name is counted once in the totals. The result is kept
+  for `--last`, and `--json` prints it whole.
+
 ## 0.6.1 (2026-12-07)
 
 The desktop app's layout, counts and wording, fixed after a walk through the running app.

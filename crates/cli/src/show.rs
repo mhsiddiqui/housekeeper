@@ -284,15 +284,20 @@ fn leftovers_summary(leftovers: &Leftovers) -> String {
     )
 }
 
-/// `/home/u/.config/foo (settings, 2.1 MB; yours: kept unless you choose it; snap:foo may still use it)`; a folder
-/// measured only in part is "at least" its size. Whether it goes unless the user says otherwise follows D38.
-fn leftover(folder: &Leftover) -> String {
-    let kind = match folder.kind {
+/// What a leftover folder holds, in words.
+pub fn kind_text(kind: LeftoverKind) -> &'static str {
+    match kind {
         LeftoverKind::Config => "settings",
         LeftoverKind::Cache => "cache",
         LeftoverKind::Data => "data",
         LeftoverKind::State => "history and state",
-    };
+    }
+}
+
+/// `/home/u/.config/foo (settings, 2.1 MB; yours: kept unless you choose it; snap:foo may still use it)`; a folder
+/// measured only in part is "at least" its size. Whether it goes unless the user says otherwise follows D38.
+fn leftover(folder: &Leftover) -> String {
+    let kind = kind_text(folder.kind);
     let mut notes = vec![match folder.size_bytes {
         Some(size) if folder.size_complete => format!("{kind}, {}", human_size(size)),
         Some(size) => format!(
