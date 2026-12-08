@@ -883,8 +883,8 @@ done:     as root, by Housekeeper's helper: dnf install --assumeyes /home/me/Dow
   AppImage, its entry and its icon away together.
 - Archives, scripts and `.run` programs are refused with an explanation: unpack an archive yourself and follow its
   instructions, read a script before you run it, look for an installer program's own uninstaller. What a script
-  installs is found afterwards when Housekeeper knows the tool (rustup, nvm, Homebrew…). Recording what an install
-  script changes, so it can be undone, comes with the tracked terminal.
+  installs is found afterwards when Housekeeper knows the tool (rustup, nvm, Homebrew…); other scripts you run yourself,
+  and what they install is listed as installed by hand when it lands in a folder Housekeeper looks at.
 - Every install is written to the history (`housekeeper history`). Exit codes: 0 installed, 2 no such file or an
   unknown format, 3 nothing was changed (it does not fit, has no plan, is blocked, you declined, or it changed since it
   was inspected), 4 a step failed. `--json` prints what was done, as the history keeps it.
@@ -1015,8 +1015,8 @@ and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out
 fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
 Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`),
 caches (`housekeeper caches`), orphaned dependencies (`housekeeper orphans`), what starts at login and which app opens
-what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: a tracked
-terminal for install scripts, then backup, and then discovery.
+what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: backup and other
+platforms, and then discovery.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

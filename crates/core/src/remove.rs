@@ -153,7 +153,8 @@ pub enum Tier {
     FormatConvention,
     /// 4: a reviewed recipe for a script-installed tool (Phase 3.4).
     Recipe,
-    /// 5: the manifest recorded when it was installed in the tracked terminal (Phase 11).
+    /// 5: a manifest recorded when it was installed. Nothing records one today (the tracked terminal was dropped, change
+    /// 0114), so no plan has this tier.
     Manifest,
     /// 6: nothing records how it was installed.
     Unknown,

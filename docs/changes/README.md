@@ -127,3 +127,4 @@ links back.
 | [0111](0111-startup-and-defaults-changes.md) | Turn startup entries off and on, and choose default apps (`startup disable`, `startup enable`, `defaults set`) | 10.6 | #101 |
 | [0112](0112-desktop-housekeeping.md) | Desktop app: Storage, Cleanup, and Startup & defaults | 10.7 | #102 |
 | [0113](0113-last-sign-of-use.md) | Show the last sign of use of an item | 10.8 | #103 |
+| [0114](0114-drop-tracked-terminal.md) | Drop the tracked terminal (Phase 11) from the plan | 11 | #104 |
