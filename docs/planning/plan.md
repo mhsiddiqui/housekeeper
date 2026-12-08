@@ -68,7 +68,7 @@ source, without root and without changing anything.
 | 5.1 ✅ | File type detection: `.deb`, `.rpm`, `.pkg.tar.zst`, `.flatpakref`, `.flatpak`, `.snap`, AppImage, archives, `.run`/`.sh`, by name ending and first bytes, each format declared by its source and recognised on every distribution; what is inside (name, version, processor) and whether it fits this system; `housekeeper inspect` (D45, change 0051) |
 | 5.2 ✅ | Install plans per type, shown by `housekeeper inspect`: `.deb`, `.rpm` and Arch packages through the system's package tool (dependencies resolved by it, simulated without root, refusals and protected packages it would remove block the plan; rpm-ostree after a restart), Flatpak references and bundles for the user, snaps acknowledged with their `.assert` or flagged `--dangerous`; the installed version it replaces (D46, change 0054) |
 | 5.3 ✅ | AppImage integration: move to `~/Applications`, desktop entry, icon; removal reverses it (D48, change 0056) |
-| 5.4 ✅ | Archives and scripts: run in the tracked mode (Phase 11) or refuse with an explanation. Refused, with why and what to do instead, until the tracked terminal exists (D49, change 0057) |
+| 5.4 ✅ | Archives and scripts: refused with an explanation, why and what to do instead (D49, change 0057). The tracked terminal that was to run them was dropped (change 0114) |
 | 5.5 ✅ | Carrying out install plans: the root helper's install operation (the file copied where only root can write and checked against the checksum it was inspected with before installing), `housekeeper install <file>` through the operation queue, history (added in 5.2, as 4.5 did for removal; D47, change 0055) |
 
 ## Phase 6: Desktop app (v1 release) ✅
@@ -117,7 +117,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 
 ## Phase order
 Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
-**10, 11, 12, then 9**: Discover reaches the network and needs a decision on how it should feel, so it comes last.
+**10, 12, then 9** (Phase 11, the tracked terminal, was dropped in change 0114): Discover reaches the network and needs a decision on how it should feel, so it comes last.
 
 ## Phase 10: Housekeeping ✅
 Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
@@ -136,10 +136,6 @@ Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, an
 | 10.6 ✅ | Changing them: turn an autostart entry off or on (a copy of the user's `.desktop` file hiding it, never deleting the system's), set a default app; each change reviewed, backed up and undoable like the environment's (D63); `startup disable/enable`, `defaults set` (D72, change 0111) |
 | 10.7 ✅ | Desktop app: Storage, Cleanup (leftovers, caches and orphans, reviewed and carried out through Activity) and Startup and defaults views; undo from History (D73, change 0112) |
 | 10.8 ✅ | Unused apps: decided with the owner (D74): signs Housekeeper can read without watching the user, "last sign of use" (the latest write in an item's own folders, or the last time it opened a document), shown in `housekeeper storage` and `show` and in the desktop app's Storage view and item details, and nothing when there is no sign; never a reason to remove (D74, change 0113) |
-
-## Phase 11: Tracked terminal ⬜
-Integrated terminal that records what an install script changed (file snapshot diff) and writes a manifest, so the
-install can be removed later (removal tier 5).
 
 ## Phase 12: Backup and other platforms ⬜
 Optional "Back up my apps" to a secret GitHub Gist, further platforms (macOS: Homebrew and `.app`; Windows: winget) as

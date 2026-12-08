@@ -293,14 +293,12 @@ fn recipe_of(package: &Package) -> Option<&'static Recipe> {
 /// has no steps.
 impl FileInstaller for ManualSource {
     fn plan(&self, _: &Host, file: &InstallFile<'_>) -> Result<InstallPlan, SourceError> {
-        let tracked = "Installing it so that Housekeeper records what it changes, and can undo it, comes with the \
-                       tracked terminal (plan Phase 11)";
         let why = match file.format {
-            "archive" => format!(
+            "archive" => String::from(
                 "an archive is not an installer: nothing in it says where its files go or how they are removed, so \
                  Housekeeper does not unpack it. Unpack it yourself (`tar -xf` or `unzip`) and follow the \
                  instructions inside; what you put in /opt, /usr/local/bin or ~/.local/bin is listed as installed by \
-                 hand. {tracked}."
+                 hand.",
             ),
             "script" => {
                 let known: Vec<&str> = recipes().iter().flatten().map(|recipe| recipe.title.as_str()).collect();
@@ -308,15 +306,15 @@ impl FileInstaller for ManualSource {
                     "a script can change anything it is allowed to and keeps no record of it, so Housekeeper does not \
                      run it: nothing could remove what it installed. Read it before you run it yourself. If it \
                      installs a tool Housekeeper knows ({}), Housekeeper finds that tool afterwards and removes it the \
-                     way its recipe says. {tracked}.",
+                     way its recipe says.",
                     known.join(", ")
                 )
             }
-            "program" => format!(
+            "program" => String::from(
                 "an installer program can change anything it is allowed to and keeps no record Housekeeper can read, \
                  so Housekeeper does not run it. Many come with their own uninstaller (an `--uninstall` option, or a \
                  script left where they install); look for it in the program's documentation before you run it \
-                 yourself. {tracked}."
+                 yourself.",
             ),
             other => {
                 return Err(SourceError::parse(
@@ -872,7 +870,7 @@ if __name__ == \"__main__\":
         assert!(program.contains("their own uninstaller"), "{program}");
         for refusal in [archive, script, program] {
             assert!(refusal.starts_with("the plan is blocked: "), "{refusal}");
-            assert!(refusal.contains("tracked terminal"), "{refusal}");
+            assert!(refusal.contains("does not"), "{refusal}");
         }
     }
 }

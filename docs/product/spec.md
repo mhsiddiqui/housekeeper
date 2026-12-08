@@ -65,7 +65,7 @@ method below that applies, and shows which one it picked (and its source link) b
 | 2 | **The package manager that installed it** | deb/rpm/pacman, Snap, Flatpak, npm, pnpm, bun, pipx, uv, cargo, gem, brew | `npm uninstall -g <pkg>`, `cargo uninstall <crate>`, `pipx uninstall <pkg>`, `uv tool uninstall <pkg>`, `pnpm rm -g <pkg>`, `bun remove -g <pkg>` |
 | 3 | **The format's convention** (the format has no uninstaller) | AppImage, tarball extracted by Housekeeper | Delete the file plus the `.desktop` entry and icon that were created for it |
 | 4 | **Uninstall recipe** (written from the tool's official docs) | Tools whose docs say "delete these folders" | nvm, bun, pyenv, `go install` binaries |
-| 5 | **Tracked manifest** | Installs run in the tracked terminal / shell hook | The files and rc lines recorded at install time |
+| 5 | **Tracked manifest** (dropped, change 0114) | Installs run in the tracked terminal / shell hook | The files and rc lines recorded at install time |
 | 6 | **Unknown** | Nothing above matches | Show what was found and let the user decide. Offer "contribute a recipe" |
 
 ### npm, cargo, pipx and similar don't need per-package docs
@@ -147,6 +147,10 @@ script-installed tools (start with the ~50 most common). Anything still unknown 
   The recommendation depends on the distro: on image-based systems, recommend Flatpak.
 
 ### 3. Tracked terminal + shell hook
+> **Dropped** (change 0114): people run install scripts in their own terminal, and an embedded one is a worse copy of it with
+> a large attack surface. Script installs are removed by reviewed recipes (tier 4) or found as installed by hand. A
+> command-line `track` that snapshots files around a command could be added later; nothing is planned.
+
 - Integrated PTY terminal (xterm.js + portable-pty), with OSC 133 markers for command boundaries.
 - A **shell hook** (`eval "$(housekeeper shell-hook bash)"` in bash/zsh/fish) sends the same events from the
   user's own terminal (GNOME Terminal, Konsole, Ghostty, …), so tracking doesn't depend on our terminal.
