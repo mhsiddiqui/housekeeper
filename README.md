@@ -985,6 +985,11 @@ keep holds, as `housekeeper update --all` does), after the same review `housekee
 AppImage is downloaded first; Activity then offers its install review, and installing it replaces the old copy. An
 item's details offer "Hold at this version…" or "Release hold…" where its package manager keeps holds. Changes run one
 at a time; Activity follows them and History lists every change made so far, with each updated package's versions.
+Storage shows where the disk goes, as `housekeeper storage` does (the last result at once, measured again in the
+background); Cleanup lists the leftovers of apps that are gone, the caches and the orphaned dependencies, each with its
+own ticks and a review before anything is queued (`housekeeper leftovers`, `caches` and `orphans`); and Startup &
+defaults lists what starts at login and which app opens each kind of file, and turns an entry off or on or chooses
+another app after a review (`housekeeper startup` and `defaults`). History offers "Undo" for those changes too.
 Steps that need root use the
 root helper that Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps
 fail and say so, and the app warns before you start one. On first start it says what it found on this computer and

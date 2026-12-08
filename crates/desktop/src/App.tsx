@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Activity } from "./Activity";
+import { Cleanup, type CleanupTarget } from "./Cleanup";
+import { CleanupModal } from "./CleanupModal";
 import {
   about as fetchAbout,
   cancelTask,
@@ -41,7 +43,11 @@ import {
 import { RemoveModal } from "./RemoveModal";
 import { browserStore, followTheme, readSettings, writeSetting, type Settings as SettingsValues } from "./settings";
 import { Settings } from "./Settings";
+import { Storage } from "./Storage";
+import { StartupModal } from "./StartupModal";
+import { StartupView, type StartupTarget } from "./StartupView";
 import { Help } from "./Help";
+import { HomeContext } from "./home";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
 import { NotesModal, Updates } from "./Updates";
@@ -83,8 +89,10 @@ export default function App() {
   const [notesOf, setNotesOf] = useState<Update | null>(null);
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null);
   const [envTarget, setEnvTarget] = useState<EnvTarget | null>(null);
+  const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(null);
+  const [startupTarget, setStartupTarget] = useState<StartupTarget | null>(null);
   // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download,
-  // a change to the environment.
+  // a change to the environment, a cleaning, a change to what starts at login or to a default app.
   const reviewing =
     removeKey !== null ||
     iconTarget !== null ||
@@ -92,7 +100,9 @@ export default function App() {
     updating !== null ||
     notesOf !== null ||
     downloadTarget !== null ||
-    envTarget !== null;
+    envTarget !== null ||
+    cleanupTarget !== null ||
+    startupTarget !== null;
 
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
@@ -103,6 +113,8 @@ export default function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   // Changes when a change that may touch the startup files ends, so the Environment view reads them again.
   const [envVersion, setEnvVersion] = useState(0);
+  // Changes when a change that may touch what Cleanup, Startup & defaults and Storage list ends.
+  const [housekeepingVersion, setHousekeepingVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -246,6 +258,7 @@ export default function App() {
       setHistoryVersion((version) => version + 1);
       if (task.change === "environment" || task.change === "undo" || task.change === "remove")
         setEnvVersion((version) => version + 1);
+      setHousekeepingVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
       if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
       // A done update leaves the stored check; its downloads wait in Activity for their install review.
@@ -356,6 +369,19 @@ export default function App() {
 
   const closeDrawer = useCallback(() => setOpenKey(null), []);
 
+  /** Opens an item of the Storage view in the Library's drawer, when the scan has it. */
+  const openStorageItem = useCallback(
+    (key: string) => {
+      if (!byKey.has(key)) {
+        showToast({ text: "That item is not in the list of installed apps (it may be hidden in Settings)." });
+        return;
+      }
+      setView("library");
+      openPackage(key);
+    },
+    [byKey, openPackage, showToast],
+  );
+
   // Each view starts at its top: the one container scrolls them all.
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
@@ -441,6 +467,22 @@ export default function App() {
     [queued],
   );
 
+  const cleanupQueued = useCallback(
+    (queuedTasks: Task[]) => {
+      setCleanupTarget(null);
+      queuedAll(queuedTasks);
+    },
+    [queuedAll],
+  );
+
+  const startupQueued = useCallback(
+    (task: Task) => {
+      setStartupTarget(null);
+      queued(task);
+    },
+    [queued],
+  );
+
   // Back to where the drawer was opened from, once the window is no longer inert.
   useEffect(() => {
     if (openKey !== null) return;
@@ -518,7 +560,7 @@ export default function App() {
   const drawerPackage: Package | undefined = drawerKey !== null ? byKey.get(drawerKey) : undefined;
 
   return (
-    <>
+    <HomeContext.Provider value={about?.home ?? ""}>
       <div className="window" inert={openKey !== null || reviewing || dialog !== null}>
         <Sidebar
           system={scan?.system ?? null}
@@ -569,7 +611,25 @@ export default function App() {
             </button>
           </header>
           <main className="main" ref={mainRef}>
-            {view === "environment" ? (
+            {view === "storage" ? (
+              <Storage sourceOf={sourceOf} onOpenItem={openStorageItem} />
+            ) : view === "cleanup" ? (
+              <Cleanup
+                version={housekeepingVersion}
+                onReview={(target) => {
+                  modalReturnFocus.current = document.activeElement as HTMLElement | null;
+                  setCleanupTarget(target);
+                }}
+              />
+            ) : view === "startup" ? (
+              <StartupView
+                version={housekeepingVersion}
+                onReview={(target) => {
+                  modalReturnFocus.current = document.activeElement as HTMLElement | null;
+                  setStartupTarget(target);
+                }}
+              />
+            ) : view === "environment" ? (
               <Environment version={envVersion} home={about?.home ?? ""} onReview={setEnvTarget} />
             ) : view === "updates" ? (
               <Updates
@@ -700,6 +760,12 @@ export default function App() {
       {envTarget !== null && (
         <EnvModal target={envTarget} home={about?.home ?? ""} onCancel={() => setEnvTarget(null)} onQueued={envQueued} />
       )}
+      {cleanupTarget !== null && (
+        <CleanupModal target={cleanupTarget} onCancel={() => setCleanupTarget(null)} onQueued={cleanupQueued} />
+      )}
+      {startupTarget !== null && (
+        <StartupModal target={startupTarget} onCancel={() => setStartupTarget(null)} onQueued={startupQueued} />
+      )}
       {dialog === "setup" && (
         <SetupDialog
           about={about}
@@ -714,6 +780,6 @@ export default function App() {
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
-    </>
+    </HomeContext.Provider>
   );
 }

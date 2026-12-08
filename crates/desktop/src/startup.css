@@ -1,0 +1,21 @@
+/* Startup & defaults: two tables, each in its own section. */
+.su-section { margin-bottom: 28px; }
+.su-heading { font-size: 16px; margin: 20px 0 4px; }
+.su-heading:first-child { margin-top: 0; }
+.su-table-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; }
+.su-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.su-table th { text-align: left; font-weight: 600; color: var(--dim); font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.su-table td { padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: top; }
+.su-table tbody tr:first-child td { border-top: 0; }
+.su-table .su-sub { display: block; color: var(--muted); font-size: 12.5px; word-break: break-all; }
+.su-table .su-name { font-weight: 560; word-break: break-word; }
+.su-table .su-command { word-break: break-all; max-width: 280px; }
+.su-table .su-act { white-space: nowrap; }
+.su-table .su-pick { display: flex; gap: 6px; align-items: center; }
+.su-table .su-pick select { max-width: 220px; }
+.su-table .su-file { word-break: break-all; }
+.su-state-why { display: block; color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+.su-note { margin: 0 0 10px; }
+.su-search { min-width: 240px; }
+.su-modal-sentences { margin: 0 0 12px; }
+.su-modal-sentences p { margin: 0 0 6px; }

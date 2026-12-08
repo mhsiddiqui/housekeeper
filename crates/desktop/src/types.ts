@@ -690,3 +690,200 @@ export interface UndoChangeReview {
   blockers: string[];
   refusal: string | null;
 }
+
+// ---------- housekeeping: storage, cleanup, startup and defaults (D67–D72) ----------
+
+/** A folder of an item that takes disk, as the storage view lists it. */
+export interface StorageFolder {
+  path: string;
+  kind: LeftoverKind;
+  bytes: number;
+  /** False when only part of it was counted: `bytes` is a lower bound. */
+  complete: boolean;
+  /** Other items that use the same folder (it is counted once in the totals). */
+  shared_with?: string[];
+}
+
+/** One installed item and what it takes: its own files where its source knows them, and its folders. */
+export interface StorageItem {
+  source: string;
+  id: string;
+  name: string;
+  /** `null` when the source reports no size. */
+  installed_bytes: number | null;
+  folders: StorageFolder[];
+  total_bytes: number;
+}
+
+export interface SourceStorage {
+  id: string;
+  label: string;
+  items: number;
+  installed_bytes: number | null;
+  folders_bytes: number;
+}
+
+/** Where the disk goes (`storage`), biggest first. */
+export interface Storage {
+  schema: number;
+  /** Seconds since the Unix epoch. */
+  measured_at: number;
+  items: StorageItem[];
+  sources: SourceStorage[];
+  installed_bytes: number;
+  folders_bytes: number;
+  /** Items no source reports a size for and that have no folder: in no total. */
+  unmeasured: number;
+  warnings?: string[] | null;
+}
+
+/** An app that is no longer installed, and the folders it left. */
+export interface RemovedItem {
+  /** `source:id`. */
+  key: string;
+  source: string;
+  name: string;
+  title: string | null;
+  /** Seconds since the Unix epoch. */
+  last_seen: number;
+  /** Largest first. */
+  folders: Leftover[];
+}
+
+/** What a removal's leftovers rule preselects (D38): a cache nothing else may use. */
+export function leftoverPreselected(folder: Leftover): boolean {
+  return folder.kind === "cache" && !(folder.also_used_by?.length ?? 0) && !folder.unseen_copies;
+}
+
+export interface LeftoversView {
+  /** Names this listing in `clean_leftovers`. */
+  review: number;
+  removed: { items: RemovedItem[]; warnings?: string[] };
+}
+
+export type CacheKind = "package-manager" | "unnamed";
+
+/** How a cache is cleaned: its folders go to the Trash, or the system's package tool empties it (as root). */
+export type CacheClean = { how: "trash" } | { how: "tool"; tool: string; argv: string[] };
+
+export interface Cache {
+  /** `apt`, `npm`, `folder:ms-playwright`. */
+  id: string;
+  kind: CacheKind;
+  label: string;
+  folders: Leftover[];
+  clean: CacheClean;
+  /** When anything in it was last written (seconds since the Unix epoch); only for folders nobody is named after. */
+  last_written?: number;
+  /** What cleaning does not take (the tool keeps what is installed). */
+  keeps?: string;
+  /** Ticked unless the user says otherwise. */
+  selected: boolean;
+}
+
+export interface CachesView {
+  review: number;
+  caches: { entries: Cache[]; warnings?: string[] };
+  /** Why the system tool's cache cannot be cleaned here (the root helper cannot be reached). */
+  root_helper: string | null;
+}
+
+export interface Orphan {
+  key: string;
+  name: string;
+  version: string | null;
+  size_bytes: number | null;
+}
+
+export interface OrphanSet {
+  source: string;
+  label: string;
+  /** Who said they are orphans. */
+  by: string;
+  packages: Orphan[];
+  /** Listed by the tool and left out: protected packages. */
+  kept?: { key: string; name: string; why: string }[];
+  plan: { tier: Tier; steps: Step[]; blockers?: string[]; simulation?: { by: string; removes: string[]; refused?: string[] } };
+}
+
+export interface OrphansView {
+  review: number;
+  orphans: { sets: OrphanSet[]; warnings?: string[] };
+  root_helper: string | null;
+}
+
+export type StartupKind = "autostart" | "user-unit";
+
+export interface StartupEntry {
+  /** `autostart:foo.desktop`, `unit:pipewire.service`. */
+  id: string;
+  kind: StartupKind;
+  name: string;
+  command: string | null;
+  /** The file that decides it. */
+  file: string;
+  from: "user" | "system";
+  enabled: boolean;
+  off_because: string | null;
+  /** `null` when no source accounts for the file: you or a program made it. */
+  owner: { source: string; key: string | null; name: string } | null;
+}
+
+export interface Startup {
+  schema: number;
+  /** Entries that start first. */
+  entries: StartupEntry[];
+  warnings?: string[];
+}
+
+/** An app that opens a type. */
+export interface DefaultApp {
+  /** The desktop entry ID. */
+  id: string;
+  name: string | null;
+  item: string | null;
+  item_name: string | null;
+}
+
+export type DefaultHow = { how: "chosen"; file: string; user: boolean } | { how: "first" };
+
+export interface DefaultEntry {
+  mime: string;
+  app: DefaultApp | null;
+  how: DefaultHow | null;
+  others: DefaultApp[];
+  /** One of the common types. */
+  common: boolean;
+}
+
+export interface Defaults {
+  schema: number;
+  entries: DefaultEntry[];
+}
+
+/** Turning something that starts at login on or off, for review; carried out by `change_startup` with its number. */
+export interface StartupChangeReview {
+  review: number;
+  entry: Omit<StartupEntry, "owner">;
+  /** `true` turns it on. */
+  enable: boolean;
+  steps: Step[];
+  blockers: string[];
+  cautions: string[];
+  refusal: string | null;
+}
+
+/** Choosing the app that opens a type, for review; carried out by `change_default` with its number. */
+export interface DefaultChangeReview {
+  review: number;
+  mime: string;
+  /** The desktop entry ID chosen. */
+  app: string;
+  app_name: string | null;
+  /** The app that opens the type now. */
+  now: DefaultApp | null;
+  steps: Step[];
+  blockers: string[];
+  cautions: string[];
+  refusal: string | null;
+}
