@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `chore/release-0.7.0`, #105
 - **Plan chunks:** none (releases Phase 10, Housekeeping: 10.1 to 10.8)
-- **Commits:** the commit list
+- **Commits:** `9e728eb`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.7.0"` in the root `Cargo.toml` (under `[workspace.package]`) and in
@@ -25,7 +25,7 @@ merge commit.
 ## How it was verified
 - `cargo check` in the root workspace and in `crates/desktop/src-tauri` finished; both lock files now name 0.7.0.
 - `cargo run --bin housekeeper -- --version` printed `housekeeper 0.7.0`.
-- `appstreamcli validate --no-net` on the metainfo: see the pull request.
+- `appstreamcli validate --no-net` on the metainfo reported `Validation was successful.`
 - This pull request's CI builds the desktop app, the AppImages and the packages, and tests them on every supported
   distribution. The Release workflow runs the same jobs before it attaches anything.
 
