@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.7.0 (2026-12-08)
+
+Housekeeping: where the disk goes, what is left behind or no longer needed, what starts at login and which app opens
+what, from the command line and the desktop app.
+
 ### Added
 - `housekeeper storage`, `housekeeper show` and the desktop app's Storage view and item details show each item's last
   sign of use: the latest write in its own folders, or the last time it opened a document (`recently-used.xbel`).
