@@ -79,6 +79,8 @@ pub enum Change {
     Leftovers,
     /// A package manager's cache emptied, or caches moved to the Trash (D69).
     Caches,
+    /// Packages nothing needs any more removed together, as the package manager lists them (D70).
+    Orphans,
 }
 
 /// How a whole change ended.

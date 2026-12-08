@@ -12,6 +12,7 @@ use crate::host::Host;
 use crate::install::FileInstaller;
 use crate::leftovers::LeftoverKind;
 use crate::model::{Availability, Package, SourceInfo};
+use crate::orphans::OrphanFinder;
 use crate::remove::Remover;
 use crate::update::Updater;
 
@@ -88,6 +89,11 @@ pub trait Source: Send + Sync {
 
     /// The same for holding the source's packages (`HoldPackage` steps naming the tool, D60).
     fn package_hold(&self) -> Option<&dyn PackageHold> {
+        None
+    }
+
+    /// Which of the source's installed packages the package manager says nothing needs any more (D70).
+    fn orphan_finder(&self) -> Option<&dyn OrphanFinder> {
         None
     }
 

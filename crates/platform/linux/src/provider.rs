@@ -16,8 +16,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use housekeeper_core::{
-    FileInstaller, FilePackage, Host, PackageCache, PackageHold, PackageInstall, PackageLock, PackageRemoval,
-    PackageUpgrade, Remover, Source, SourceError, Updater,
+    FileInstaller, FilePackage, Host, OrphanFinder, PackageCache, PackageHold, PackageInstall, PackageLock,
+    PackageRemoval, PackageUpgrade, Remover, Source, SourceError, Updater,
 };
 
 use crate::distro::Distro;
@@ -153,6 +153,11 @@ pub trait PackageTool: Send + Sync {
 
     /// What the root helper holds packages with (D60).
     fn package_hold(&self) -> Option<&dyn PackageHold> {
+        None
+    }
+
+    /// Which installed packages the tool says nothing needs any more (D70).
+    fn orphan_finder(&self) -> Option<&dyn OrphanFinder> {
         None
     }
 

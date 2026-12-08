@@ -12,8 +12,8 @@ use housekeeper_core::{
 };
 
 use super::{
-    RPM_LOCKS, command_for, install_command_for, installation, installed_rpm, removal, rpm_install_simulation,
-    rpm_installed, rpm_simulation, rpm_upgrade_to, without_epoch,
+    RPM_LOCKS, command_for, install_command_for, installation, installed_rpm, removal, removal_of_all,
+    rpm_install_simulation, rpm_installed, rpm_simulation, rpm_upgrade_to, without_epoch,
 };
 use crate::lock;
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -34,6 +34,10 @@ register_package_tool!(Dnf);
 
 impl PackageTool for Dnf {
     fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
+    fn orphan_finder(&self) -> Option<&dyn housekeeper_core::OrphanFinder> {
         Some(self)
     }
 
@@ -487,6 +491,65 @@ impl Simulator for Dnf {
     }
 }
 
+/// What dnf says is no longer needed: `dnf repoquery --unneeded`, the leaves it installed as dependencies, read from
+/// the installed packages alone (no repository is loaded, so it needs no network and no root). dnf's own `autoremove`
+/// simulation needs root (D33), so the RPM database answers what removing them takes, as for one package.
+impl housekeeper_core::OrphanFinder for Dnf {
+    fn orphans(&self, host: &Host, installed: &[Package]) -> Result<housekeeper_core::OrphansFound, SourceError> {
+        let cmd = Cmd::new("dnf")
+            .args(["repoquery", "--quiet", "--unneeded", "--disablerepo=*"])
+            .args(["--queryformat", UNNEEDED_FORMAT]);
+        let listing = host.run_ok(&cmd)?;
+        Ok(housekeeper_core::OrphansFound {
+            by: "`dnf repoquery --unneeded`".to_string(),
+            ids: unneeded_ids(&listing, installed),
+        })
+    }
+
+    fn plan(&self, host: &Host, packages: &[Package]) -> Result<RemovalPlan, SourceError> {
+        let mut plan = removal_of_all(self, packages);
+        let mut removes: Vec<String> = Vec::new();
+        for package in packages {
+            for id in rpm_simulation(host, package)?.removes {
+                if !removes.contains(&id) {
+                    removes.push(id);
+                }
+            }
+        }
+        plan.simulation = Some(Simulation {
+            by: "the RPM database (what needs them, and what needs those)".to_string(),
+            removes,
+            refused: Vec::new(),
+        });
+        Ok(plan)
+    }
+}
+
+/// One line per package: name, processor and `[epoch:]version-release`, with real tabs (dnf5 does not expand `\t`).
+const UNNEEDED_FORMAT: &str = "%{name}\t%{arch}\t%{evr}\n";
+
+/// The ids of the installed packages `listing` names; blank lines (dnf4 adds one) and packages the scan does not have
+/// are left out.
+fn unneeded_ids(listing: &str, installed: &[Package]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for line in listing.lines() {
+        let mut fields = line.split('\t');
+        let (Some(name), Some(arch), Some(evr)) = (fields.next(), fields.next(), fields.next()) else {
+            continue;
+        };
+        let id = format!("{name}-{}.{arch}", without_zero_epoch(evr));
+        if installed.iter().any(|package| package.id == id) && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+/// `evr` without an epoch of `0`, which the RPM database's ids leave out.
+fn without_zero_epoch(evr: &str) -> &str {
+    evr.strip_prefix("0:").unwrap_or(evr)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -510,6 +573,20 @@ mod tests {
     }
 
     const ADVISORIES: &str = "dnf updateinfo list --security --quiet";
+
+    #[test]
+    fn what_dnf_calls_unneeded_is_matched_to_the_installed_packages() {
+        let installed = [
+            rpm("libfoo", "1.2-3.fc45", "x86_64", 10),
+            rpm("libbar", "2:4.0-1.fc45", "i686", 10),
+            rpm("vim-minimal", "2:9.2-2.fc45", "x86_64", 10),
+        ];
+        let listing = "libfoo\tx86_64\t0:1.2-3.fc45\n\nlibbar\ti686\t2:4.0-1.fc45\n\ngone\tnoarch\t1-1\n";
+        assert_eq!(
+            unneeded_ids(listing, &installed),
+            ["libfoo-1.2-3.fc45.x86_64", "libbar-2:4.0-1.fc45.i686"],
+        );
+    }
 
     #[test]
     fn each_newer_version_names_its_repository_and_whether_an_advisory_calls_it_a_security_fix() {

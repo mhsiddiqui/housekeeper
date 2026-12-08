@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-use housekeeper_core::SourceCache;
 use housekeeper_core::history::unix_now;
 use housekeeper_core::text::{parse_human_size, wildcard_match};
 use housekeeper_core::{
@@ -10,6 +9,7 @@ use housekeeper_core::{
     InstallFile, InstallPlan, InstallReason, LeftoverKind, Package, PackageKind, ReleaseNotes, RemovalPlan, Remover,
     ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
+use housekeeper_core::{OrphanFinder, OrphansFound, SourceCache};
 
 use super::version_line;
 use crate::appstream;
@@ -153,6 +153,10 @@ impl Source for FlatpakSource {
     }
 
     fn remover(&self) -> Option<&dyn Remover> {
+        Some(self)
+    }
+
+    fn orphan_finder(&self) -> Option<&dyn OrphanFinder> {
         Some(self)
     }
 
@@ -480,6 +484,89 @@ impl Remover for FlatpakSource {
     }
 }
 
+/// The runtimes and extensions no installed app uses, as `flatpak uninstall --unused` lists them for each installation:
+/// it is answered `n` to its question, so it only lists. They are removed by exact ref, one `flatpak uninstall` for each
+/// installation, as the user (flatpak's system helper asks for authorisation itself).
+impl OrphanFinder for FlatpakSource {
+    fn orphans(&self, host: &Host, installed: &[Package]) -> Result<OrphansFound, SourceError> {
+        let mut installations: Vec<&str> = installed
+            .iter()
+            .filter_map(|package| package.id.split_once('/').map(|(installation, _)| installation))
+            .collect();
+        installations.sort_unstable();
+        installations.dedup();
+        let mut ids = Vec::new();
+        for installation in installations {
+            let cmd = Cmd::new("flatpak")
+                .args(["uninstall", "--unused", installation_flag(installation).as_str()])
+                .stdin("n\n")
+                .timeout(CHECK_TIMEOUT);
+            let output = host.run(&cmd)?;
+            let listing = format!("{}\n{}", output.stdout, output.stderr);
+            for (name, branch) in unused_refs(&listing) {
+                let found = installed.iter().find(|package| {
+                    let parts: Vec<&str> = package.id.split('/').collect();
+                    matches!(parts[..], [place, _, id, _, tag] if place == installation && id == name && tag == branch)
+                });
+                if let Some(package) = found {
+                    if !ids.contains(&package.id) {
+                        ids.push(package.id.clone());
+                    }
+                }
+            }
+        }
+        Ok(OrphansFound {
+            by: "`flatpak uninstall --unused`".to_string(),
+            ids,
+        })
+    }
+
+    fn plan(&self, _: &Host, packages: &[Package]) -> Result<RemovalPlan, SourceError> {
+        let mut steps = Vec::new();
+        let mut installations: Vec<&str> = packages
+            .iter()
+            .filter_map(|package| package.id.split_once('/').map(|(installation, _)| installation))
+            .collect();
+        installations.sort_unstable();
+        installations.dedup();
+        for installation in installations {
+            let mut argv = vec![
+                "flatpak".to_string(),
+                "uninstall".to_string(),
+                "--noninteractive".to_string(),
+                installation_flag(installation),
+            ];
+            argv.extend(packages.iter().filter_map(|package| {
+                package
+                    .id
+                    .split_once('/')
+                    .filter(|(place, _)| *place == installation)
+                    .map(|(_, flatpak_ref)| flatpak_ref.to_string())
+            }));
+            steps.push(Step::run(Actor::User, argv));
+        }
+        Ok(RemovalPlan::new(Tier::PackageManager, steps))
+    }
+}
+
+/// The `(id, branch)` of each row of the table `flatpak uninstall --unused` prints before it asks: a number and a dot,
+/// then the ID and the branch (`  1.   org.freedesktop.Platform.GL.default   23.08   r`). Marks such as `[✓]` before
+/// the ID are skipped; the header and the question are in the user's language and have no numbered rows.
+fn unused_refs(listing: &str) -> Vec<(&str, &str)> {
+    listing
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let number = words.next()?.strip_suffix('.')?;
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let mut words = words.filter(|word| !word.starts_with('['));
+            Some((words.next()?, words.next()?))
+        })
+        .collect()
+}
+
 impl Dependants for FlatpakSource {
     /// The apps that run on `package` when it is a runtime, in whichever installation they are (flatpak looks
     /// runtimes up across installations). Limit: runtime extensions (GL drivers, locales, codecs) attach to a runtime
@@ -594,6 +681,55 @@ com.github.tchx84.Flatseal\tFlatseal\tManage Flatpak permissions\t2.3.0\tstable\
 org.gnome.Platform\tGNOME Application Platform version 48\tShared libraries used by GNOME applications\t\t48\tx86_64\tflathub\tuser\t1.1\u{a0}GB\tuser,runtime
 org.mozilla.firefox\tFirefox\tFast, Private & Safe Web Browser\t145.0\tstable\taarch64\tflathub\textra-disk\t270.3\u{a0}MB\textra-disk,current
 ";
+
+    const UNUSED: &str = "Info: applications using the runtime org.freedesktop.Platform.GL.default branch 25.08-extra:\n\n\
+        \x20       ID                                          Branch        Op\n\
+        \x201.     org.freedesktop.Platform.GL.default         25.08-extra   r\n\
+        \x202.     [\u{2713}] org.freedesktop.Platform.GL.nvidia-595-99-02  1.4   r\n\n\
+        Proceed with these changes to the system installation? [Y/n]: \n";
+
+    #[test]
+    fn the_rows_of_the_table_flatpak_prints_before_it_asks_are_the_unused_refs() {
+        assert_eq!(
+            unused_refs(UNUSED),
+            [
+                ("org.freedesktop.Platform.GL.default", "25.08-extra"),
+                ("org.freedesktop.Platform.GL.nvidia-595-99-02", "1.4"),
+            ]
+        );
+        assert!(unused_refs("Nothing unused to uninstall\n").is_empty());
+    }
+
+    #[test]
+    fn unused_runtimes_are_matched_to_installed_refs_and_removed_by_exact_ref_for_each_installation() {
+        let user_dir = Path::new(HOME).join(".local/share/flatpak");
+        let mut installed = parse_listing(LISTING, &user_dir).unwrap();
+        installed.retain(|package| package.id.starts_with("system/") || package.id.starts_with("user/"));
+        let runner = FakeRunner::new()
+            .respond("flatpak uninstall --unused --system", UNUSED)
+            .respond("flatpak uninstall --unused --user", "Nothing unused to uninstall\n");
+        let host = Fixture::new().host(runner);
+
+        let found = OrphanFinder::orphans(&FlatpakSource, &host, &installed).unwrap();
+
+        assert_eq!(
+            found.ids,
+            [
+                "system/runtime/org.freedesktop.Platform.GL.default/x86_64/25.08-extra",
+                "system/runtime/org.freedesktop.Platform.GL.nvidia-595-99-02/x86_64/1.4",
+            ]
+        );
+        let orphans: Vec<Package> = installed.into_iter().filter(|p| found.ids.contains(&p.id)).collect();
+        let plan = OrphanFinder::plan(&FlatpakSource, &host, &orphans).unwrap();
+        let [step] = &plan.steps[..] else {
+            panic!("one installation, one step: {plan:?}")
+        };
+        assert!(
+            matches!(&step.action, housekeeper_core::Action::Run { argv } if argv.join(" ")
+            == "flatpak uninstall --noninteractive --system runtime/org.freedesktop.Platform.GL.default/x86_64/25.08-extra \
+                runtime/org.freedesktop.Platform.GL.nvidia-595-99-02/x86_64/1.4")
+        );
+    }
 
     fn remote_ls(flag: &str) -> String {
         format!("flatpak remote-ls {flag} --updates {UPDATE_COLUMNS}")

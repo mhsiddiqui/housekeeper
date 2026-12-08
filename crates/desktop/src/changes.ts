@@ -193,6 +193,7 @@ export const CHANGE_TEXT: Record<Change, string> = {
   undo: "Undo",
   leftovers: "Leftovers",
   caches: "Caches",
+  orphans: "Orphans",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -207,6 +208,7 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   undo: "Undone",
   leftovers: "Leftovers removed",
   caches: "Caches cleaned",
+  orphans: "Orphans removed",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -221,6 +223,7 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   undo: "Undoing",
   leftovers: "Removing the leftovers of",
   caches: "Cleaning",
+  orphans: "Removing the orphans of",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

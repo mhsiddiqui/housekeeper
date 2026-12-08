@@ -10,7 +10,7 @@ use housekeeper_core::{
     UpgradeTo, VersionChange,
 };
 
-use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
+use super::{check_dir, command_for, install_command_for, installation, removal, removal_of_all, use_copy};
 use crate::appstream::{self, upstream_version};
 use crate::formats::path_arg;
 use crate::lock::{self, LockFile};
@@ -32,6 +32,10 @@ register_package_tool!(Pacman);
 
 impl PackageTool for Pacman {
     fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
+    fn orphan_finder(&self) -> Option<&dyn housekeeper_core::OrphanFinder> {
         Some(self)
     }
 
@@ -333,43 +337,84 @@ impl Remover for Pacman {
 /// package needs it, naming each one.
 impl Simulator for Pacman {
     fn simulate(&self, host: &Host, package: &Package) -> Result<Simulation, SourceError> {
-        let cmd = Cmd::new("pacman").args(["--remove", "--print", "--print-format", "%n", package.id.as_str()]);
+        simulate_remove(host, &[package.id.as_str()])
+    }
+}
+
+/// `pacman --remove --print` for `ids` together.
+fn simulate_remove(host: &Host, ids: &[&str]) -> Result<Simulation, SourceError> {
+    let cmd = Cmd::new("pacman")
+        .args(["--remove", "--print", "--print-format", "%n"])
+        .args(ids.iter().copied());
+    let output = host.run(&cmd)?;
+    let by = "`pacman --remove --print`".to_string();
+    if output.code == Some(0) {
+        let removes = output
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect();
+        return Ok(Simulation {
+            by,
+            removes,
+            refused: Vec::new(),
+        });
+    }
+    // `:: removing gzip breaks dependency 'gzip' required by base`, one line per package that needs it.
+    let refused: Vec<String> = output
+        .stdout
+        .lines()
+        .chain(output.stderr.lines())
+        .filter_map(|line| line.strip_prefix(":: "))
+        .map(str::to_string)
+        .collect();
+    if output.code == Some(1) && !refused.is_empty() {
+        return Ok(Simulation {
+            by,
+            removes: Vec::new(),
+            refused,
+        });
+    }
+    Err(SourceError::CommandFailed {
+        command: cmd.to_string(),
+        code: output.code,
+        stderr: output.stderr.trim().to_string(),
+    })
+}
+
+/// pacman's unrequired dependencies: packages installed as dependencies that no package requires, and no package
+/// lists as an optional dependency either (`pacman --query --deps --unrequired`, which exits 1 when there are none).
+/// They are removed by name, as one package is, and pacman's own `--print` shows what that takes.
+impl housekeeper_core::OrphanFinder for Pacman {
+    fn orphans(&self, host: &Host, installed: &[Package]) -> Result<housekeeper_core::OrphansFound, SourceError> {
+        let cmd = Cmd::new("pacman").args(["--query", "--deps", "--unrequired", "--quiet"]);
         let output = host.run(&cmd)?;
-        let by = "`pacman --remove --print`".to_string();
-        if output.code == Some(0) {
-            let removes = output
+        if output.code != Some(0) && !(output.code == Some(1) && output.stdout.trim().is_empty()) {
+            return Err(SourceError::CommandFailed {
+                command: cmd.to_string(),
+                code: output.code,
+                stderr: output.stderr.trim().to_string(),
+            });
+        }
+        Ok(housekeeper_core::OrphansFound {
+            by: "`pacman --query --deps --unrequired`".to_string(),
+            ids: output
                 .stdout
                 .lines()
                 .map(str::trim)
-                .filter(|line| !line.is_empty())
+                .filter(|name| installed.iter().any(|package| package.id == *name))
                 .map(str::to_string)
-                .collect();
-            return Ok(Simulation {
-                by,
-                removes,
-                refused: Vec::new(),
-            });
-        }
-        // `:: removing gzip breaks dependency 'gzip' required by base`, one line per package that needs it.
-        let refused: Vec<String> = output
-            .stdout
-            .lines()
-            .chain(output.stderr.lines())
-            .filter_map(|line| line.strip_prefix(":: "))
-            .map(str::to_string)
-            .collect();
-        if output.code == Some(1) && !refused.is_empty() {
-            return Ok(Simulation {
-                by,
-                removes: Vec::new(),
-                refused,
-            });
-        }
-        Err(SourceError::CommandFailed {
-            command: cmd.to_string(),
-            code: output.code,
-            stderr: output.stderr.trim().to_string(),
+                .collect(),
         })
+    }
+
+    fn plan(&self, host: &Host, packages: &[Package]) -> Result<RemovalPlan, SourceError> {
+        let mut plan = removal_of_all(self, packages);
+        let ids: Vec<&str> = packages.iter().map(|package| package.id.as_str()).collect();
+        plan.simulation = Some(simulate_remove(host, &ids)?);
+        Ok(plan)
     }
 }
 
@@ -444,12 +489,45 @@ impl InstallSimulator for Pacman {
 mod tests {
     use super::*;
     use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
-    use housekeeper_core::{Output, Scope, SourceId};
+    use housekeeper_core::{OrphanFinder, Output, Scope, SourceId};
 
     use crate::files::set_mtime;
 
     fn package(name: &str) -> Package {
         Package::new(SourceId::new("pacman"), name, name, Scope::System)
+    }
+
+    #[test]
+    fn unrequired_dependencies_are_the_orphans_and_none_is_not_an_error() {
+        let installed = [package("libold"), package("oldtool"), package("bash")];
+        let runner = FakeRunner::new().respond(
+            "pacman --query --deps --unrequired --quiet",
+            "libold\noldtool\nmissing\n",
+        );
+        let host = Fixture::new().host(runner);
+        let found = OrphanFinder::orphans(&Pacman, &host, &installed).unwrap();
+        assert_eq!(
+            found.ids,
+            ["libold", "oldtool"],
+            "what the scan does not have is left out"
+        );
+
+        // pacman exits 1 and prints nothing when there are none.
+        let runner = FakeRunner::new().respond_with(
+            "pacman --query --deps --unrequired --quiet",
+            Output {
+                code: Some(1),
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+        );
+        let host = Fixture::new().host(runner);
+        assert!(
+            OrphanFinder::orphans(&Pacman, &host, &installed)
+                .unwrap()
+                .ids
+                .is_empty()
+        );
     }
 
     /// `pacman --query --upgrades`, with a package pacman.conf holds back.

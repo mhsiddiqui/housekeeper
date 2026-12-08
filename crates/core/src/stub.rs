@@ -14,8 +14,9 @@ use crate::install::{FileInstaller, InstallFile, InstallPlan};
 use crate::inventory::Housekeeper;
 use crate::leftovers::LeftoverKind;
 use crate::model::{Availability, Launcher, Metainfo, Package, Scope, SourceId, SourceInfo, SourceKind, SystemInfo};
+use crate::orphans::{OrphanFinder, OrphansFound};
 use crate::platform::Platform;
-use crate::remove::{RemovalPlan, Remover, Simulation, Simulator, Step, UpgradeTo};
+use crate::remove::{RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo};
 use crate::source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 use crate::testing::{FakeRunner, FakeWeb, Fixture, HOME};
 use crate::update::{Checked, Update, Updater};
@@ -65,6 +66,10 @@ pub struct Stub {
     pub tools: Vec<(String, &'static str, &'static str)>,
     /// `(id, label, path)` of the caches its tool keeps; the path is under the home folder.
     pub caches: Vec<(&'static str, &'static str, &'static str)>,
+    /// The package IDs its tool calls orphans; `None` means it cannot say.
+    pub orphans: Option<Vec<&'static str>>,
+    /// Packages removing the orphans would also take, by its tool's simulation.
+    pub orphans_also_take: Vec<&'static str>,
 }
 
 impl Source for Stub {
@@ -84,6 +89,9 @@ impl Source for Stub {
             return Err(SourceError::parse("database", "garbage"));
         }
         Ok(self.packages.clone())
+    }
+    fn orphan_finder(&self) -> Option<&dyn OrphanFinder> {
+        self.orphans.is_some().then_some(self as &dyn OrphanFinder)
     }
     fn owner_lookup(&self) -> Option<&dyn OwnerLookup> {
         (!self.files.is_empty() || self.lookup_fails).then_some(self as &dyn OwnerLookup)
@@ -131,6 +139,33 @@ impl Source for Stub {
                 id: (*id).into(),
             })
             .collect()
+    }
+}
+
+impl OrphanFinder for Stub {
+    fn orphans(&self, _: &Host, _: &[Package]) -> Result<OrphansFound, SourceError> {
+        Ok(OrphansFound {
+            by: "the stub's autoremove".into(),
+            ids: self.orphans.iter().flatten().map(|id| (*id).to_string()).collect(),
+        })
+    }
+    fn plan(&self, _: &Host, packages: &[Package]) -> Result<RemovalPlan, SourceError> {
+        let ids: Vec<String> = packages.iter().map(|package| package.id.clone()).collect();
+        let mut argv = vec!["stub".to_string(), "remove".to_string()];
+        argv.extend(ids.iter().cloned());
+        let mut plan = RemovalPlan::new(
+            Tier::PackageManager,
+            vec![Step::remove_packages("stub", ids.clone(), argv)],
+        );
+        plan.simulation = Some(Simulation {
+            by: "the stub's simulation".into(),
+            removes: ids
+                .into_iter()
+                .chain(self.orphans_also_take.iter().map(|id| (*id).to_string()))
+                .collect(),
+            refused: Vec::new(),
+        });
+        Ok(plan)
     }
 }
 

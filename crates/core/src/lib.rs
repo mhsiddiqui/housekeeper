@@ -20,6 +20,7 @@ pub mod inventory;
 pub mod leftovers;
 pub mod model;
 pub mod notes;
+pub mod orphans;
 mod ownership;
 pub mod platform;
 pub mod queue;
@@ -67,6 +68,7 @@ pub use model::{
     SystemInfo,
 };
 pub use notes::NotesLookup;
+pub use orphans::{Kept, Orphan, OrphanFinder, OrphanSet, Orphans, OrphansFound};
 pub use platform::{Platform, path_dirs};
 pub use queue::{Cancel, Event, Job, LockHolder, Outcome, PackageLock, Queue};
 pub use remove::{
