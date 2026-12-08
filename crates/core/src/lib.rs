@@ -48,7 +48,9 @@ pub use cache::StoredScan;
 pub use caches::{Cache, CacheKind, Caches, Clean, STALE_AFTER_SECS, SourceCache};
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
-pub use defaults::{COMMON_TYPES, DefaultApp, DefaultEntry, DefaultHow, Defaults, RawDefault};
+pub use defaults::{
+    COMMON_TYPES, DefaultApp, DefaultEntry, DefaultHow, DefaultPlan, DefaultReview, Defaults, RawDefault,
+};
 pub use environment::{
     AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, Finding, Keyring, LineChange, LineUse, Location,
     OwnFiles, PathFolder, Reach, ReadFile, Reader, Session, SessionFolder, SessionVariable, Sets, Setting, ShellPath,
@@ -81,7 +83,9 @@ pub use remove::{
 pub use removed::{Removed, RemovedItem};
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
-pub use startup::{Origin, RawStartup, STARTUP_SCHEMA, Startup, StartupEntry, StartupKind, StartupOwner};
+pub use startup::{
+    Origin, RawStartup, STARTUP_SCHEMA, Startup, StartupEntry, StartupKind, StartupOwner, StartupReview,
+};
 pub use storage::{STORAGE_BUDGET, STORAGE_SCHEMA, SourceStorage, Storage, StorageFolder, StorageItem};
 pub use undo::UndoReview;
 pub use update::{

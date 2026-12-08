@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::inventory::{Housekeeper, Scan};
 use crate::model::{Package, SourceId};
 use crate::ownership::{Ownership, all_paths, chain};
+use crate::remove::Step;
 use crate::source::Source;
 
 /// Version of the JSON documents produced from [`Startup`] and [`Defaults`](crate::defaults::Defaults).
@@ -80,7 +81,65 @@ pub struct Startup {
     pub warnings: Vec<String>,
 }
 
+/// Turning one thing that starts at login on or off, planned for review (D72).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupReview {
+    /// The entry as it is now.
+    pub entry: RawStartup,
+    /// What the change makes it: starting (`true`) or not.
+    pub enable: bool,
+    /// Each run as the user, each that changes a file keeping a copy of it first.
+    pub steps: Vec<Step>,
+    pub blockers: Vec<String>,
+    pub cautions: Vec<String>,
+}
+
+impl StartupReview {
+    /// Why it cannot be carried out: the plan is blocked, or has nothing to do.
+    pub fn refusal(&self) -> Option<String> {
+        if !self.blockers.is_empty() {
+            Some(format!("the plan is blocked: {}", self.blockers.join("; ")))
+        } else if self.steps.is_empty() {
+            Some("there is nothing to change".into())
+        } else {
+            None
+        }
+    }
+}
+
 impl Housekeeper {
+    /// How the entry `id` (as `housekeeper startup` lists it) would be turned on (`enable`) or off. `Err` when nothing
+    /// that starts at login has that ID; a change the platform cannot make is a blocker of the plan.
+    pub fn plan_startup(&self, id: &str, enable: bool) -> Result<StartupReview, String> {
+        let entry = self
+            .platform
+            .startup_entries(&self.host)
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(|| format!("nothing that starts at login is called {id} (`housekeeper startup` lists them)"))?;
+        let mut review = StartupReview {
+            entry,
+            enable,
+            steps: Vec::new(),
+            blockers: Vec::new(),
+            cautions: Vec::new(),
+        };
+        match self.platform.startup_plan(&self.host, &review.entry, enable) {
+            Ok(steps) => review.steps = steps,
+            Err(reason) => review.blockers.push(reason),
+        }
+        Ok(review)
+    }
+
+    /// Whether `reviewed` still holds (D37): planning it again gives the same plan. `Err` says what changed.
+    pub fn startup_still_as_reviewed(&self, reviewed: &StartupReview) -> Result<(), String> {
+        let now = self.plan_startup(&reviewed.entry.id, reviewed.enable)?;
+        if now != *reviewed {
+            return Err("planning it again gives a different plan (its files changed)".into());
+        }
+        Ok(())
+    }
+
     /// What starts at login on this system, with the item that owns each file, from `scan`'s packages.
     pub fn startup(&self, scan: &Scan) -> Startup {
         let mut startup = Startup {
@@ -186,5 +245,49 @@ mod tests {
                 ("autostart:off-thing.desktop", false, Some("dpkg:other")),
             ]
         );
+    }
+
+    #[test]
+    fn turning_an_entry_off_is_recorded_with_its_copy_and_can_be_undone() {
+        use crate::history::{Change, ChangeOutcome, history};
+        use crate::queue::Cancel;
+
+        let fixture = Fixture::new();
+        fixture.file("/etc/xdg/autostart/app.desktop", "");
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![Stub {
+                id: "dpkg",
+                ..Stub::default()
+            }],
+        );
+        assert!(
+            hk.plan_startup("autostart:nothing.desktop", false)
+                .unwrap_err()
+                .contains("housekeeper startup")
+        );
+        let review = hk.plan_startup("autostart:app.desktop", false).unwrap();
+        assert_eq!(hk.startup_still_as_reviewed(&review), Ok(()));
+
+        let recorded = hk.change_startup(&review, &Cancel::default(), &|_| {});
+
+        assert_eq!(recorded.entry.change, Change::Startup);
+        assert_eq!(recorded.entry.item, "autostart:app.desktop");
+        assert_eq!(recorded.entry.title, "Do not start app at login");
+        assert_eq!(recorded.entry.outcome, ChangeOutcome::Done);
+        let host = fixture.host(crate::testing::FakeRunner::new());
+        assert_eq!(
+            host.read_to_string("/home/user/.config/autostart/app.desktop").unwrap(),
+            "hidden\n"
+        );
+        assert_eq!(history(&host).unwrap().len(), 1);
+
+        let undo = hk.plan_undo(None).unwrap();
+        assert_eq!(
+            undo.entry.item, "autostart:app.desktop",
+            "the latest change that kept a copy"
+        );
+        assert!(undo.refusal().is_none());
     }
 }

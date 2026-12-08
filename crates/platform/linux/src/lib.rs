@@ -213,6 +213,21 @@ impl Platform for LinuxPlatform {
         startup::entries(host)
     }
 
+    /// A copy in the user's autostart folder that hides a system entry, or the user's own file edited (D72).
+    fn startup_plan(
+        &self,
+        host: &Host,
+        entry: &housekeeper_core::RawStartup,
+        enable: bool,
+    ) -> Result<Vec<housekeeper_core::Step>, String> {
+        startup::plan(host, entry, enable)
+    }
+
+    /// The user's `mimeapps.list` with the type's default set, as `xdg-mime default` does (D72).
+    fn default_plan(&self, host: &Host, mime: &str, app: &str) -> Result<housekeeper_core::DefaultPlan, String> {
+        mimeapps::plan(host, mime, app)
+    }
+
     /// `mimeapps.list` and `mimeinfo.cache` as the MIME applications specification reads them (D71).
     fn default_apps(&self, host: &Host) -> Vec<housekeeper_core::RawDefault> {
         mimeapps::defaults(host)

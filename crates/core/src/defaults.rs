@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inventory::{Housekeeper, Scan};
 use crate::model::Package;
+use crate::remove::Step;
 use crate::startup::STARTUP_SCHEMA;
 
 /// The types listed unless the user asks for every one: links, and the files people open most.
@@ -39,6 +40,15 @@ pub enum DefaultHow {
     Chosen { file: PathBuf, user: bool },
     /// Nobody chose: the first of the apps that say they open it.
     First,
+}
+
+/// What choosing an app for a type takes, as the platform plans it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefaultPlan {
+    /// Each run as the user, each that changes a file keeping a copy of it first.
+    pub steps: Vec<Step>,
+    /// What to know before: the app does not say it opens the type.
+    pub cautions: Vec<String>,
 }
 
 /// One type and its apps, as the platform reads them.
@@ -85,7 +95,84 @@ pub struct Defaults {
     pub entries: Vec<DefaultEntry>,
 }
 
+/// Choosing the app that opens one type, planned for review (D72).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefaultReview {
+    pub mime: String,
+    /// The desktop entry ID of the app to choose.
+    pub app: String,
+    /// The app's name in the menu, when the scan knows it.
+    pub app_name: Option<String>,
+    /// The app that opens the type now.
+    pub now: Option<DefaultApp>,
+    /// Each run as the user, each that changes a file keeping a copy of it first.
+    pub steps: Vec<Step>,
+    pub blockers: Vec<String>,
+    pub cautions: Vec<String>,
+}
+
+impl DefaultReview {
+    /// Why it cannot be carried out: the plan is blocked, or has nothing to do.
+    pub fn refusal(&self) -> Option<String> {
+        if !self.blockers.is_empty() {
+            Some(format!("the plan is blocked: {}", self.blockers.join("; ")))
+        } else if self.steps.is_empty() {
+            Some("there is nothing to change".into())
+        } else {
+            None
+        }
+    }
+}
+
 impl Housekeeper {
+    /// How `app` (a desktop entry ID, `firefox.desktop`) would become the app that opens `mime`. A change the platform
+    /// cannot make, or one that changes nothing, is a blocker of the plan.
+    pub fn plan_default(&self, scan: &Scan, mime: &str, app: &str) -> DefaultReview {
+        let defaults = self.defaults(scan);
+        let now = defaults
+            .entries
+            .iter()
+            .find(|entry| entry.mime == mime)
+            .and_then(|entry| entry.app.clone());
+        let name = scan
+            .packages
+            .iter()
+            .flat_map(|package| &package.launchers)
+            .find(|launcher| launcher.id == app)
+            .map(|launcher| launcher.name.clone());
+        let mut review = DefaultReview {
+            mime: mime.to_string(),
+            app: app.to_string(),
+            app_name: name,
+            now,
+            steps: Vec::new(),
+            blockers: Vec::new(),
+            cautions: Vec::new(),
+        };
+        if review.now.as_ref().is_some_and(|now| now.id == app) {
+            review.blockers.push(format!("{app} opens {mime} already"));
+            return review;
+        }
+        match self.platform.default_plan(&self.host, mime, app) {
+            Ok(plan) => {
+                review.steps = plan.steps;
+                review.cautions = plan.cautions;
+            }
+            Err(reason) => review.blockers.push(reason),
+        }
+        review
+    }
+
+    /// Whether `reviewed` still holds (D37): planning it again, from a fresh scan, gives the same plan. `Err` says what
+    /// changed.
+    pub fn default_still_as_reviewed(&self, reviewed: &DefaultReview) -> Result<(), String> {
+        let scan = self.read(&crate::inventory::Selection::All, true, |_, _| {});
+        if self.plan_default(&scan, &reviewed.mime, &reviewed.app) != *reviewed {
+            return Err("planning it again gives a different plan (its files changed)".into());
+        }
+        Ok(())
+    }
+
     /// Every type the platform lists an app for, with each app's item from `scan`. The ones the user did not choose an
     /// app for and that are not [`COMMON_TYPES`] are left to the front end to show or not (`all`).
     pub fn defaults(&self, scan: &Scan) -> Defaults {
@@ -182,5 +269,42 @@ mod tests {
         );
         assert_eq!(html.others[0].id, "other.desktop");
         assert!(html.listed_by_default(), "text/html is a common type");
+    }
+
+    #[test]
+    fn choosing_an_app_is_a_plan_that_is_blocked_when_it_already_opens_the_type_and_is_recorded_when_made() {
+        use crate::history::{Change, ChangeOutcome};
+        use crate::queue::Cancel;
+
+        let fixture = Fixture::new();
+        fixture.file("/usr/share/applications/stub.desktop", "");
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![Stub {
+                id: "dpkg",
+                ..Stub::default()
+            }],
+        );
+        let scan = hk.scan(&Selection::All);
+
+        let already = hk.plan_default(&scan, "text/html", "stub.desktop");
+        assert_eq!(already.blockers, ["stub.desktop opens text/html already"]);
+        assert!(already.refusal().is_some());
+
+        let review = hk.plan_default(&scan, "text/html", "other.desktop");
+        assert!(review.blockers.is_empty());
+        assert_eq!(review.now.as_ref().map(|now| now.id.as_str()), Some("stub.desktop"));
+        assert_eq!(hk.default_still_as_reviewed(&review), Ok(()));
+        let recorded = hk.change_default(&review, &Cancel::default(), &|_| {});
+        assert_eq!(recorded.entry.change, Change::Defaults);
+        assert_eq!(recorded.entry.item, "defaults:text/html");
+        assert_eq!(recorded.entry.title, "Open text/html with other.desktop");
+        assert_eq!(recorded.entry.outcome, ChangeOutcome::Done);
+        let host = fixture.host(crate::testing::FakeRunner::new());
+        assert_eq!(
+            host.read_to_string("/home/user/.config/mimeapps.list").unwrap(),
+            "text/html=other.desktop;\n"
+        );
     }
 }

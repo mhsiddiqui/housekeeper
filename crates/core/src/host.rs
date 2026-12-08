@@ -466,7 +466,7 @@ fn file_type_of(meta: &fs::Metadata) -> FileType {
 }
 
 /// The SHA-256 checksum of `bytes`, in lowercase hexadecimal as `sha256sum` prints it.
-pub(crate) fn sha256_of(bytes: &[u8]) -> String {
+pub fn sha256_of(bytes: &[u8]) -> String {
     copy_hashing::<Sha256>(bytes, io::sink()).unwrap_or_default()
 }
 

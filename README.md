@@ -120,6 +120,8 @@ housekeeper orphans                            # packages nothing needs any more
 housekeeper orphans --remove                   # remove them, after showing what it will run and asking
 housekeeper startup                            # what starts when you log in, and who owns each; changes nothing
 housekeeper defaults                           # which app opens each kind of file and link; changes nothing
+housekeeper startup disable ID                 # turn off an autostart entry; `enable` turns it on; `undo` puts it back
+housekeeper defaults set text/html firefox.desktop   # choose the app for a type
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
@@ -506,7 +508,18 @@ text/html               Brave Web Browser  dpkg:brave-browser  ~/.config/mimeapp
 x-scheme-handler/https  Brave Web Browser  dpkg:brave-browser  ~/.config/mimeapps.list  Firefox
 ```
 
-Both read only; changing them is the next chunk. `--json` gives the data with a `schema` field.
+`--json` gives the data with a `schema` field.
+
+`housekeeper startup disable autostart:foo.desktop` turns a desktop entry off and `startup enable` turns it on, the way
+the autostart specification does it: for an entry of yours, `Hidden=true` is added to your file (and taken out again);
+for the system's, you get a copy of it in `~/.config/autostart` with `Hidden=true`, which replaces the system's, and
+the system's file is never touched; enabling takes that copy away again. An entry that does not start for another
+reason (it is for another desktop, its program is missing) is not changed, and a unit of your systemd is not either
+(`systemctl --user disable` does that). `housekeeper defaults set TYPE APP` puts `TYPE=APP;` under `[Default
+Applications]` in `~/.config/mimeapps.list`, as `xdg-mime default` does, and takes the app off the type's removed
+associations; it says when the app does not list the type among those it opens. `--dry-run` shows the plan, a change
+asks first (`--yes` does not), plans again just before, copies the file first and goes into `housekeeper history`;
+`housekeeper undo` puts the file back. Exit codes as for `env set`.
 
 ### Orphaned dependencies
 `housekeeper orphans` lists the packages that were installed to satisfy another package and that nothing needs any more,

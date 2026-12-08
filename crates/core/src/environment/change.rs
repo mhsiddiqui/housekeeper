@@ -1820,10 +1820,7 @@ mod tests {
         assert_eq!(read(&hk, ".bashrc").unwrap(), "alias ls='ls --color'");
         assert_eq!(read(&hk, ".config/housekeeper/env.sh"), None);
         assert_eq!(read(&hk, ".local/state/housekeeper/environment.json"), None);
-        assert_eq!(
-            hk.plan_undo(None).unwrap_err(),
-            "there is no change to the environment to undo"
-        );
+        assert_eq!(hk.plan_undo(None).unwrap_err(), "there is no change to undo");
         // Undoing the undo puts the change back.
         let redo = hk.plan_undo(Some(2)).unwrap();
         assert_eq!(
