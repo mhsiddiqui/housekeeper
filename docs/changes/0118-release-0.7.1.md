@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `chore/release-0.7.1`, #108
 - **Plan chunks:** none (releases the fix of [0117](0117-desktop-acl-fix.md))
-- **Commits:** the commit list
+- **Commits:** `26e43b5`, and the commit list
 
 ## What changed
 - **Versions:** `version = "0.7.1"` in the root `Cargo.toml` and in `crates/desktop/src-tauri/Cargo.toml`; both
@@ -26,7 +26,7 @@
   defaults listed the autostart entries and the default app of each file type. The window was started with an empty
   home, so Storage showed no folders and no last signs of use; the item details' last-sign row and the leftovers and
   orphans lists were not seen with data, and no change was carried out.
-- `cargo check` in both workspaces; `housekeeper --version`; `appstreamcli validate --no-net`: see the pull request.
+- `cargo check` in both workspaces finished; `housekeeper --version` printed `housekeeper 0.7.1`; `appstreamcli validate --no-net` reported `Validation was successful.`
 - This pull request's CI builds and tests the packages and AppImages on every supported distribution.
 
 ## Known limits and follow-ups
