@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- `housekeeper startup` lists what starts when you log in (XDG autostart entries, yours and the system's, and the
+  enabled units of your systemd), each with whether it starts, why not, the item that owns its file and its command;
+  `housekeeper defaults` says which app opens each kind of file and link, how it came to be, the item the app belongs to
+  and the others that could. Both only read.
 - `housekeeper orphans` lists the packages nothing needs any more, as each package manager says (apt, dnf, pacman,
   Flatpak's unused runtimes, Homebrew), as one reviewed removal plan per source with the tool's simulation; a protected
   package is kept out. `--remove` removes them after asking, planning again just before; it is recorded in

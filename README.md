@@ -118,6 +118,8 @@ housekeeper caches                             # package managers' caches and ca
 housekeeper caches --clean                     # empty the ticked ones (the system's tool's as root, the rest to the Trash)
 housekeeper orphans                            # packages nothing needs any more, as each package manager says; changes nothing
 housekeeper orphans --remove                   # remove them, after showing what it will run and asking
+housekeeper startup                            # what starts when you log in, and who owns each; changes nothing
+housekeeper defaults                           # which app opens each kind of file and link; changes nothing
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
@@ -473,6 +475,38 @@ folder moved, 2 no such app is listed, 3 nothing was changed, 4 a step failed.
   data are never moved unless you choose them.
 - **Only apps a scan saw installed are named.** One removed before Housekeeper ever scanned is not.
 - **Housekeeper's own folders** are never listed, whatever is installed.
+
+### Startup apps and default apps
+`housekeeper startup` lists what starts when you log in, read from files (nothing is run to ask): the desktop entries in
+the XDG autostart folders (`~/.config/autostart` and `/etc/xdg/autostart`, yours replacing the system's of the same
+name) and the units your systemd runs for your session (those enabled in `~/.config/systemd/user`, `/etc/systemd/user`
+and `/usr/lib/systemd/user`; a masked unit does not start). Each has whether it starts, why not when it does not
+(`Hidden=true`, `X-GNOME-Autostart-enabled=false`, `OnlyShowIn`/`NotShowIn` for your desktop, a `TryExec` program that
+is not installed), who made the file (you or the system), the item whose package owns the file, and its command. An entry
+with no owner was made by you or by a program.
+
+```text
+$ housekeeper startup
+ID                                    NAME            STARTS  FROM    OWNER                           COMMAND
+autostart:dropbox.desktop             Dropbox         yes     you     -                               dropbox start -i
+autostart:org.gnome.Software.desktop  GNOME Software  yes     system  Software (dpkg:gnome-software)  /usr/bin/gnome-software --gapplication-service
+```
+
+`housekeeper defaults` says which app opens each kind of file and link, as the MIME applications specification reads
+`mimeapps.list` (your `~/.config`, the desktop's own `<desktop>-mimeapps.list`, `/etc/xdg`, the data folders) and the
+menu's `mimeinfo.cache`: the app now, whether a file chose it or nobody did (then it is the first app that says it opens
+the type), the item that app belongs to and the others that could. It lists the types you chose an app for and the
+common ones (`text/html`, `x-scheme-handler/https`, `application/pdf`...); `housekeeper defaults text/html` names a
+type; `--all` lists every type an app says it opens.
+
+```text
+$ housekeeper defaults text/html x-scheme-handler/https
+TYPE                    OPENED BY          ITEM                CHOSEN BY                OTHERS
+text/html               Brave Web Browser  dpkg:brave-browser  ~/.config/mimeapps.list  Firefox
+x-scheme-handler/https  Brave Web Browser  dpkg:brave-browser  ~/.config/mimeapps.list  Firefox
+```
+
+Both read only; changing them is the next chunk. `--json` gives the data with a `schema` field.
 
 ### Orphaned dependencies
 `housekeeper orphans` lists the packages that were installed to satisfy another package and that nothing needs any more,

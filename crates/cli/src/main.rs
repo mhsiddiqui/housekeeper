@@ -10,6 +10,7 @@ mod orphans;
 mod path;
 mod removed;
 mod show;
+mod startup;
 mod storage;
 mod table;
 mod updates;
@@ -174,6 +175,29 @@ enum Command {
         yes: bool,
         /// Print JSON instead of text: the apps and their folders, or with `--remove` what was done (as the history
         /// keeps it).
+        #[arg(long)]
+        json: bool,
+    },
+    /// What starts when you log in: desktop entries in the autostart folders (yours and the system's) and the enabled
+    /// services of your systemd, each with whether it starts, why not, the item that owns its file and its command.
+    /// Reads, and changes nothing.
+    Startup {
+        /// Print JSON instead of a table (schema version in the `schema` field).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Which app opens each kind of file and link (`text/html`, `x-scheme-handler/https`): the app now, how it came
+    /// to be (a `mimeapps.list` file, or nobody chose and it is the first that opens the type), its item and the
+    /// others that could. Lists the types you chose an app for and the common ones, or those named, or
+    /// every one with `--all`. Reads, and changes nothing.
+    Defaults {
+        /// Only these types.
+        #[arg(value_name = "TYPE")]
+        types: Vec<String>,
+        /// List every type an app says it opens.
+        #[arg(long)]
+        all: bool,
+        /// Print JSON instead of a table (schema version in the `schema` field).
         #[arg(long)]
         json: bool,
     },
@@ -642,6 +666,28 @@ fn main() -> Result<ExitCode> {
             &home,
             &mut out,
         ),
+        Command::Startup { json } => {
+            let scan = housekeeper.scan(&Selection::All);
+            let found = housekeeper.startup(&scan);
+            if json {
+                serde_json::to_writer_pretty(&mut out, &found)?;
+                writeln!(out)?;
+            } else {
+                startup::render_startup(&found, &home, &mut out, &mut io::stderr().lock())?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Defaults { types, all, json } => {
+            let scan = housekeeper.scan(&Selection::All);
+            let found = housekeeper.defaults(&scan);
+            if json {
+                serde_json::to_writer_pretty(&mut out, &found)?;
+                writeln!(out)?;
+            } else {
+                startup::render_defaults(&found, &types, all, &home, &mut out, &mut io::stderr().lock())?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Orphans {
             source,
             remove,
