@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: read and refresh the scan, plan and queue removals, installs, new app icons, updates, holds, changes to the startup files and undoing them (carried out only as reviewed), check for updates and read what is new in them, read the environment the startup files set and what runs for a command, choose a file to install or an image for an icon with the desktop's file chooser, follow and cancel changes, read the history, read what is installed here and where Housekeeper keeps its files, read app icons, and hear about each change as it happens. Nothing else.",
+  "description": "The main window: read and refresh the scan, plan and queue removals, installs, new app icons, updates, holds, changes to the startup files and undoing them (carried out only as reviewed), check for updates and read what is new in them, read the environment the startup files set and what runs for a command, choose a file to install or an image for an icon with the desktop's file chooser, read where the disk goes, the leftovers, caches and orphans that can be cleaned and the apps that start at login or open each file type, change those only as reviewed, follow and cancel changes, read the history, read what is installed here and where Housekeeper keeps its files, read app icons, and hear about each change as it happens. Nothing else.",
   "windows": ["main"],
   "permissions": [
     "allow-last-scan",
@@ -33,6 +33,20 @@
     "allow-change-environment",
     "allow-plan-undo",
     "allow-undo",
+    "allow-storage",
+    "allow-last-sign",
+    "allow-leftovers-found",
+    "allow-clean-leftovers",
+    "allow-caches-found",
+    "allow-clean-caches",
+    "allow-orphans-found",
+    "allow-remove-orphans",
+    "allow-startup",
+    "allow-defaults",
+    "allow-plan-startup",
+    "allow-change-startup",
+    "allow-plan-default",
+    "allow-change-default",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]
