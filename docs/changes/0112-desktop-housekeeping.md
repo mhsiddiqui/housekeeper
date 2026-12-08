@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/desktop-housekeeping`, #102
 - **Plan chunks:** 10.7 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `055d0ee`, and the commit list
 
 ## What changed
 - **Backend (`crates/desktop/src-tauri`):** commands `storage`, `leftovers_found`, `clean_leftovers`, `caches_found`,
