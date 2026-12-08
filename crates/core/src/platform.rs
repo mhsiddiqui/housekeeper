@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::environment::{Keyring, OwnFiles, StartupFiles};
-use crate::helper::{PackageHold, PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
+use crate::helper::{PackageCache, PackageHold, PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
 use crate::host::Host;
 use crate::icon::{IconChoice, IconPlan};
 use crate::inspect::Recognised;
@@ -73,6 +73,12 @@ pub trait Platform: Send + Sync {
     /// How the system's package tool holds packages, for the root helper (D60); `None` when it keeps no holds
     /// Housekeeper can change.
     fn package_hold(&self) -> Option<&dyn PackageHold> {
+        None
+    }
+
+    /// How the system's package tool empties its cache of downloaded packages, for the root helper (D69); `None` when
+    /// Housekeeper cannot clean the system's.
+    fn package_cache(&self) -> Option<&dyn PackageCache> {
         None
     }
 

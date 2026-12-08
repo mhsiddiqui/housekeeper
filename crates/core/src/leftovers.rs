@@ -73,7 +73,7 @@ pub struct FileIdentity {
 impl FileIdentity {
     /// What is at `path` itself (a symlink counts as the link).
     #[cfg(unix)]
-    fn of(host: &Host, path: &Path) -> Option<Self> {
+    pub(crate) fn of(host: &Host, path: &Path) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
         host.symlink_metadata(path).map(|meta| Self {
             device: meta.dev(),
@@ -83,7 +83,7 @@ impl FileIdentity {
     }
 
     #[cfg(not(unix))]
-    fn of(_: &Host, _: &Path) -> Option<Self> {
+    pub(crate) fn of(_: &Host, _: &Path) -> Option<Self> {
         None
     }
 }
@@ -254,7 +254,7 @@ pub(crate) fn folders(
 }
 
 /// The names a folder of the item may carry, lowercase: its name, its AppStream IDs and its launchers' IDs.
-fn names(package: &Package) -> HashSet<String> {
+pub(crate) fn names(package: &Package) -> HashSet<String> {
     std::iter::once(package.name.as_str())
         .chain(package.app_ids.iter().map(String::as_str))
         .chain(
@@ -420,6 +420,21 @@ impl Housekeeper {
     /// (D37): nothing on its path is a symlink, it is still directly inside one of the leftover folders, and its
     /// device, inode and owner are unchanged. Any difference leaves it where it is.
     pub fn trash_leftover(&self, leftover: &Leftover) -> Result<Trashed, TrashError> {
+        let in_a_root = |parent: &Path| {
+            roots(self.platform.as_ref(), &self.host)
+                .iter()
+                .any(|root| root.dir == parent)
+        };
+        self.trash_found(leftover, in_a_root)
+    }
+
+    /// [`trash_leftover`](Self::trash_leftover) for a folder whose place `parent_is_right` vouches for: the folder it
+    /// is directly inside must be one it accepts.
+    pub(crate) fn trash_found(
+        &self,
+        leftover: &Leftover,
+        parent_is_right: impl Fn(&Path) -> bool,
+    ) -> Result<Trashed, TrashError> {
         let changed = |reason: &str| TrashError::Changed {
             path: leftover.path.clone(),
             reason: reason.to_string(),
@@ -436,10 +451,7 @@ impl Housekeeper {
             return Err(changed("a part of its path is now a symbolic link"));
         }
         let parent = leftover.path.parent().unwrap_or(Path::new("/"));
-        if !roots(self.platform.as_ref(), &self.host)
-            .iter()
-            .any(|root| root.dir == parent)
-        {
+        if !parent_is_right(parent) {
             return Err(changed(
                 "it is no longer directly inside a folder programs keep their state in",
             ));
@@ -458,10 +470,32 @@ impl Housekeeper {
     }
 }
 
+/// What looking at a folder found: the size of its files, whether that is all of them, and when anything in it was last
+/// written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Walked {
+    pub bytes: u64,
+    /// Every file and folder was looked at; false when the walk stopped at its budget.
+    pub complete: bool,
+    /// The latest modification time of the folder and of the files in it that were looked at, in seconds since the Unix
+    /// epoch; `None` when the system tells no times.
+    pub newest: Option<i64>,
+}
+
 /// Size of the files under `dir`, not following symlinks, from at most `budget` files and folders; folders that cannot
 /// be read count as empty. Also whether it looked at everything.
 pub(crate) fn size(host: &Host, dir: &Path, budget: usize) -> (u64, bool) {
-    let mut total = 0;
+    let walked = walk(host, dir, budget);
+    (walked.bytes, walked.complete)
+}
+
+/// [`size`], and when anything in `dir` was last written.
+pub(crate) fn walk(host: &Host, dir: &Path, budget: usize) -> Walked {
+    let mut walked = Walked {
+        bytes: 0,
+        complete: true,
+        newest: host.metadata(dir).and_then(|meta| modified(&meta)),
+    };
     let mut seen = 0;
     let mut pending = vec![dir.to_path_buf()];
     while let Some(dir) = pending.pop() {
@@ -470,18 +504,33 @@ pub(crate) fn size(host: &Host, dir: &Path, budget: usize) -> (u64, bool) {
         };
         for entry in entries {
             if seen == budget {
-                return (total, false);
+                walked.complete = false;
+                return walked;
             }
             seen += 1;
             match entry.file_type {
                 _ if entry.is_symlink => {}
                 Some(FileType::Dir) => pending.push(entry.path),
-                Some(FileType::File { .. }) => total += host.metadata(&entry.path).map_or(0, |meta| meta.len()),
+                Some(FileType::File { .. }) => {
+                    if let Some(meta) = host.metadata(&entry.path) {
+                        walked.bytes += meta.len();
+                        walked.newest = walked.newest.max(modified(&meta));
+                    }
+                }
                 _ => {}
             }
         }
     }
-    (total, true)
+    walked
+}
+
+/// When `meta` was last written, in seconds since the Unix epoch.
+fn modified(meta: &std::fs::Metadata) -> Option<i64> {
+    let at = meta.modified().ok()?;
+    match at.duration_since(std::time::UNIX_EPOCH) {
+        Ok(after) => i64::try_from(after.as_secs()).ok(),
+        Err(_) => None,
+    }
 }
 
 #[cfg(test)]

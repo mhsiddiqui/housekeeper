@@ -1,7 +1,7 @@
 //! dnf, which changes the RPM database on Fedora, RHEL and their rebuilds.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
@@ -33,6 +33,10 @@ impl LinuxTool for Dnf {
 register_package_tool!(Dnf);
 
 impl PackageTool for Dnf {
+    fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
@@ -436,6 +440,17 @@ impl InstallSimulator for Dnf {
 impl PackageLock for Dnf {
     fn holder(&self, host: &Host) -> Option<LockHolder> {
         lock::holder(host, &RPM_LOCKS)
+    }
+}
+
+/// The tool's own command empties what it downloaded and can download again (D69).
+impl housekeeper_core::PackageCache for Dnf {
+    fn cache_folders(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/var/cache/libdnf5"), PathBuf::from("/var/cache/dnf")]
+    }
+
+    fn clean_command(&self) -> Vec<String> {
+        command_for(&["dnf", "clean", "all"], &[])
     }
 }
 

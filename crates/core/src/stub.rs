@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::caches::SourceCache;
 use crate::environment::{Keyring, OwnFiles, Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
-use crate::helper::{HelperReply, HelperRequest, RootHelper};
+use crate::helper::{HelperReply, HelperRequest, PackageCache, PackageRemoval, RootHelper};
 use crate::hold::{HoldPlan, Holds};
 use crate::host::Host;
 use crate::inspect::{FilePackage, FormatInfo, Recognised};
@@ -62,6 +63,8 @@ pub struct Stub {
     pub takes_update_source: bool,
     /// `(folder, title, id)` of the tools it knows by name.
     pub tools: Vec<(String, &'static str, &'static str)>,
+    /// `(id, label, path)` of the caches its tool keeps; the path is under the home folder.
+    pub caches: Vec<(&'static str, &'static str, &'static str)>,
 }
 
 impl Source for Stub {
@@ -107,6 +110,16 @@ impl Source for Stub {
         self.state_roots
             .iter()
             .map(|dir| (PathBuf::from(dir), LeftoverKind::Data))
+            .collect()
+    }
+    fn caches(&self, _: &Host) -> Vec<SourceCache> {
+        self.caches
+            .iter()
+            .map(|(id, label, path)| SourceCache {
+                id: (*id).into(),
+                label: (*label).into(),
+                folders: vec![Path::new(HOME).join(path)],
+            })
             .collect()
     }
     fn tool_folders(&self, _: &Host) -> Vec<ToolFolder> {
@@ -258,6 +271,33 @@ impl RootHelper for FakeHelper {
     }
 }
 
+/// The system's package tool: `stub clean` empties `/var/cache/stub`, which keeps what is installed.
+struct TestPackageTool;
+
+impl PackageRemoval for TestPackageTool {
+    fn tool(&self) -> &'static str {
+        "stub"
+    }
+    fn is_installed(&self, _: &Host, _: &str) -> Result<bool, SourceError> {
+        Ok(false)
+    }
+    fn command(&self, _: &[String]) -> Vec<String> {
+        vec!["stub".into(), "remove".into()]
+    }
+}
+
+impl PackageCache for TestPackageTool {
+    fn cache_folders(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/var/cache/stub")]
+    }
+    fn clean_command(&self) -> Vec<String> {
+        vec!["stub".into(), "clean".into()]
+    }
+    fn keeps(&self) -> Option<&'static str> {
+        Some("what is installed")
+    }
+}
+
 /// A keyring whose command, `keyring`, the test's runner answers.
 struct TestKeyring;
 
@@ -307,6 +347,9 @@ impl Platform for TestPlatform {
     }
     fn shared_state_folders(&self) -> &'static [&'static str] {
         &["fonts"]
+    }
+    fn package_cache(&self) -> Option<&dyn PackageCache> {
+        Some(&TestPackageTool)
     }
     fn environment_files(&self, _: &Host) -> Vec<StartupFiles> {
         self.startup.clone()

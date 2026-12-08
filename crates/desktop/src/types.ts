@@ -134,6 +134,7 @@ export type Action =
   | { kind: "upgrade-packages"; tool: string; packages: UpgradeTo[]; argv: string[] }
   | { kind: "upgrade-system"; tool: string; argv: string[] }
   | { kind: "hold-package"; tool: string; package: string; hold: boolean; argv: string[] }
+  | { kind: "clean-package-cache"; tool: string; argv: string[] }
   | { kind: "download"; url: string; to: string; digest?: FileDigest }
   /** Writes one of Housekeeper's files whole, while it has checksum `sha256` (none: while it is not there; D63). */
   | { kind: "replace-file"; path: string; contents: string; sha256?: string }
@@ -328,7 +329,8 @@ export type Change =
   | "unhold"
   | "environment"
   | "undo"
-  | "leftovers";
+  | "leftovers"
+  | "caches";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {

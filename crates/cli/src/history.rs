@@ -28,6 +28,7 @@ pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> 
                 Change::Environment => "environment".to_string(),
                 Change::Undo => "undo".to_string(),
                 Change::Leftovers => "leftovers".to_string(),
+                Change::Caches => "caches".to_string(),
             },
             match entry.versions.len() {
                 0 => entry.title.clone(),

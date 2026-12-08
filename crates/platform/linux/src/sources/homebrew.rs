@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::{
     Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, HoldPlan, Holds, Host, InstallReason, Package,
     PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step,
@@ -37,6 +38,19 @@ impl LinuxSource for HomebrewSource {
 register!(HomebrewSource);
 
 impl Source for HomebrewSource {
+    /// `~/.cache/Homebrew`, or where `HOMEBREW_CACHE` puts Homebrew's cache: the bottles and sources it downloaded.
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        let cache = host
+            .var("HOMEBREW_CACHE")
+            .filter(|dir| dir.starts_with('/'))
+            .map_or_else(|| host.cache_home().join("Homebrew"), PathBuf::from);
+        vec![SourceCache {
+            id: "homebrew".into(),
+            label: "Homebrew's download cache".into(),
+            folders: vec![cache],
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("homebrew", "Homebrew", SourceKind::Universal)
             .evidence("Homebrew's install receipts in its Cellar and Caskroom")

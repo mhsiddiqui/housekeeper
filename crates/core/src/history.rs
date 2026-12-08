@@ -77,6 +77,8 @@ pub enum Change {
     Undo,
     /// Folders a removed app left behind moved to the Trash; the app was removed some other time (D68).
     Leftovers,
+    /// A package manager's cache emptied, or caches moved to the Trash (D69).
+    Caches,
 }
 
 /// How a whole change ended.

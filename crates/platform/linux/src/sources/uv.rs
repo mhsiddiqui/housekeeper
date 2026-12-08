@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::text::key_values;
 use housekeeper_core::{
     Actor, Availability, Checked, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
@@ -26,6 +27,19 @@ impl LinuxSource for UvToolSource {
 register!(UvToolSource);
 
 impl Source for UvToolSource {
+    /// `~/.cache/uv`, or where `UV_CACHE_DIR` puts uv's cache: the wheels and sources it downloaded and built.
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        let cache = host
+            .var("UV_CACHE_DIR")
+            .filter(|dir| dir.starts_with('/'))
+            .map_or_else(|| host.cache_home().join("uv"), PathBuf::from);
+        vec![SourceCache {
+            id: "uv".into(),
+            label: "uv's cache".into(),
+            folders: vec![cache],
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("uv", "uv tools", SourceKind::Language).evidence("its `uv-receipt.toml`")
     }

@@ -1,6 +1,6 @@
 //! zypper, which changes the RPM database on openSUSE and SUSE Linux Enterprise.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use housekeeper_core::text::{key_values, wildcard_match};
 use housekeeper_core::{
@@ -35,6 +35,10 @@ impl LinuxTool for Zypper {
 register_package_tool!(Zypper);
 
 impl PackageTool for Zypper {
+    fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
@@ -412,6 +416,17 @@ impl PackageLock for Zypper {
     fn holder(&self, host: &Host) -> Option<LockHolder> {
         let [rpm, rpm_old] = RPM_LOCKS;
         lock::holder(host, &[LockFile::Pid("/run/zypp.pid"), rpm, rpm_old])
+    }
+}
+
+/// The tool's own command empties what it downloaded and can download again (D69).
+impl housekeeper_core::PackageCache for Zypper {
+    fn cache_folders(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/var/cache/zypp")]
+    }
+
+    fn clean_command(&self) -> Vec<String> {
+        command_for(&["zypper", "--non-interactive", "clean", "--all"], &[])
     }
 }
 

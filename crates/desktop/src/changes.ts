@@ -58,6 +58,8 @@ export function describeStep(step: Step): StepText {
         text: `${action.hold ? "Hold" : "Release"} ${action.package} with ${action.tool}`,
         command: commandLine(action.argv),
       };
+    case "clean-package-cache":
+      return { who, text: `Empty the cache of ${action.tool}`, command: commandLine(action.argv) };
     case "download": {
       const checked = action.digest
         ? `, checked against the ${action.digest.algorithm === "sha1" ? "SHA-1" : "SHA-256"} ${action.digest.from} gives`
@@ -190,6 +192,7 @@ export const CHANGE_TEXT: Record<Change, string> = {
   environment: "Environment",
   undo: "Undo",
   leftovers: "Leftovers",
+  caches: "Caches",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -203,6 +206,7 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   environment: "Environment changed",
   undo: "Undone",
   leftovers: "Leftovers removed",
+  caches: "Caches cleaned",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -216,6 +220,7 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   environment: "Changing the environment:",
   undo: "Undoing",
   leftovers: "Removing the leftovers of",
+  caches: "Cleaning",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {
