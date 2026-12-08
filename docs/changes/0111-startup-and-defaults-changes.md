@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/startup-changes`, #101
 - **Plan chunks:** 10.6 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `2f962a4`, and the commit list
 
 ## What changed
 - **`core::startup`, `core::defaults`:** `plan_startup`, `startup_still_as_reviewed`, `plan_default` and
