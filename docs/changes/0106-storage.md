@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/storage`, #96
 - **Plan chunks:** 10.1 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `848f523`, and the commit list
 
 ## What changed
 - **`core::storage` (new):** `Housekeeper::storage(&Scan, budget)` returns a `Storage`: every item with a known size or a
