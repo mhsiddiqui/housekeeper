@@ -129,3 +129,4 @@ links back.
 | [0113](0113-last-sign-of-use.md) | Show the last sign of use of an item | 10.8 | #103 |
 | [0114](0114-drop-tracked-terminal.md) | Drop the tracked terminal (Phase 11) from the plan | 11 | #104 |
 | [0115](0115-release-0.7.0.md) | Prepare release 0.7.0 | none | #105 |
+| [0116](0116-release-0.7.0-published.md) | Release 0.7.0 published and checked; the AUR checksum filled in | none | #106 |
