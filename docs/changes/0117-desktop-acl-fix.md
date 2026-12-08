@@ -4,7 +4,7 @@
 - **Branch / PR:** `fix/desktop-acl`, #107
 - **Plan chunks:** none (a fix to 10.7 and 10.8, [0112](0112-desktop-housekeeping.md) and
   [0113](0113-last-sign-of-use.md))
-- **Commits:** the commit list
+- **Commits:** `e8dff41`, and the commit list
 
 ## What changed
 - **`crates/desktop/src-tauri/build.rs` and `capabilities/default.json`:** the fourteen commands added in 0112 and 0113
