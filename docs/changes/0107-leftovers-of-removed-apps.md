@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/leftovers-of-removed-apps`, #97
 - **Plan chunks:** 10.2 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `94afde4`, and the commit list
 
 ## What changed
 - **`core::removed` (new):** `Housekeeper::find_removed(&Scan)` returns the items the record of items seen holds that
