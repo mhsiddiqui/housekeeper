@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.6.1 (2026-12-07)
+
+The desktop app's layout, counts and wording, fixed after a walk through the running app.
+
 ### Fixed
 - Desktop app: a source label too long for its column ("Installed by hand or script") ends in an ellipsis; at the
   smallest window width the Installed table drops Scope and Installed instead of overprinting its columns; the

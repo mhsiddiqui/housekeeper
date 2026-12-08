@@ -116,3 +116,4 @@ links back.
 | [0100](0100-release-0.6.0.md) | Prepare release 0.6.0 (Phase 8) and correct the README's network claim | Phase 8 | #90 |
 | [0101](0101-release-0.6.0-published.md) | Release 0.6.0 published and checked; the AUR checksum filled in | none | #91 |
 | [0102](0102-desktop-ui-fixes.md) | Fix the layout, count and wording problems found walking the desktop app | none | #92 |
+| [0103](0103-release-0.6.1.md) | Prepare release 0.6.1 (the desktop fixes of 0102) | none | #93 |
