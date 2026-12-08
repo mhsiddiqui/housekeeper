@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::num::NonZero;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -266,6 +266,11 @@ fn by_source(
 /// The size of each of `paths` ([`leftovers::size`]), measured by several threads at once: it is time spent waiting
 /// for the disk.
 pub(crate) fn measure(host: &Host, paths: &[PathBuf], budget: usize) -> HashMap<PathBuf, (u64, bool)> {
+    measure_with(paths, |path| leftovers::size(host, path, budget))
+}
+
+/// `look` at each of `paths`, by several threads at once.
+pub(crate) fn measure_with<T: Send>(paths: &[PathBuf], look: impl Fn(&Path) -> T + Sync) -> HashMap<PathBuf, T> {
     let next = AtomicUsize::new(0);
     let done = Mutex::new(HashMap::new());
     let workers = thread::available_parallelism()
@@ -276,10 +281,10 @@ pub(crate) fn measure(host: &Host, paths: &[PathBuf], budget: usize) -> HashMap<
         for _ in 0..workers {
             scope.spawn(|| {
                 while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let size = leftovers::size(host, path, budget);
+                    let found = look(path);
                     done.lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(path.clone(), size);
+                        .insert(path.clone(), found);
                 }
             });
         }

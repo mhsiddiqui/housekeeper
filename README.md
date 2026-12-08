@@ -114,6 +114,8 @@ housekeeper storage                            # where the disk goes: each sourc
 housekeeper storage --last                     # the last measurement again, at once
 housekeeper leftovers                          # folders that apps no longer installed left behind; changes nothing
 housekeeper leftovers --remove                 # move the caches nothing else uses to the Trash, after asking
+housekeeper caches                             # package managers' caches and caches nothing installed uses; changes nothing
+housekeeper caches --clean                     # empty the ticked ones (the system's tool's as root, the rest to the Trash)
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
@@ -469,6 +471,40 @@ folder moved, 2 no such app is listed, 3 nothing was changed, 4 a step failed.
   data are never moved unless you choose them.
 - **Only apps a scan saw installed are named.** One removed before Housekeeper ever scanned is not.
 - **Housekeeper's own folders** are never listed, whatever is installed.
+
+### Caches
+`housekeeper caches` lists what package managers and programs keep downloaded and make again, measured, biggest first:
+
+- **A package manager's own cache**: apt's archives (`/var/cache/apt/archives`), dnf's, zypper's and pacman's, and in
+  your home folder npm's (`~/.npm/_cacache`), pip's, pipx's, uv's, cargo's downloaded crates, Homebrew's and Flatpak's.
+  All are ticked: what they hold is downloaded again when needed.
+- **A folder in `~/.cache` that no installed app is named after** and that no program shares (`fonts`), listed with when
+  anything in it was last written. It is ticked only when nothing in it was written for 90 days and it was counted to
+  the end. Folders of apps that were removed are in `housekeeper leftovers`, not here.
+
+```text
+$ housekeeper caches --limit 3
+71 caches take 6.3 GB in all; 4.2 GB of it is ticked, which `housekeeper caches --clean` cleans.
+
+[x] uv  1.6 GB  uv's cache
+      ~/.cache/uv
+      goes to the Trash
+[ ] folder:BraveSoftware  978.9 MB  BraveSoftware; no installed app is named after it, last written just now
+      ~/.cache/BraveSoftware
+      goes to the Trash
+[x] apt  726.4 MB  apt's cache of packages
+      /var/cache/apt/archives
+      emptied with `apt-get clean` as root, by Housekeeper's helper (asks for your password)
+```
+
+`housekeeper caches --clean` cleans the ticked ones after showing what it will do and asking (`--yes` does not ask);
+`--which all` cleans every cache listed, and naming caches (`caches npm --clean`, `caches folder:goimports --clean`)
+cleans exactly those. The system's tool empties its own cache with its own command (`apt-get clean`, `dnf clean all`,
+`zypper clean --all`, `pacman --sync --clean`, which keeps what is installed) through the root helper, which asks for
+your administrator's password; everything else goes to the Trash, so the space comes back when the Trash is emptied.
+Each folder is checked again just before it moves: it must still be a cache of a package manager or one nothing
+installed names, and the same folder. A change of caches is recorded in `housekeeper history` as `caches`. Exit codes as
+for `leftovers`. Image-based systems (Silverblue, MicroOS) have no system cache listed.
 
 ### Where the disk goes
 `housekeeper storage` measures what each installed item takes: its own files, as its source reports them (npm, cargo and
@@ -893,7 +929,8 @@ the command line and the desktop app; and every variable, PATH change and alias 
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
 fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
-Housekeeping, where the disk goes (`housekeeper storage`). Next: cleanup, a tracked terminal for install scripts, and
+Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`)
+and caches (`housekeeper caches`). Next: cleanup, a tracked terminal for install scripts, and
 then discovery.
 
 ## Documentation

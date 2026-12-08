@@ -1,6 +1,6 @@
 //! pacman, which changes its own database on Arch Linux and its derivatives.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use housekeeper_core::text::wildcard_match;
 use housekeeper_core::{
@@ -31,6 +31,10 @@ impl LinuxTool for Pacman {
 register_package_tool!(Pacman);
 
 impl PackageTool for Pacman {
+    fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
@@ -280,6 +284,22 @@ fn sync(host: &Host, db: &Path, db_arg: &str) -> Result<(), String> {
 impl PackageLock for Pacman {
     fn holder(&self, host: &Host) -> Option<LockHolder> {
         lock::holder(host, &[LockFile::Exists("/var/lib/pacman/db.lck")])
+    }
+}
+
+/// The tool's own command empties what it downloaded and can download again (D69).
+impl housekeeper_core::PackageCache for Pacman {
+    fn cache_folders(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/var/cache/pacman/pkg")]
+    }
+
+    fn clean_command(&self) -> Vec<String> {
+        command_for(&["pacman", "--sync", "--clean", "--noconfirm"], &[])
+    }
+
+    /// `--clean` keeps the packages that are installed.
+    fn keeps(&self) -> Option<&'static str> {
+        Some("the packages that are installed")
     }
 }
 

@@ -275,6 +275,17 @@ impl Step {
         }
     }
 
+    /// Empties the cache of the package tool `tool`, which `argv` runs. Always the root helper (D69).
+    pub fn clean_package_cache(tool: &str, argv: Vec<String>) -> Self {
+        Self {
+            by: Actor::Helper,
+            action: Action::CleanPackageCache {
+                tool: tool.to_string(),
+                argv,
+            },
+        }
+    }
+
     /// Downloads `url` into a new file at `to`, as the user, checked against `digest` when its publisher gives one
     /// (D61).
     pub fn download(url: impl Into<String>, to: impl Into<PathBuf>, digest: Option<FileDigest>) -> Self {
@@ -379,6 +390,9 @@ pub enum Action {
         hold: bool,
         argv: Vec<String>,
     },
+    /// Empties the package tool's cache of downloaded packages and repository data (D69). The root helper is given
+    /// `tool` and builds the command itself; `argv` is that command, for review.
+    CleanPackageCache { tool: String, argv: Vec<String> },
     /// Downloads a file (an app's new build) into a new file, never replacing one that is there, and checks it against
     /// `digest` when there is one; a download that does not match is removed again.
     Download {

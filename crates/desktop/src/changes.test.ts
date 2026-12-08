@@ -313,5 +313,8 @@ describe("a clause core words to follow a label", () => {
       describeStep({ by: "user", action: { kind: "hold-package", tool: "apt-mark", package: "bluez", hold: false, argv: [] } })
         .text,
     ).toBe("Release bluez with apt-mark");
+    expect(
+      describeStep({ by: "helper", action: { kind: "clean-package-cache", tool: "apt", argv: ["apt-get", "clean"] } }),
+    ).toMatchObject({ text: "Empty the cache of apt", command: "apt-get clean" });
   });
 });

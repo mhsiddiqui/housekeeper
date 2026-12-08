@@ -93,6 +93,10 @@ pub enum HelperOperation {
     /// Holds an installed package at its version (`hold`) or releases it with the tool's own holds (D60): the `tool`,
     /// `package` and `hold` of a plan's [`Action::HoldPackage`](crate::remove::Action::HoldPackage) step.
     HoldPackage { tool: String, package: String, hold: bool },
+    /// Empties the system's package tool's cache of downloaded packages and repository data with the tool's own
+    /// command (D69): the `tool` of a plan's [`Action::CleanPackageCache`](crate::remove::Action::CleanPackageCache)
+    /// step, and nothing else. What goes is what the tool downloaded and can download again.
+    CleanPackageCache { tool: String },
 }
 
 /// How a front end reaches the root helper: through `pkexec`, which asks for an administrator's password, or directly
@@ -228,6 +232,23 @@ pub trait PackageHold: PackageRemoval {
     fn hold_command(&self, host: &Host, package: &str, hold: bool) -> Option<Vec<String>>;
 }
 
+/// What the root helper needs to empty a package tool's cache (D69): the folders it fills, so a front end can say how
+/// much that is, and the command that empties it. The same command is shown in cleaning plans.
+pub trait PackageCache: PackageRemoval {
+    /// The folders the tool keeps downloaded packages and repository data in (logical, absolute). A front end sizes
+    /// the ones that exist.
+    fn cache_folders(&self) -> Vec<PathBuf>;
+
+    /// The command that empties them: the tool's own, with fixed arguments and nothing from the caller.
+    fn clean_command(&self) -> Vec<String>;
+
+    /// What cleaning leaves, when it is not everything in [`cache_folders`](Self::cache_folders) (pacman keeps the
+    /// packages that are installed).
+    fn keeps(&self) -> Option<&'static str> {
+        None
+    }
+}
+
 /// Checks `request` against `platform` and carries it out on `host`.
 pub fn carry_out(platform: &dyn Platform, host: &Host, request: &HelperRequest) -> HelperReply {
     if request.protocol != HELPER_PROTOCOL {
@@ -251,6 +272,7 @@ pub fn carry_out(platform: &dyn Platform, host: &Host, request: &HelperRequest) 
             upgrade_system(platform, host, tool, brings.as_deref(), removes)
         }
         HelperOperation::HoldPackage { tool, package, hold } => hold_package(platform, host, tool, package, *hold),
+        HelperOperation::CleanPackageCache { tool } => clean_package_cache(platform, host, tool),
     }
 }
 
@@ -260,6 +282,16 @@ fn is_plain(path: &Path) -> bool {
         && path
             .components()
             .all(|c| matches!(c, Component::RootDir | Component::Normal(_)))
+}
+
+/// Empties the cache of the system's package tool named `tool`, with the tool's own command.
+fn clean_package_cache(platform: &dyn Platform, host: &Host, tool: &str) -> HelperReply {
+    match platform.package_cache() {
+        Some(cache) if cache.tool() == tool => run_tool(host, tool, cache.clean_command()),
+        _ => HelperReply::refused(format!(
+            "this system has no package tool named {tool} whose cache Housekeeper cleans"
+        )),
+    }
 }
 
 /// Trashes `path` when it is a plain absolute path at least two folders deep, holds no symbolic link, is not (and
@@ -839,6 +871,16 @@ mod tests {
         }
     }
 
+    /// Empties its cache with `tool clean`.
+    impl PackageCache for Tool {
+        fn cache_folders(&self) -> Vec<PathBuf> {
+            vec![PathBuf::from("/var/cache/tool")]
+        }
+        fn clean_command(&self) -> Vec<String> {
+            vec!["tool".into(), "clean".into()]
+        }
+    }
+
     struct System {
         system: SystemInfo,
         tool: Option<Tool>,
@@ -862,6 +904,9 @@ mod tests {
         }
         fn package_hold(&self) -> Option<&dyn PackageHold> {
             self.tool.as_ref().map(|tool| tool as &dyn PackageHold)
+        }
+        fn package_cache(&self) -> Option<&dyn PackageCache> {
+            self.tool.as_ref().map(|tool| tool as &dyn PackageCache)
         }
         fn helper_staging(&self) -> Option<&'static str> {
             Some("/var/cache/housekeeper")
@@ -1270,6 +1315,21 @@ mod tests {
         let runner = FakeRunner::new().respond("db emacs", "");
         assert!(refusal(reply_of(runner, &hold("emacs", true))).contains("not installed"));
         assert!(refusal(reply_of(FakeRunner::new(), &hold("*", true))).contains("not a package name"));
+    }
+
+    #[test]
+    fn the_tools_cache_is_emptied_with_its_own_command_and_only_for_the_systems_tool() {
+        let clean = |tool: &str| HelperRequest {
+            protocol: HELPER_PROTOCOL,
+            operation: HelperOperation::CleanPackageCache { tool: tool.into() },
+        };
+        let done = reply_of(FakeRunner::new().respond("tool clean", ""), &clean("tool"));
+        assert!(
+            matches!(&done, HelperReply::Done { command, .. } if command.join(" ") == "tool clean"),
+            "{done:?}"
+        );
+        assert!(refusal(reply_of(FakeRunner::new(), &clean("npm"))).contains("no package tool named npm"));
+        assert!(refusal(reply(None, FakeRunner::new(), &clean("tool"))).contains("no package tool named tool"));
     }
 
     fn reply_of(runner: FakeRunner, request: &HelperRequest) -> HelperReply {

@@ -131,6 +131,15 @@ impl Fixture {
         self
     }
 
+    /// Makes the file or folder at `path` look last written `days` days ago.
+    pub fn aged(&self, path: &str, days: u64) -> &Self {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        fs::File::open(self.real(path))
+            .and_then(|file| file.set_modified(then))
+            .expect("set the modification time");
+        self
+    }
+
     pub fn dir(&self, path: &str) -> &Self {
         fs::create_dir_all(self.real(path)).unwrap();
         self

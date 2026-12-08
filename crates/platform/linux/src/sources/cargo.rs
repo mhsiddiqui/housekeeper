@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::{
     Actor, Availability, Checked, FileList, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
     ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
@@ -30,6 +31,19 @@ impl LinuxSource for CargoSource {
 register!(CargoSource);
 
 impl Source for CargoSource {
+    /// The crates cargo downloaded (`registry/cache`), unpacked (`registry/src`) and fetched from git (`git`).
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        let home = cargo_home(host);
+        vec![SourceCache {
+            id: "cargo".into(),
+            label: "cargo's downloaded crates".into(),
+            folders: ["registry/cache", "registry/src", "git/db", "git/checkouts"]
+                .into_iter()
+                .map(|folder| home.join(folder))
+                .collect(),
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("cargo", "cargo install", SourceKind::Language)
             .evidence("cargo's install tracking file (`.crates2.json`, or `.crates.toml`)")

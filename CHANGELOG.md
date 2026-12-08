@@ -6,6 +6,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- `housekeeper caches` lists what package managers and programs keep downloaded: apt's, dnf's, zypper's and pacman's
+  caches, npm's, pip's, pipx's, uv's, cargo's, Homebrew's and Flatpak's, and folders in `~/.cache` that no installed
+  app is named after (ticked when nothing in them was written for 90 days), each with its size. `--clean` empties the
+  system's tool's cache with the tool's own command through the root helper and moves the others to the Trash, after
+  asking; each folder is checked again just before it moves, and it is recorded in `housekeeper history` as `caches`.
 - `housekeeper leftovers` names apps that are no longer installed but left settings, caches or data behind (apps a
   scan saw installed and the current one does not find), with each folder's size, and `--remove` moves the caches
   nothing else uses to the Trash after asking (`--which all` also your settings and data). Each folder is checked

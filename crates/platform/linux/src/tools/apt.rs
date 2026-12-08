@@ -1,6 +1,6 @@
 //! apt, which changes the Debian package database (Debian, Ubuntu, Mint…).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use housekeeper_core::{
     CHECK_TIMEOUT, Checked, Cmd, FileInstaller, HoldPlan, Holds, Host, InstallFile, InstallPlan, InstallSimulation,
@@ -29,6 +29,10 @@ impl LinuxTool for Apt {
 register_package_tool!(Apt);
 
 impl PackageTool for Apt {
+    fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
@@ -425,6 +429,17 @@ impl PackageLock for Apt {
                 LockFile::Locked("/var/lib/dpkg/lock"),
             ],
         )
+    }
+}
+
+/// The tool's own command empties what it downloaded and can download again (D69).
+impl housekeeper_core::PackageCache for Apt {
+    fn cache_folders(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/var/cache/apt/archives")]
+    }
+
+    fn clean_command(&self) -> Vec<String> {
+        command_for(&["apt-get", "clean"], &[])
     }
 }
 

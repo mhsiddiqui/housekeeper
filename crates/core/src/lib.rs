@@ -3,6 +3,7 @@
 //! See `docs/architecture/README.md` for how platforms, sources and the host fit together.
 
 pub mod cache;
+pub mod caches;
 pub mod carry;
 pub mod command;
 pub mod environment;
@@ -41,6 +42,7 @@ pub mod web;
 pub mod who;
 
 pub use cache::StoredScan;
+pub use caches::{Cache, CacheKind, Caches, Clean, STALE_AFTER_SECS, SourceCache};
 pub use carry::Recorded;
 pub use command::{Cmd, CommandRunner, Output, RunError, SystemRunner};
 pub use environment::{
@@ -50,8 +52,8 @@ pub use environment::{
 };
 pub use group::{AppGroup, Shared};
 pub use helper::{
-    HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageHold, PackageInstall, PackageRemoval,
-    PackageUpgrade, RootHelper, carry_out,
+    HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, PackageCache, PackageHold, PackageInstall,
+    PackageRemoval, PackageUpgrade, RootHelper, carry_out,
 };
 pub use hold::{HoldPlan, HoldReview, Holds};
 pub use host::{Entry, FileType, Host};

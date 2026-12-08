@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::{
     Actor, Availability, Checked, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
     ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
@@ -24,6 +25,15 @@ impl LinuxSource for PipxSource {
 register!(PipxSource);
 
 impl Source for PipxSource {
+    /// `~/.cache/pipx`: the virtual environments pipx makes to run a package without installing it.
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        vec![SourceCache {
+            id: "pipx".into(),
+            label: "pipx's cache".into(),
+            folders: vec![host.cache_home().join("pipx")],
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("pipx", "pipx", SourceKind::Language).evidence("its venv's `pipx_metadata.json`")
     }

@@ -188,7 +188,7 @@ fn as_package(item: &SeenItem) -> Package {
 
 /// The folders Housekeeper keeps its own files in: its history, its record of items seen and its environment are not
 /// the leftovers of an app that happens to be called `housekeeper`.
-fn own_folders(host: &Host) -> HashSet<PathBuf> {
+pub(crate) fn own_folders(host: &Host) -> HashSet<PathBuf> {
     [
         host.state_home(),
         host.cache_home(),

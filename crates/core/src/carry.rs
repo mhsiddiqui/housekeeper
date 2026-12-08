@@ -126,7 +126,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers,
             lines,
-            removed: None,
+            recheck: Recheck::Nothing,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -162,7 +162,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers,
             lines: &[],
-            removed: Some(&item.key),
+            recheck: Recheck::Removed(&item.key),
         };
         let entry = HistoryEntry {
             at: 0,
@@ -174,6 +174,29 @@ impl Housekeeper {
             undoes: None,
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(entry, job, None, cancel, events)
+    }
+
+    /// Carries out one cleaning of caches (D69): `steps` for the root helper, then `leftovers`, folders that go to the
+    /// Trash after being checked as caches again, and records it as `entry`.
+    pub(crate) fn carry_caches(
+        &self,
+        entry: HistoryEntry,
+        steps: &[Step],
+        leftovers: &[Leftover],
+        cancel: &Cancel,
+        events: &(dyn Fn(Event) + Sync),
+    ) -> Recorded {
+        let job = ChangeJob {
+            housekeeper: self,
+            backend: backend(steps).unwrap_or("files").to_string(),
+            steps,
+            sha256: None,
+            reviewed: None,
+            leftovers,
+            lines: &[],
+            recheck: Recheck::Caches,
         };
         self.carry(entry, job, None, cancel, events)
     }
@@ -194,7 +217,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
-            removed: None,
+            recheck: Recheck::Nothing,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -221,7 +244,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
-            removed: None,
+            recheck: Recheck::Nothing,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -263,7 +286,7 @@ impl Housekeeper {
             reviewed: Some(plan),
             leftovers: &[],
             lines: &[],
-            removed: None,
+            recheck: Recheck::Nothing,
         };
         let versions = match &plan.simulation {
             Some(simulation) if !simulation.upgrades.is_empty() => simulation.upgrades.clone(),
@@ -305,7 +328,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
-            removed: None,
+            recheck: Recheck::Nothing,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -384,7 +407,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
-            removed: None,
+            recheck: Recheck::Nothing,
         }
     }
 
@@ -563,6 +586,9 @@ impl Housekeeper {
                 package: package.clone(),
                 hold: *hold,
             }),
+            (_, Action::CleanPackageCache { tool, .. }) => {
+                self.ask_helper(HelperOperation::CleanPackageCache { tool: tool.clone() })
+            }
             (Actor::User, Action::Download { url, to, digest }) => self.download(url, to, digest.as_ref()),
             (Actor::Helper, Action::Download { .. }) => StepOutcome::Failed {
                 reason: "the root helper does not download files".into(),
@@ -847,9 +873,19 @@ struct ChangeJob<'a> {
     leftovers: &'a [Leftover],
     /// The startup-file lines a removal takes out (D66).
     lines: &'a [ShellLine],
-    /// For leftovers of an app that is no longer installed (D68): its key. Each folder is checked again, from a fresh
-    /// scan, just before it goes (D37).
-    removed: Option<&'a str>,
+    /// What each leftover folder is checked against, from a fresh scan, just before it goes (D37).
+    recheck: Recheck<'a>,
+}
+
+/// What a leftover folder must still be, when it goes to the Trash.
+enum Recheck<'a> {
+    /// What a removal found for the app it removed: it is checked only to be the folder that was found.
+    Nothing,
+    /// A leftover of the app `key` that is no longer installed (D68): the app is still gone and no other install now
+    /// names the folder.
+    Removed(&'a str),
+    /// A cache (D69): still a cache of a package manager or one nothing installed names.
+    Caches,
 }
 
 impl Job for ChangeJob<'_> {
@@ -881,21 +917,39 @@ impl Job for ChangeJob<'_> {
                 backup,
             });
         }
+        let current = match self.recheck {
+            Recheck::Caches if !self.leftovers.is_empty() && !failed => Some(self.housekeeper.cache_folders_now()),
+            _ => None,
+        };
         for leftover in self.leftovers {
             let outcome = if failed {
                 StepOutcome::Skipped {
                     reason: "the removal did not finish, so what it leaves behind stays".into(),
                 }
             } else {
-                match self
-                    .removed
-                    .map_or(Ok(()), |key| self.housekeeper.still_left_behind(key, leftover))
-                    .map_err(|reason| TrashError::Changed {
-                        path: leftover.path.clone(),
-                        reason,
-                    })
-                    .and_then(|()| self.housekeeper.trash_leftover(leftover))
-                {
+                let moved = match (&self.recheck, &current) {
+                    (Recheck::Caches, Some(current)) => {
+                        if current.contains(&leftover.path) {
+                            self.housekeeper.trash_found(leftover, |_| true)
+                        } else {
+                            Err(TrashError::Changed {
+                                path: leftover.path.clone(),
+                                reason: "it is no longer a cache of a package manager or one nothing installed names"
+                                    .into(),
+                            })
+                        }
+                    }
+                    (Recheck::Removed(key), _) => self
+                        .housekeeper
+                        .still_left_behind(key, leftover)
+                        .map_err(|reason| TrashError::Changed {
+                            path: leftover.path.clone(),
+                            reason,
+                        })
+                        .and_then(|()| self.housekeeper.trash_leftover(leftover)),
+                    _ => self.housekeeper.trash_leftover(leftover),
+                };
+                match moved {
                     Ok(_) => StepOutcome::Done,
                     Err(e @ (TrashError::Changed { .. } | TrashError::Missing(_))) => {
                         StepOutcome::Skipped { reason: e.to_string() }
@@ -940,7 +994,8 @@ fn backend(steps: &[Step]) -> Option<&str> {
         | Action::InstallPackageFile { tool, .. }
         | Action::UpgradePackages { tool, .. }
         | Action::UpgradeSystem { tool, .. }
-        | Action::HoldPackage { tool, .. } => Some(tool.as_str()),
+        | Action::HoldPackage { tool, .. }
+        | Action::CleanPackageCache { tool, .. } => Some(tool.as_str()),
         _ => None,
     })
 }

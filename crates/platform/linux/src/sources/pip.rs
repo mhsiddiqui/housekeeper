@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::{
     Actor, Availability, FileList, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan, Remover,
     ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier,
@@ -22,6 +23,19 @@ impl LinuxSource for PipUserSource {
 register!(PipUserSource);
 
 impl Source for PipUserSource {
+    /// `~/.cache/pip`, or where `PIP_CACHE_DIR` puts pip's cache: the wheels and pages it downloaded.
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        let cache = host
+            .var("PIP_CACHE_DIR")
+            .filter(|dir| dir.starts_with('/'))
+            .map_or_else(|| host.cache_home().join("pip"), PathBuf::from);
+        vec![SourceCache {
+            id: "pip".into(),
+            label: "pip's download cache".into(),
+            folders: vec![cache],
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("pip", "pip (user)", SourceKind::Language)
             .evidence("its `.dist-info` folder in the user site-packages")

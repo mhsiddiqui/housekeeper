@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::history::unix_now;
 use housekeeper_core::{
     Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, Host, InstallReason, Package, PackageKind, RemovalPlan,
@@ -29,6 +30,20 @@ impl LinuxSource for NpmSource {
 register!(NpmSource);
 
 impl Source for NpmSource {
+    /// `~/.npm/_cacache`, or where `NPM_CONFIG_CACHE` puts npm's cache: the packages it downloaded. `_logs` and `_npx`
+    /// are not downloads.
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        let cache = host
+            .var("NPM_CONFIG_CACHE")
+            .filter(|dir| dir.starts_with('/'))
+            .map_or_else(|| host.home().join(".npm"), PathBuf::from);
+        vec![SourceCache {
+            id: "npm".into(),
+            label: "npm's download cache".into(),
+            folders: vec![cache.join("_cacache")],
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("npm", "npm (global)", SourceKind::Language)
             .evidence("its `package.json` in a Node installation's global `node_modules`")

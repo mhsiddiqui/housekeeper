@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use housekeeper_core::SourceCache;
 use housekeeper_core::history::unix_now;
 use housekeeper_core::text::{parse_human_size, wildcard_match};
 use housekeeper_core::{
@@ -89,6 +90,15 @@ fn read_flatpakref(host: &Host, path: &Path, _: &[u8]) -> Result<Option<FilePack
 }
 
 impl Source for FlatpakSource {
+    /// `~/.cache/flatpak`: what Flatpak keeps for the user's installation, which it makes again.
+    fn caches(&self, host: &Host) -> Vec<SourceCache> {
+        vec![SourceCache {
+            id: "flatpak".into(),
+            label: "Flatpak's cache".into(),
+            folders: vec![host.cache_home().join("flatpak")],
+        }]
+    }
+
     fn info(&self) -> SourceInfo {
         SourceInfo::new("flatpak", "Flatpak", SourceKind::Universal).evidence("`flatpak list`")
     }

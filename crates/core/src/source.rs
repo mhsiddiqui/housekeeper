@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::caches::SourceCache;
 use crate::command::RunError;
 use crate::environment::ToolFolder;
 use crate::helper::{PackageHold, PackageInstall, PackageRemoval, PackageUpgrade};
@@ -100,6 +101,12 @@ pub trait Source: Send + Sync {
     /// Removing an item leaves its subfolder behind, so it is one of the item's leftovers; other sources' items are
     /// never matched against these folders (D36).
     fn leftover_roots(&self, _host: &Host) -> Vec<(PathBuf, LeftoverKind)> {
+        Vec::new()
+    }
+
+    /// The folders this source's own tool keeps downloads in (npm's `_cacache`, pip's wheels), which it downloads
+    /// again when needed. They are in the user's home folder, so cleaning them is moving them to the Trash (D69).
+    fn caches(&self, _host: &Host) -> Vec<SourceCache> {
         Vec::new()
     }
 

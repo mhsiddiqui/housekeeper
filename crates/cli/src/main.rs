@@ -1,5 +1,6 @@
 //! `housekeeper`: every installed app, however it got here.
 
+mod caches;
 mod change;
 mod env;
 mod filter;
@@ -22,10 +23,10 @@ use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
-    Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Event, Host, Housekeeper, Inspection,
-    InstallAfter, Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded,
-    RemovalPlan, RemovedItem, STORAGE_BUDGET, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus,
-    UpdateChoice, UpdateSource, is_secret,
+    Availability, Cache, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Event, Host, Housekeeper,
+    Inspection, InstallAfter, Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader,
+    Recorded, RemovalPlan, RemovedItem, STORAGE_BUDGET, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo,
+    SourceStatus, UpdateChoice, UpdateSource, is_secret,
 };
 use serde::Serialize;
 
@@ -172,6 +173,36 @@ enum Command {
         yes: bool,
         /// Print JSON instead of text: the apps and their folders, or with `--remove` what was done (as the history
         /// keeps it).
+        #[arg(long)]
+        json: bool,
+    },
+    /// What package managers and programs keep downloaded and rebuild: each package manager's cache (apt's archives,
+    /// npm's, pip's, cargo's, Homebrew's...) and folders in your cache folder that no installed app is named after,
+    /// measured, with what is ticked for cleaning (every package manager's; a folder nothing wrote to for 90 days).
+    /// Lists, and changes nothing; `--clean` empties the system's tool's cache with the tool's own command as root,
+    /// and moves the others to the Trash, after asking. Exits 0, and with `--clean`: 0 when something was cleaned,
+    /// 2 when a named cache is not listed, 3 when nothing was changed (nothing ticked, declined, a folder changed
+    /// since it was found), 4 when a step failed.
+    Caches {
+        /// Only these caches: the IDs listed (`apt`, `npm`, `folder:ms-playwright`). With `--clean`, exactly these.
+        #[arg(value_name = "CACHE")]
+        caches: Vec<String>,
+        /// List every cache, not only the biggest.
+        #[arg(long, conflicts_with = "limit")]
+        all: bool,
+        /// How many of the biggest caches to list.
+        #[arg(long, value_name = "N", default_value_t = caches::DEFAULT_LIMIT)]
+        limit: usize,
+        /// Clean them.
+        #[arg(long)]
+        clean: bool,
+        /// With `--clean` and no cache named: the ticked ones (`ticked`, the default) or every cache listed (`all`).
+        #[arg(long, value_enum, default_value_t = WhichCaches::Ticked, requires = "clean")]
+        which: WhichCaches,
+        /// With `--clean`: do not ask.
+        #[arg(long, requires = "clean")]
+        yes: bool,
+        /// Print JSON instead of text: the caches, or with `--clean` what was done (as the history keeps it).
         #[arg(long)]
         json: bool,
     },
@@ -586,6 +617,23 @@ fn main() -> Result<ExitCode> {
             &housekeeper,
             app.as_deref(),
             remove.then_some((which, yes)),
+            json,
+            &home,
+            &mut out,
+        ),
+        Command::Caches {
+            caches: named,
+            all,
+            limit,
+            clean,
+            which,
+            yes,
+            json,
+        } => caches(
+            &housekeeper,
+            &named,
+            (!all).then_some(limit),
+            clean.then_some((which, yes)),
             json,
             &home,
             &mut out,
@@ -1259,6 +1307,104 @@ fn leftovers(
             &Cancel::default(),
             &progress(format!("Moving the leftovers of {title}")),
         );
+        if !json {
+            show::render_outcome(&recorded.entry, out)?;
+        }
+        if let Some(error) = &recorded.history_error {
+            eprintln!("warning: the history could not be written: {error}");
+        }
+        let (rank, exit) = match recorded.entry.outcome {
+            ChangeOutcome::Done => (0, ExitCode::SUCCESS),
+            ChangeOutcome::NotDone => (1, not_done),
+            ChangeOutcome::Failed => (2, ExitCode::from(4)),
+        };
+        if rank > worst {
+            worst = rank;
+            code = exit;
+        }
+        entries.push(recorded.entry);
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &entries)?;
+        writeln!(out)?;
+    }
+    Ok(code)
+}
+
+/// Which caches `caches --clean` cleans when none is named.
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum WhichCaches {
+    /// The ticked ones (`Cache::selected`).
+    Ticked,
+    /// Every cache listed.
+    All,
+}
+
+/// The caches: listed, or with `clean` (which, and whether to skip asking) cleaned. Exit codes as `caches` documents.
+fn caches(
+    housekeeper: &Housekeeper,
+    named: &[String],
+    limit: Option<usize>,
+    clean: Option<(WhichCaches, bool)>,
+    json: bool,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let scan = housekeeper.scan(&Selection::All);
+    let mut found = housekeeper.caches(&scan, STORAGE_BUDGET);
+    if !named.is_empty() {
+        if let Some(unknown) = named
+            .iter()
+            .find(|id| found.entries.iter().all(|cache| cache.id != **id))
+        {
+            eprintln!("housekeeper: no cache named `{unknown}` is listed (`housekeeper caches` lists them).");
+            return Ok(ExitCode::from(2));
+        }
+        found.entries.retain(|cache| named.contains(&cache.id));
+    }
+    let Some((which, yes)) = clean else {
+        if json {
+            serde_json::to_writer_pretty(&mut *out, &found)?;
+            writeln!(out)?;
+        } else {
+            caches::render(
+                &found,
+                limit,
+                home,
+                housekeeper_core::history::unix_now(),
+                out,
+                &mut io::stderr().lock(),
+            )?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let not_done = ExitCode::from(3);
+    let chosen: Vec<Cache> = found
+        .entries
+        .into_iter()
+        .filter(|cache| !named.is_empty() || which == WhichCaches::All || cache.selected)
+        .collect();
+    if chosen.is_empty() {
+        eprintln!("housekeeper: no cache is ticked (`--which all` cleans every cache listed). Nothing was changed.");
+        return Ok(not_done);
+    }
+    if !json {
+        for cache in &chosen {
+            writeln!(out, "{}", cache.label)?;
+            for line in caches::plan(cache) {
+                writeln!(out, "  {line}")?;
+            }
+        }
+    }
+    let question = format!("Clean {}?", count(chosen.len(), "cache"));
+    if !yes && !confirm("clean them", &question)? {
+        return Ok(not_done);
+    }
+    let mut entries = Vec::new();
+    let mut code = ExitCode::SUCCESS;
+    let mut worst = 0;
+    for recorded in housekeeper.clean_caches(&chosen, &Cancel::default(), &progress("Cleaning caches".into())) {
         if !json {
             show::render_outcome(&recorded.entry, out)?;
         }
