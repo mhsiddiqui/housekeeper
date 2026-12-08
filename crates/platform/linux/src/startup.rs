@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use housekeeper_core::{FileType, Host, Origin, RawStartup, StartupKind};
+use housekeeper_core::host::sha256_of;
+use housekeeper_core::{Action, Actor, FileType, Host, Origin, RawStartup, StartupKind, Step};
 
 use crate::keyfile::{self, Group};
 
@@ -192,6 +193,135 @@ fn units(host: &Host) -> Vec<RawStartup> {
     found
 }
 
+/// The steps that turn the autostart entry `entry` on or off (D72): the user's own file changes, or for a system entry
+/// the user gets a copy that overrides it (the specification's way: an entry of the same name in a more important
+/// folder replaces the others), so the system's file is never touched. Entries of the user's systemd are not changed.
+pub(crate) fn plan(host: &Host, entry: &RawStartup, enable: bool) -> Result<Vec<Step>, String> {
+    let Some(name) = entry.id.strip_prefix("autostart:") else {
+        return Err(
+            "it is a unit of your systemd, which `systemctl --user enable` and `disable` change; Housekeeper only \
+                    lists them"
+                .into(),
+        );
+    };
+    let user_file = host
+        .dir_from_var("XDG_CONFIG_HOME", ".config")
+        .join("autostart")
+        .join(name);
+    let text = host.read_to_string(&entry.file).map_err(|e| e.to_string())?;
+    let replace = |path: PathBuf, contents: String, sha256: Option<String>| Step {
+        by: Actor::User,
+        action: Action::ReplaceFile { path, contents, sha256 },
+    };
+    let found = Some(sha256_of(text.as_bytes()));
+    if enable {
+        if entry.enabled {
+            return Err("it starts at login already".into());
+        }
+        let cleaned = visible(&text);
+        if cleaned == text {
+            let why = entry.off_because.as_deref().unwrap_or("it does not start");
+            return Err(format!("{why}, which Housekeeper does not change"));
+        }
+        return Ok(match entry.from {
+            Origin::User => {
+                let system = autostart_dirs(host)
+                    .into_iter()
+                    .filter(|(_, from)| *from == Origin::System)
+                    .find_map(|(dir, _)| host.read_optional(dir.join(name)).ok().flatten());
+                if system.as_deref() == Some(cleaned.as_str()) {
+                    // Only an override of the system's entry: without it the system's entry starts.
+                    vec![Step {
+                        by: Actor::User,
+                        action: Action::RestoreFile {
+                            path: entry.file.clone(),
+                            copy: None,
+                            sha256: found,
+                        },
+                    }]
+                } else {
+                    vec![replace(entry.file.clone(), cleaned, found)]
+                }
+            }
+            Origin::System => vec![replace(user_file, cleaned, None)],
+        });
+    }
+    if !entry.enabled {
+        let why = entry.off_because.as_deref().unwrap_or("it does not start");
+        return Err(format!("it does not start at login already: {why}"));
+    }
+    let hidden = hidden(&text);
+    Ok(match entry.from {
+        Origin::User => vec![replace(entry.file.clone(), hidden, found)],
+        Origin::System => vec![replace(user_file, hidden, None)],
+    })
+}
+
+/// `text` with `Hidden=true` in its `[Desktop Entry]` group: an existing `Hidden` line says `true`, else the line is
+/// added under the group's header.
+fn hidden(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut in_entry = false;
+    let mut done = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if in_entry && !done {
+                out.push("Hidden=true".into());
+                done = true;
+            }
+            in_entry = trimmed == "[Desktop Entry]";
+        } else if in_entry
+            && trimmed
+                .split_once('=')
+                .is_some_and(|(key, _)| key.trim_end() == "Hidden")
+        {
+            if !done {
+                out.push("Hidden=true".into());
+                done = true;
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if in_entry && !done {
+        out.push("Hidden=true".into());
+    }
+    join(&out)
+}
+
+/// `text` without the lines of its `[Desktop Entry]` group that turn the entry off: `Hidden=true` and
+/// `X-GNOME-Autostart-enabled=false`.
+fn visible(text: &str) -> String {
+    let mut in_entry = false;
+    let lines: Vec<String> = text
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_entry = trimmed == "[Desktop Entry]";
+                return true;
+            }
+            !(in_entry
+                && matches!(
+                    trimmed
+                        .split_once('=')
+                        .map(|(key, value)| (key.trim_end(), value.trim())),
+                    Some(("Hidden", "true") | ("X-GNOME-Autostart-enabled", "false"))
+                ))
+        })
+        .map(str::to_string)
+        .collect();
+    join(&lines)
+}
+
+/// `lines`, each ended by a newline.
+fn join(lines: &[String]) -> String {
+    let mut text = lines.join("\n");
+    text.push('\n');
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
@@ -276,6 +406,99 @@ mod tests {
                 .command
                 .as_deref(),
             Some("app --tray")
+        );
+    }
+
+    fn entry_of(host: &Host, id: &str) -> RawStartup {
+        entries(host).into_iter().find(|e| e.id == id).unwrap()
+    }
+
+    #[test]
+    fn turning_off_a_system_entry_writes_the_users_hidden_copy_and_turning_it_on_removes_that_copy() {
+        let fixture = Fixture::new();
+        fixture.file("/etc/xdg/autostart/app.desktop", entry(""));
+        let host = host(&fixture, "GNOME");
+        let on = entry_of(&host, "autostart:app.desktop");
+
+        let steps = plan(&host, &on, false).unwrap();
+
+        let [
+            Step {
+                action: Action::ReplaceFile { path, contents, sha256 },
+                ..
+            },
+        ] = &steps[..]
+        else {
+            panic!("one step: {steps:?}")
+        };
+        assert!(path.ends_with(".config/autostart/app.desktop"));
+        assert_eq!(sha256, &None, "a new file");
+        assert_eq!(contents, &entry("Hidden=true\n"));
+        // The system's file is not touched; the user's copy now decides, and turning on takes it away again.
+        fixture.file(&format!("{HOME}/.config/autostart/app.desktop"), contents);
+        let off = entry_of(&host, "autostart:app.desktop");
+        assert!(!off.enabled && off.from == Origin::User);
+        let steps = plan(&host, &off, true).unwrap();
+        let [
+            Step {
+                action:
+                    Action::RestoreFile {
+                        path,
+                        copy: None,
+                        sha256: Some(_),
+                    },
+                ..
+            },
+        ] = &steps[..]
+        else {
+            panic!("the copy is removed, keeping a copy of it: {steps:?}")
+        };
+        assert!(path.ends_with(".config/autostart/app.desktop"));
+    }
+
+    #[test]
+    fn the_users_own_entry_is_edited_in_place_and_a_condition_is_not_changed() {
+        let fixture = Fixture::new();
+        fixture
+            .file(&format!("{HOME}/.config/autostart/mine.desktop"), entry(""))
+            .file(
+                &format!("{HOME}/.config/autostart/off.desktop"),
+                entry("X-GNOME-Autostart-enabled=false\n"),
+            )
+            .file("/etc/xdg/autostart/kde.desktop", entry("OnlyShowIn=KDE;\n"));
+        let host = host(&fixture, "GNOME");
+
+        let off = plan(&host, &entry_of(&host, "autostart:mine.desktop"), false).unwrap();
+        assert!(
+            matches!(&off[0].action, Action::ReplaceFile { contents, sha256: Some(_), .. } if contents.contains("Hidden=true"))
+        );
+        let on = plan(&host, &entry_of(&host, "autostart:off.desktop"), true).unwrap();
+        assert!(matches!(&on[0].action, Action::ReplaceFile { contents, .. } if !contents.contains("X-GNOME")));
+        assert_eq!(
+            plan(&host, &entry_of(&host, "autostart:mine.desktop"), true),
+            Err("it starts at login already".into())
+        );
+        let kde = plan(&host, &entry_of(&host, "autostart:kde.desktop"), true).unwrap_err();
+        assert!(
+            kde.contains("starts only in KDE") && kde.contains("does not change"),
+            "{kde}"
+        );
+    }
+
+    #[test]
+    fn hidden_and_visible_only_touch_the_entry_group() {
+        let text = "[Desktop Entry]\nName=A\nHidden=false\n[Desktop Action x]\nHidden=true\n";
+        assert_eq!(
+            hidden(text),
+            "[Desktop Entry]\nName=A\nHidden=true\n[Desktop Action x]\nHidden=true\n"
+        );
+        assert_eq!(
+            hidden("[Desktop Entry]\nName=A\n"),
+            "[Desktop Entry]\nName=A\nHidden=true\n"
+        );
+        assert_eq!(
+            visible("[Desktop Entry]\nHidden=true\nName=A\n[Other]\nHidden=true\n"),
+            "[Desktop Entry]\nName=A\n[Other]\nHidden=true\n"
         );
     }
 

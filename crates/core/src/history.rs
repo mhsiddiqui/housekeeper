@@ -81,6 +81,10 @@ pub enum Change {
     Caches,
     /// Packages nothing needs any more removed together, as the package manager lists them (D70).
     Orphans,
+    /// Something that starts at login turned on or off (D72).
+    Startup,
+    /// The app that opens a type changed (D72).
+    Defaults,
 }
 
 /// How a whole change ended.

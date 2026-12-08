@@ -1,5 +1,6 @@
-//! Undoing a change (decision D63): putting back the copies of the files its steps changed, as a plan the user
-//! reviews. A change can be undone when its steps kept copies: a change to the environment, and undoing one.
+//! Undoing a change (decisions D63, D72): putting back the copies of the files its steps changed, as a plan the user
+//! reviews. A change can be undone when its steps kept copies: a change to the environment, to what starts at login or
+//! to the app that opens a type, and undoing one.
 
 use std::collections::HashSet;
 
@@ -56,19 +57,18 @@ impl Housekeeper {
                     .filter(|index| *index < entries.len())
                     .ok_or_else(|| format!("the history has no change {number} (`housekeeper history` lists them)"))?;
                 let entry = &entries[index];
-                if !matches!(entry.change, Change::Environment | Change::Undo) || !kept_copies(entry) {
+                if !undoable(entry) {
                     return Err(format!(
-                        "change {number} cannot be undone: changes to the environment can, and undoing one can"
+                        "change {number} cannot be undone: changes to the environment, to what starts at login and \
+                         to the app that opens a type can, and undoing one can"
                     ));
                 }
                 index
             }
             None => (0..entries.len())
                 .rev()
-                .find(|index| {
-                    entries[*index].change == Change::Environment && kept_copies(&entries[*index]) && !undone(*index)
-                })
-                .ok_or("there is no change to the environment to undo")?,
+                .find(|index| entries[*index].change != Change::Undo && undoable(&entries[*index]) && !undone(*index))
+                .ok_or("there is no change to undo")?,
         };
         let entry = &entries[index];
         let mut blockers = Vec::new();
@@ -125,6 +125,15 @@ impl Housekeeper {
         }
         Ok(())
     }
+}
+
+/// Whether the change kept copies of the files it changed, which only changes of files Housekeeper makes as the user
+/// do: the environment, what starts at login, the app that opens a type, and undoing one of them.
+fn undoable(entry: &HistoryEntry) -> bool {
+    matches!(
+        entry.change,
+        Change::Environment | Change::Startup | Change::Defaults | Change::Undo
+    ) && kept_copies(entry)
 }
 
 /// Whether a step of the change kept a copy of a file it changed.

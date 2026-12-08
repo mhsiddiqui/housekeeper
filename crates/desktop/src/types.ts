@@ -331,7 +331,9 @@ export type Change =
   | "undo"
   | "leftovers"
   | "caches"
-  | "orphans";
+  | "orphans"
+  | "startup"
+  | "defaults";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {

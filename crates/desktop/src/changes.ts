@@ -194,6 +194,8 @@ export const CHANGE_TEXT: Record<Change, string> = {
   leftovers: "Leftovers",
   caches: "Caches",
   orphans: "Orphans",
+  startup: "Startup",
+  defaults: "Default app",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -209,6 +211,8 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   leftovers: "Leftovers removed",
   caches: "Caches cleaned",
   orphans: "Orphans removed",
+  startup: "Startup changed",
+  defaults: "Default app changed",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -224,6 +228,8 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   leftovers: "Removing the leftovers of",
   caches: "Cleaning",
   orphans: "Removing the orphans of",
+  startup: "Changing what starts at login:",
+  defaults: "Changing the default app:",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

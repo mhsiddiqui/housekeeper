@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- `housekeeper startup disable` and `enable` turn a desktop entry that starts at login off and on (a system entry gets
+  your own hiding copy; the system's file is never touched), and `housekeeper defaults set TYPE APP` chooses the app
+  that opens a type in your `~/.config/mimeapps.list`. Each is reviewed, copies the file first, goes into
+  `housekeeper history` and is undone by `housekeeper undo`, which now undoes these too.
 - `housekeeper startup` lists what starts when you log in (XDG autostart entries, yours and the system's, and the
   enabled units of your systemd), each with whether it starts, why not, the item that owns its file and its command;
   `housekeeper defaults` says which app opens each kind of file and link, how it came to be, the item the app belongs to

@@ -179,9 +179,12 @@ enum Command {
         json: bool,
     },
     /// What starts when you log in: desktop entries in the autostart folders (yours and the system's) and the enabled
-    /// services of your systemd, each with whether it starts, why not, the item that owns its file and its command.
-    /// Reads, and changes nothing.
+    /// units of your systemd, each with whether it starts, why not, the item that owns its file and its command.
+    /// Reads, and changes nothing. `startup disable` and `startup enable` turn a desktop entry off and on.
+    #[command(args_conflicts_with_subcommands = true)]
     Startup {
+        #[command(subcommand)]
+        change: Option<StartupCommand>,
         /// Print JSON instead of a table (schema version in the `schema` field).
         #[arg(long)]
         json: bool,
@@ -189,8 +192,11 @@ enum Command {
     /// Which app opens each kind of file and link (`text/html`, `x-scheme-handler/https`): the app now, how it came
     /// to be (a `mimeapps.list` file, or nobody chose and it is the first that opens the type), its item and the
     /// others that could. Lists the types you chose an app for and the common ones, or those named, or
-    /// every one with `--all`. Reads, and changes nothing.
+    /// every one with `--all`. Reads, and changes nothing. `defaults set` chooses the app for a type.
+    #[command(args_conflicts_with_subcommands = true)]
     Defaults {
+        #[command(subcommand)]
+        change: Option<DefaultsCommand>,
         /// Only these types.
         #[arg(value_name = "TYPE")]
         types: Vec<String>,
@@ -404,7 +410,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Undo a change to the environment: put back the copies of the files it changed, kept in
+    /// Undo a change to the environment, to what starts at login or to the app that opens a type: put back the copies
+    /// of the files it changed, kept in
     /// `$XDG_STATE_HOME/housekeeper/backups`. Without a number, the latest one not undone yet. Refused when a file
     /// changed since. Shows the plan, asks, checks again, then puts the files back. Exits 0 when done (with
     /// `--dry-run`: after showing the plan), 2 when there is no such change or it cannot be undone, 3 when nothing was
@@ -413,6 +420,52 @@ enum Command {
         /// The change's number in `housekeeper history`; undoing an undo puts the change back.
         #[arg(value_name = "NUMBER")]
         number: Option<usize>,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
+/// `housekeeper startup enable` and `disable`.
+#[derive(Subcommand)]
+enum StartupCommand {
+    /// Turn off a desktop entry that starts at login: for an entry of yours, `Hidden=true` is added to your file; for a
+    /// system's, you get a copy in `~/.config/autostart` that hides it, and the system's file is never touched. Shows
+    /// the plan, asks, checks again, then changes the file as you after copying it, so `housekeeper undo` can put it
+    /// back. A unit of your systemd is not changed (`systemctl --user disable`). Exits 0 when done (with `--dry-run`:
+    /// after showing the plan), 2 when nothing that starts at login has that ID, 3 when nothing was changed (blocked,
+    /// declined, changed since it was planned), 4 when a step failed.
+    Disable {
+        /// As `housekeeper startup` lists it: `autostart:foo.desktop`.
+        #[arg(value_name = "ID")]
+        id: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Turn on a desktop entry that is off because it is hidden or turned off: the lines that do it come out of your
+    /// file (the file itself goes when it only hides a system entry), or a system entry that hides itself gets your
+    /// own copy without them. An entry that does not start for its desktop or a missing program is not changed. Exit
+    /// codes as for `startup disable`.
+    Enable {
+        #[arg(value_name = "ID")]
+        id: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
+/// `housekeeper defaults set`.
+#[derive(Subcommand)]
+enum DefaultsCommand {
+    /// Make an app open a type: `defaults set text/html firefox.desktop` puts the type under `[Default Applications]` in
+    /// `~/.config/mimeapps.list`, as `xdg-mime default` does, after copying the file, so `housekeeper undo` can put it
+    /// back. Shows the plan, asks, checks again, then changes the file as you. Exit codes as for `startup disable`.
+    Set {
+        /// `text/html`, `x-scheme-handler/https`.
+        #[arg(value_name = "TYPE")]
+        mime: String,
+        /// The desktop entry ID of an installed app, as `housekeeper defaults` shows it with `--json`: `firefox.desktop`.
+        #[arg(value_name = "APP")]
+        app: String,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -666,7 +719,20 @@ fn main() -> Result<ExitCode> {
             &home,
             &mut out,
         ),
-        Command::Startup { json } => {
+        Command::Startup {
+            change: Some(change), ..
+        } => {
+            let (id, enable, args) = match change {
+                StartupCommand::Disable { id, args } => (id, false, args),
+                StartupCommand::Enable { id, args } => (id, true, args),
+            };
+            change_startup(&housekeeper, &id, enable, &args, &home, &mut out)
+        }
+        Command::Defaults {
+            change: Some(DefaultsCommand::Set { mime, app, args }),
+            ..
+        } => change_default(&housekeeper, &mime, &app, &args, &mut out),
+        Command::Startup { change: None, json } => {
             let scan = housekeeper.scan(&Selection::All);
             let found = housekeeper.startup(&scan);
             if json {
@@ -677,7 +743,12 @@ fn main() -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::Defaults { types, all, json } => {
+        Command::Defaults {
+            change: None,
+            types,
+            all,
+            json,
+        } => {
             let scan = housekeeper.scan(&Selection::All);
             let found = housekeeper.defaults(&scan);
             if json {
@@ -908,6 +979,135 @@ fn carry_environment(
         &Cancel::default(),
         &progress("Changing the startup files".into()),
     );
+    finish(&recorded, args.json, out)
+}
+
+/// Plans turning the entry `id` that starts at login on or off, shows the plan, asks, checks again (D37) and carries it
+/// out. Exit codes as `startup disable` documents.
+fn change_startup(
+    housekeeper: &Housekeeper,
+    id: &str,
+    enable: bool,
+    args: &ChangeArgs,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let review = match housekeeper.plan_startup(id, enable) {
+        Ok(review) => review,
+        Err(why) => {
+            eprintln!("housekeeper: {why}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let title = format!(
+        "{} {} at login ({})",
+        if enable { "Start" } else { "Do not start" },
+        review.entry.name,
+        env::tilde(&review.entry.file.to_string_lossy(), home)
+    );
+    carry_user_change(
+        &title,
+        &review,
+        &review.steps,
+        &review.cautions,
+        &review.blockers,
+        review.refusal(),
+        args,
+        out,
+        || housekeeper.startup_still_as_reviewed(&review),
+        || {
+            housekeeper.change_startup(
+                &review,
+                &Cancel::default(),
+                &progress("Changing what starts at login".into()),
+            )
+        },
+    )
+}
+
+/// Plans making `app` the app that opens `mime`, shows the plan, asks, checks again (D37) and carries it out. Exit
+/// codes as `startup disable` documents.
+fn change_default(
+    housekeeper: &Housekeeper,
+    mime: &str,
+    app: &str,
+    args: &ChangeArgs,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let scan = housekeeper.scan(&Selection::All);
+    let review = housekeeper.plan_default(&scan, mime, app);
+    let title = format!(
+        "Open {mime} with {}{}",
+        review.app_name.as_deref().unwrap_or(app),
+        review
+            .now
+            .as_ref()
+            .map(|now| format!(" (now {})", now.name.as_deref().unwrap_or(&now.id)))
+            .unwrap_or_default()
+    );
+    carry_user_change(
+        &title,
+        &review,
+        &review.steps,
+        &review.cautions,
+        &review.blockers,
+        review.refusal(),
+        args,
+        out,
+        || housekeeper.default_still_as_reviewed(&review),
+        || {
+            housekeeper.change_default(
+                &review,
+                &Cancel::default(),
+                &progress("Changing the default app".into()),
+            )
+        },
+    )
+}
+
+/// The common part of a change to a file of yours that is planned, reviewed and recorded (D63, D72): shows `title` and
+/// the plan (as JSON with `--json --dry-run`), stops for `--dry-run`, refuses a blocked plan, asks, checks again, and
+/// carries out.
+#[allow(clippy::too_many_arguments)]
+fn carry_user_change<R: Serialize>(
+    title: &str,
+    review: &R,
+    steps: &[housekeeper_core::Step],
+    cautions: &[String],
+    blockers: &[String],
+    refusal: Option<String>,
+    args: &ChangeArgs,
+    out: &mut impl Write,
+    still: impl FnOnce() -> Result<(), String>,
+    make: impl FnOnce() -> Recorded,
+) -> Result<ExitCode> {
+    if args.json && args.dry_run {
+        serde_json::to_writer_pretty(&mut *out, review)?;
+        writeln!(out)?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    if !args.json {
+        writeln!(out, "{title}")?;
+        writeln!(out)?;
+        change::plan(steps, cautions, blockers, out)?;
+        change::dry(args.dry_run, out)?;
+    }
+    if args.dry_run {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let not_done = ExitCode::from(3);
+    if let Some(why) = refusal {
+        eprintln!("housekeeper: {why}. Nothing was changed.");
+        return Ok(not_done);
+    }
+    if !args.yes && !confirm("change it", "Change it?")? {
+        return Ok(not_done);
+    }
+    if let Err(change) = still() {
+        eprintln!("housekeeper: it changed since the plan was made ({change}). Nothing was changed.");
+        return Ok(not_done);
+    }
+    let recorded = make();
     finish(&recorded, args.json, out)
 }
 

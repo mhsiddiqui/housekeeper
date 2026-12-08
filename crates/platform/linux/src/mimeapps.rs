@@ -4,7 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
-use housekeeper_core::{DefaultHow, Host, RawDefault};
+use housekeeper_core::host::sha256_of;
+use housekeeper_core::{Action, Actor, DefaultHow, DefaultPlan, Host, RawDefault, Step};
 
 use crate::keyfile::{self, Group};
 use crate::startup::desktops;
@@ -168,6 +169,117 @@ pub(crate) fn defaults(host: &Host) -> Vec<RawDefault> {
         .collect()
 }
 
+/// The steps that make `app` the default for `mime` (D72): the user's `mimeapps.list` with `mime=app;` under
+/// `[Default Applications]`, as `xdg-mime default` writes it, and `app` taken off the type's `[Removed Associations]`;
+/// every other line stays as it is. The change keeps a copy of the file first.
+pub(crate) fn plan(host: &Host, mime: &str, app: &str) -> Result<DefaultPlan, String> {
+    if !is_mime_type(mime) {
+        return Err(format!(
+            "{mime:?} is not a MIME type (`text/html`, `x-scheme-handler/https`)"
+        ));
+    }
+    if !app.ends_with(".desktop") || app.contains(['/', ';', ' ']) {
+        return Err(format!("{app:?} is not a desktop entry ID (`firefox.desktop`)"));
+    }
+    let Some(entry) = data_dirs(host)
+        .into_iter()
+        .find_map(|dir| host.read_optional(dir.join("applications").join(app)).ok().flatten())
+    else {
+        return Err(format!("{app} is not installed"));
+    };
+    let groups = keyfile::parse(&entry);
+    let says = keyfile::group(&groups, "Desktop Entry").is_some_and(|group| group.list("MimeType").contains(&mime));
+    let mut cautions = Vec::new();
+    if !says {
+        cautions.push(format!("{app} does not say it opens {mime}, so it may not be able to"));
+    }
+    let file = host.dir_from_var("XDG_CONFIG_HOME", ".config").join("mimeapps.list");
+    let text = host.read_optional(&file).map_err(|e| e.to_string())?;
+    let new = choose(text.as_deref().unwrap_or(""), mime, app);
+    Ok(DefaultPlan {
+        steps: vec![Step {
+            by: Actor::User,
+            action: Action::ReplaceFile {
+                path: file,
+                contents: new,
+                sha256: text.as_deref().map(|text| sha256_of(text.as_bytes())),
+            },
+        }],
+        cautions,
+    })
+}
+
+/// A type as `type/subtype`, with the characters the specification allows in each.
+fn is_mime_type(mime: &str) -> bool {
+    let part = |part: &str| {
+        part.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '!' | '#' | '$' | '&' | '^' | '_' | '.' | '+' | '-'))
+    };
+    mime.split_once('/')
+        .is_some_and(|(kind, subtype)| part(kind) && part(subtype))
+}
+
+/// `text` (a `mimeapps.list`) with `mime=app;` as the type's one entry under `[Default Applications]`, and `app` off the
+/// type's `[Removed Associations]`. Comments, other groups and other lines are kept as they are.
+fn choose(text: &str, mime: &str, app: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut group = String::new();
+    let mut default_at: Option<usize> = None;
+    let mut last_default_line: Option<usize> = None;
+    let key_of = |line: &str| line.split_once('=').map(|(key, _)| key.trim_end().to_string());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(name) = trimmed.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            group = name.to_string();
+            out.push(line.to_string());
+            if group == "Default Applications" {
+                last_default_line = Some(out.len() - 1);
+            }
+            continue;
+        }
+        if group == "Default Applications" && !trimmed.is_empty() && !trimmed.starts_with('#') {
+            if key_of(trimmed).as_deref() == Some(mime) {
+                if default_at.is_none() {
+                    out.push(format!("{mime}={app};"));
+                    default_at = Some(out.len() - 1);
+                }
+                continue;
+            }
+            out.push(line.to_string());
+            last_default_line = Some(out.len() - 1);
+            continue;
+        }
+        if group == "Removed Associations" && key_of(trimmed).as_deref() == Some(mime) {
+            let kept: Vec<&str> = keyfile::split_list(trimmed.split_once('=').map_or("", |(_, value)| value))
+                .into_iter()
+                .filter(|id| *id != app)
+                .collect();
+            if !kept.is_empty() {
+                out.push(format!("{mime}={};", kept.join(";")));
+            }
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if default_at.is_none() {
+        match last_default_line {
+            Some(at) => out.insert(at + 1, format!("{mime}={app};")),
+            None => {
+                if out.last().is_some_and(|line| !line.trim().is_empty()) {
+                    out.push(String::new());
+                }
+                out.push("[Default Applications]".to_string());
+                out.push(format!("{mime}={app};"));
+            }
+        }
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
@@ -236,6 +348,74 @@ mod tests {
             (Some("okular.desktop"), &Some(DefaultHow::First))
         );
         assert!(pdf.others.is_empty());
+    }
+
+    #[test]
+    fn choosing_replaces_the_types_entry_keeps_everything_else_and_creates_what_is_missing() {
+        let text = "# mine\n[Added Associations]\ntext/html=a.desktop;\n\n[Default Applications]\ntext/html=old.desktop;b.desktop;\n\
+                    image/png=p.desktop;\n\n[Removed Associations]\ntext/html=new.desktop;x.desktop;\n";
+        assert_eq!(
+            choose(text, "text/html", "new.desktop"),
+            "# mine\n[Added Associations]\ntext/html=a.desktop;\n\n[Default Applications]\ntext/html=new.desktop;\n\
+             image/png=p.desktop;\n\n[Removed Associations]\ntext/html=x.desktop;\n"
+        );
+        // A type with no entry goes after the group's last entry; a missing group is added at the end.
+        assert!(choose(text, "text/plain", "t.desktop").contains("image/png=p.desktop;\ntext/plain=t.desktop;\n"));
+        assert_eq!(
+            choose("[Added Associations]\na/b=c.desktop;\n", "text/html", "x.desktop"),
+            "[Added Associations]\na/b=c.desktop;\n\n[Default Applications]\ntext/html=x.desktop;\n"
+        );
+        assert_eq!(
+            choose("", "text/html", "x.desktop"),
+            "[Default Applications]\ntext/html=x.desktop;\n"
+        );
+    }
+
+    #[test]
+    fn the_plan_writes_the_users_file_with_a_copy_kept_and_says_when_the_app_does_not_open_the_type() {
+        let fixture = Fixture::new();
+        fixture
+            .file(
+                "/usr/share/applications/viewer.desktop",
+                "[Desktop Entry]\nType=Application\nName=V\nMimeType=image/png;\n",
+            )
+            .file(
+                &format!("{HOME}/.config/mimeapps.list"),
+                "[Default Applications]\nimage/png=old.desktop;\n",
+            );
+        let host = fixture.host_with_vars(FakeRunner::new(), &[("XDG_CURRENT_DESKTOP", "GNOME")]);
+
+        let ok = plan(&host, "image/png", "viewer.desktop").unwrap();
+        assert!(ok.cautions.is_empty());
+        let [
+            Step {
+                action: Action::ReplaceFile { path, contents, sha256 },
+                ..
+            },
+        ] = &ok.steps[..]
+        else {
+            panic!("one step: {ok:?}")
+        };
+        assert!(path.ends_with(".config/mimeapps.list") && sha256.is_some());
+        assert_eq!(contents, "[Default Applications]\nimage/png=viewer.desktop;\n");
+
+        let odd = plan(&host, "text/html", "viewer.desktop").unwrap();
+        assert!(odd.cautions[0].contains("does not say it opens text/html"), "{odd:?}");
+        assert!(
+            plan(&host, "text/html", "missing.desktop")
+                .unwrap_err()
+                .contains("not installed")
+        );
+        assert!(
+            plan(&host, "nonsense", "viewer.desktop")
+                .unwrap_err()
+                .contains("not a MIME type")
+        );
+        assert!(
+            plan(&host, "text/html", "../x.desktop")
+                .unwrap_err()
+                .contains("not a desktop entry ID")
+        );
     }
 
     #[test]

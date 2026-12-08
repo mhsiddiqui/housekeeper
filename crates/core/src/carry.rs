@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::command::Cmd;
+use crate::defaults::DefaultReview;
 use crate::environment::EnvReview;
 use crate::helper::{HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, STEP_TIMEOUT};
 use crate::history::{
@@ -23,6 +24,7 @@ use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Ste
 use crate::removed::RemovedItem;
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
+use crate::startup::StartupReview;
 use crate::trash::{TrashError, trash};
 use crate::undo::UndoReview;
 use crate::update_plan::{SourcePlan, UpdatePlan, VersionChange};
@@ -382,6 +384,71 @@ impl Housekeeper {
             change: Change::Environment,
             item: reviewed.change.item(),
             title: reviewed.change.title(),
+            file: None,
+            versions: Vec::new(),
+            undoes: None,
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(
+            entry,
+            self.user_job(&reviewed.steps),
+            reviewed.refusal(),
+            cancel,
+            events,
+        )
+    }
+
+    /// Carries out `reviewed`'s change to what starts at login (D72) and records it in the history with the copies of
+    /// the files its steps kept. Steps run in order, as the user, and stop at the first that fails. A blocked or empty
+    /// plan is not carried out.
+    pub fn change_startup(
+        &self,
+        reviewed: &StartupReview,
+        cancel: &Cancel,
+        events: &(dyn Fn(Event) + Sync),
+    ) -> Recorded {
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Startup,
+            item: reviewed.entry.id.clone(),
+            title: format!(
+                "{} {} at login",
+                if reviewed.enable { "Start" } else { "Do not start" },
+                reviewed.entry.name
+            ),
+            file: None,
+            versions: Vec::new(),
+            undoes: None,
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(
+            entry,
+            self.user_job(&reviewed.steps),
+            reviewed.refusal(),
+            cancel,
+            events,
+        )
+    }
+
+    /// Carries out `reviewed`'s choice of the app that opens a type (D72) and records it in the history with the copy of
+    /// the file it kept. A blocked or empty plan is not carried out.
+    pub fn change_default(
+        &self,
+        reviewed: &DefaultReview,
+        cancel: &Cancel,
+        events: &(dyn Fn(Event) + Sync),
+    ) -> Recorded {
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Defaults,
+            item: format!("defaults:{}", reviewed.mime),
+            title: format!(
+                "Open {} with {}",
+                reviewed.mime,
+                reviewed.app_name.as_deref().unwrap_or(&reviewed.app)
+            ),
             file: None,
             versions: Vec::new(),
             undoes: None,

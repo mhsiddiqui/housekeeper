@@ -130,7 +130,7 @@ pub fn render_undo(review: &UndoReview, dry_run: bool, out: &mut impl Write) -> 
 }
 
 /// The steps, what to know and what blocks them.
-fn plan(steps: &[Step], cautions: &[String], blockers: &[String], out: &mut impl Write) -> io::Result<()> {
+pub(crate) fn plan(steps: &[Step], cautions: &[String], blockers: &[String], out: &mut impl Write) -> io::Result<()> {
     let copies = steps.iter().any(|step| {
         matches!(
             step.action,
@@ -158,7 +158,7 @@ fn plan(steps: &[Step], cautions: &[String], blockers: &[String], out: &mut impl
     Ok(())
 }
 
-fn dry(dry_run: bool, out: &mut impl Write) -> io::Result<()> {
+pub(crate) fn dry(dry_run: bool, out: &mut impl Write) -> io::Result<()> {
     if dry_run {
         writeln!(out)?;
         writeln!(out, "Nothing was changed: this is a dry run.")?;
