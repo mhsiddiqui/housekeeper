@@ -115,13 +115,27 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 | 8.6 ✅ | Desktop app: Environment view (every entry with where it is set, PATH in order with its findings, which command runs, suggested fixes), changes reviewed and carried out through Activity, undo from History (D51, change 0098) |
 | 8.7 ✅ | Secrets in the system keyring: a variable that looks like a secret is stored with `secret-tool` and loaded from it, never written to a file; an existing plain-text one can be moved there (D65, change 0099) |
 
-## Phase 9: Discover ⬜
-Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`). Fetched by the backend, cached, HTML turned into
-sanitised text before it reaches the UI; offline snapshot fallback.
+## Phase order
+Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
+**10, 11, 12, then 9**: Discover reaches the network and needs a decision on how it should feel, so it comes last.
 
 ## Phase 10: Housekeeping ⬜
-Storage view, unused apps, caches and orphaned dependencies, default apps and startup apps; leftovers of apps that are
-no longer installed, named from the record of items seen (4.3).
+Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
+does: found first, reviewed, carried out through the operation queue, nothing deleted (leftovers and caches go to the
+Trash, D43; packages through their own tool, D41). Read-only chunks come first; each chunk that changes something
+reuses a reviewed path that exists (D36–D38 leftovers, D37 and D44 carrying out, D40 the root helper, D63 backups).
+Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, and may be split as 6.x and 8.6 were.
+
+| Chunk | Delivers |
+|---|---|
+| 10.1 ⬜ | Storage, read-only: the size of each item (known today for most sources) plus the size of its per-user folders (config, cache, data, state; the leftover folders D36 already finds), by source and by item, biggest first; sizes cached in Housekeeper's state so a second look is instant and the desktop app can show them at start (the cache D39 and change 0043 left for this phase); `housekeeper storage` (table/JSON) |
+| 10.2 ⬜ | Leftovers of apps no longer installed: items in the record of items seen (4.3) that a scan no longer finds, with the folders D36 would have named, found with the same rules and marked per D38; reviewed and moved to the Trash through the existing leftover path (D37, D43); `housekeeper leftovers` and `leftovers --remove` |
+| 10.3 ⬜ | Caches: per-user cache folders nothing installed uses (D38's rule), and each package manager's own cache (apt archives, dnf, pacman, zypper, Flatpak, npm, pip, cargo, Homebrew) with its size; user-owned ones go to the Trash, the others are cleaned with the tool's own command, through the root helper where root is needed (D40); `housekeeper caches` and `caches --clean` |
+| 10.4 ⬜ | Orphaned dependencies: what each tool says nothing needs any more (apt and dnf `autoremove` simulations, pacman's unrequired dependencies, unused Flatpak runtimes, Homebrew's `autoremove`), each as a reviewed removal plan with the tool's simulation, never one that would remove a protected package (D5, D32); `housekeeper orphans` and `orphans --remove` |
+| 10.5 ⬜ | Startup apps and default apps, read-only: what starts at login (XDG autostart entries of the user and the system, user systemd units) and which app opens each file type and link (`mimeapps.list`, the desktop's defaults), each with the item that owns it; `housekeeper startup` and `defaults` |
+| 10.6 ⬜ | Changing them: turn an autostart entry off or on (a copy of the user's `.desktop` file hiding it, never deleting the system's), set a default app; each change reviewed, backed up and undoable like the environment's (D63); `startup disable/enable`, `defaults set` |
+| 10.7 ⬜ | Desktop app: Storage, Cleanup (leftovers, caches and orphans, reviewed and carried out through Activity) and Startup and defaults views; undo from History |
+| 10.8 ⬜ | Unused apps. **Needs a decision first** (a new D-number, taken with the owner before any code): Linux keeps no reliable "last launched" for an app, and a wrong answer would point at something someone uses. Candidates: only signals Housekeeper can read without watching the user (the desktop's recently-used list, a launcher's own history), shown as "not seen used since…" and never as a reason to remove. If no signal is good enough, the chunk is dropped and the plan says why |
 
 ## Phase 11: Tracked terminal ⬜
 Integrated terminal that records what an install script changed (file snapshot diff) and writes a manifest, so the
@@ -131,6 +145,12 @@ install can be removed later (removal tier 5).
 Optional "Back up my apps" to a secret GitHub Gist, further platforms (macOS: Homebrew and `.app`; Windows: winget) as
 new platform crates. Managing other computers over SSH is not planned
 ([decision D22](../architecture/README.md#decisions)).
+
+## Phase 9: Discover ⬜ (last)
+Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`). Fetched by the backend, cached, HTML turned into
+sanitised text before it reaches the UI; offline snapshot fallback. Moved to the end in change 0105: it is the one
+phase that needs the network to be useful, so what Discover should feel like (and what D15 and D61 allow it to fetch)
+is decided with the owner first.
 
 ## Later: Website ⬜
 A project website (what it does, install instructions, downloads from GitHub releases). Not started; planned once the
