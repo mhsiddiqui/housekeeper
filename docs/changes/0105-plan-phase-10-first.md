@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `docs/plan-reorder-phase-9`, #95
 - **Plan chunks:** Phase 9 (moved to the end), Phase 10 (chunks 10.1 to 10.8 written; none started)
-- **Commits:** the commit list
+- **Commits:** `cd32dc1`, `ed72bac`, and the commit list
 
 ## What changed
 - **[plan.md](../planning/plan.md):**
