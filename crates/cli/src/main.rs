@@ -6,6 +6,7 @@ mod env;
 mod filter;
 mod history;
 mod inspect;
+mod orphans;
 mod path;
 mod removed;
 mod show;
@@ -173,6 +174,26 @@ enum Command {
         yes: bool,
         /// Print JSON instead of text: the apps and their folders, or with `--remove` what was done (as the history
         /// keeps it).
+        #[arg(long)]
+        json: bool,
+    },
+    /// Packages nothing needs any more, as each package manager says (apt's and dnf's autoremove, pacman's unrequired
+    /// dependencies, Flatpak's unused runtimes, Homebrew's autoremove), with what removing them takes. Lists, and
+    /// changes nothing; `--remove` removes the packages listed (never a protected one) after showing what it will run
+    /// and asking. Exits 0, and with `--remove`: 0 when something was removed, 2 when the source named lists no
+    /// orphans, 3 when nothing was changed (nothing listed, a plan blocked, declined, the list changed since it was
+    /// shown), 4 when a step failed.
+    Orphans {
+        /// Only this source's (`dpkg`, `flatpak`...).
+        #[arg(value_name = "SOURCE")]
+        source: Option<String>,
+        /// Remove the packages listed.
+        #[arg(long)]
+        remove: bool,
+        /// With `--remove`: do not ask.
+        #[arg(long, requires = "remove")]
+        yes: bool,
+        /// Print JSON instead of text: the sets, or with `--remove` what was done (as the history keeps it).
         #[arg(long)]
         json: bool,
     },
@@ -621,6 +642,12 @@ fn main() -> Result<ExitCode> {
             &home,
             &mut out,
         ),
+        Command::Orphans {
+            source,
+            remove,
+            yes,
+            json,
+        } => orphans(&housekeeper, source.as_deref(), remove.then_some(yes), json, &mut out),
         Command::Caches {
             caches: named,
             all,
@@ -1323,6 +1350,113 @@ fn leftovers(
             code = exit;
         }
         entries.push(recorded.entry);
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &entries)?;
+        writeln!(out)?;
+    }
+    Ok(code)
+}
+
+/// The packages nothing needs any more: listed, or with `remove` (whether to skip asking) removed. Exit codes as
+/// `orphans` documents.
+fn orphans(
+    housekeeper: &Housekeeper,
+    source: Option<&str>,
+    remove: Option<bool>,
+    json: bool,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let scan = housekeeper.scan(&Selection::All);
+    let mut found = housekeeper.orphans(&scan);
+    if let Some(source) = source {
+        found.sets.retain(|set| set.source.as_str() == source);
+        if found.sets.is_empty() {
+            eprintln!("housekeeper: source `{source}` lists no orphans.");
+            return Ok(ExitCode::from(2));
+        }
+    }
+    let Some(yes) = remove else {
+        if json {
+            serde_json::to_writer_pretty(&mut *out, &found)?;
+            writeln!(out)?;
+        } else {
+            orphans::render(&found, out, &mut io::stderr().lock())?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let not_done = ExitCode::from(3);
+    if found.sets.is_empty() {
+        eprintln!("housekeeper: no package manager lists a package nothing needs any more. Nothing was changed.");
+        return Ok(not_done);
+    }
+    if !json {
+        orphans::render(&found, out, &mut io::sink())?;
+    }
+    let blocked: Vec<&str> = found
+        .sets
+        .iter()
+        .filter(|set| !set.plan.blockers.is_empty() || set.plan.steps.is_empty())
+        .map(|set| set.label.as_str())
+        .collect();
+    if !blocked.is_empty() {
+        eprintln!(
+            "housekeeper: the plan for {} is blocked, so it is not carried out.",
+            blocked.join(", ")
+        );
+    }
+    let sets: Vec<&housekeeper_core::OrphanSet> = found
+        .sets
+        .iter()
+        .filter(|set| set.plan.blockers.is_empty() && !set.plan.steps.is_empty())
+        .collect();
+    if sets.is_empty() {
+        eprintln!("Nothing was changed.");
+        return Ok(not_done);
+    }
+    let packages: usize = sets.iter().map(|set| set.packages.len()).sum();
+    let question = format!("Remove {}?", count(packages, "package"));
+    if !yes && !confirm("remove them", &question)? {
+        return Ok(not_done);
+    }
+    let mut entries = Vec::new();
+    let mut code = ExitCode::SUCCESS;
+    let mut worst = 0;
+    for set in sets {
+        let (rank, exit, entry) = match housekeeper.orphans_still_as_reviewed(set) {
+            Err(reason) => {
+                eprintln!(
+                    "housekeeper: {} changed since it was shown: {reason}. Nothing was removed.",
+                    set.label
+                );
+                (1, not_done, None)
+            }
+            Ok(()) => {
+                let recorded = housekeeper.remove_orphans(
+                    set,
+                    &Cancel::default(),
+                    &progress(format!("Removing the orphans of {}", set.label)),
+                );
+                if !json {
+                    show::render_outcome(&recorded.entry, out)?;
+                }
+                if let Some(error) = &recorded.history_error {
+                    eprintln!("warning: the history could not be written: {error}");
+                }
+                let (rank, exit) = match recorded.entry.outcome {
+                    ChangeOutcome::Done => (0, ExitCode::SUCCESS),
+                    ChangeOutcome::NotDone => (1, not_done),
+                    ChangeOutcome::Failed => (2, ExitCode::from(4)),
+                };
+                (rank, exit, Some(recorded.entry))
+            }
+        };
+        if rank > worst {
+            worst = rank;
+            code = exit;
+        }
+        entries.extend(entry);
     }
     if json {
         serde_json::to_writer_pretty(&mut *out, &entries)?;

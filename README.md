@@ -116,6 +116,8 @@ housekeeper leftovers                          # folders that apps no longer ins
 housekeeper leftovers --remove                 # move the caches nothing else uses to the Trash, after asking
 housekeeper caches                             # package managers' caches and caches nothing installed uses; changes nothing
 housekeeper caches --clean                     # empty the ticked ones (the system's tool's as root, the rest to the Trash)
+housekeeper orphans                            # packages nothing needs any more, as each package manager says; changes nothing
+housekeeper orphans --remove                   # remove them, after showing what it will run and asking
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
@@ -471,6 +473,31 @@ folder moved, 2 no such app is listed, 3 nothing was changed, 4 a step failed.
   data are never moved unless you choose them.
 - **Only apps a scan saw installed are named.** One removed before Housekeeper ever scanned is not.
 - **Housekeeper's own folders** are never listed, whatever is installed.
+
+### Orphaned dependencies
+`housekeeper orphans` lists the packages that were installed to satisfy another package and that nothing needs any more,
+as each package manager itself says: apt's `autoremove`, dnf's `repoquery --unneeded`, pacman's unrequired
+dependencies, Flatpak's unused runtimes and Homebrew's `autoremove`. Each source's are one removal plan, with the
+tool's own simulation of removing exactly those packages where it can give one without root (apt, pacman, and for dnf
+the RPM database), and the commands it would run.
+
+```text
+$ housekeeper orphans
+dpkg: 2 packages nothing needs any more, 2.5 MB (`apt-get --simulate autoremove`)
+  libold1  1.0  2.0 MB
+  oldtool  2.0  500 kB
+  kept: linux-image-6.8.0-45-generic (the running kernel)
+  would: as root, by Housekeeper's helper: apt-get remove --yes libold1 oldtool
+```
+
+A protected package (the running kernel, a package the system needs) is never in a plan: it is listed as kept. A plan
+is blocked, and not carried out, when the tool's simulation would also remove a package it did not list or refuses.
+`housekeeper orphans --remove` shows the plan, asks (`--yes` does not), plans again just before and refuses if the list
+or the plan changed since it was shown, then removes through the root helper (or as you, for Flatpak and Homebrew); one
+`orphans` entry goes to `housekeeper history`. Naming a source (`orphans flatpak --remove`) limits it to that one. To
+keep a package, mark it as installed on purpose with its package manager first (`apt-mark manual`); the package
+manager then stops listing it. Exit codes as for `leftovers`. dnf's, pacman's, Flatpak's and Homebrew's answers are
+read from their documented output and were tested against samples of it, not on those systems.
 
 ### Caches
 `housekeeper caches` lists what package managers and programs keep downloaded and make again, measured, biggest first:
@@ -930,7 +957,7 @@ shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), c
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
 fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
 Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`)
-and caches (`housekeeper caches`). Next: cleanup, a tracked terminal for install scripts, and
+caches (`housekeeper caches`) and orphaned dependencies (`housekeeper orphans`). Next: cleanup, a tracked terminal for install scripts, and
 then discovery.
 
 ## Documentation

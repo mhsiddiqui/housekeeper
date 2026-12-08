@@ -280,6 +280,10 @@ impl Source for RpmSource {
         self.tool.as_deref().and_then(PackageTool::remover)
     }
 
+    fn orphan_finder(&self) -> Option<&dyn housekeeper_core::OrphanFinder> {
+        self.tool.as_deref().and_then(PackageTool::orphan_finder)
+    }
+
     fn file_installer(&self) -> Option<&dyn FileInstaller> {
         self.tool.as_deref().and_then(PackageTool::file_installer)
     }

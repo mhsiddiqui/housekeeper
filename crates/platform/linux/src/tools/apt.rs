@@ -9,7 +9,7 @@ use housekeeper_core::{
     UpdateSimulation, Updater, UpgradeTo, VersionChange,
 };
 
-use super::{check_dir, command_for, install_command_for, installation, removal, use_copy};
+use super::{check_dir, command_for, install_command_for, installation, removal, removal_of_all, use_copy};
 use crate::formats::path_arg;
 use crate::lock::{self, LockFile};
 use crate::provider::{LinuxTool, PackageTool, Serves, register_package_tool};
@@ -30,6 +30,10 @@ register_package_tool!(Apt);
 
 impl PackageTool for Apt {
     fn package_cache(&self) -> Option<&dyn housekeeper_core::PackageCache> {
+        Some(self)
+    }
+
+    fn orphan_finder(&self) -> Option<&dyn housekeeper_core::OrphanFinder> {
         Some(self)
     }
 
@@ -512,6 +516,58 @@ impl Simulator for Apt {
     }
 }
 
+/// apt says which packages nothing needs any more (`apt-get --simulate autoremove`, no root needed); they are removed by
+/// name with `apt-get remove`, as one package is, so the root helper builds the command and apt's own simulation of
+/// exactly that removal is shown.
+impl housekeeper_core::OrphanFinder for Apt {
+    fn orphans(&self, host: &Host, _: &[Package]) -> Result<housekeeper_core::OrphansFound, SourceError> {
+        let output = host.run_ok(&Cmd::new("apt-get").args(["--simulate", "autoremove"]))?;
+        Ok(housekeeper_core::OrphansFound {
+            by: "`apt-get --simulate autoremove`".to_string(),
+            ids: resolve(host, &removed(&output), "")?,
+        })
+    }
+
+    fn plan(&self, host: &Host, packages: &[Package]) -> Result<RemovalPlan, SourceError> {
+        let mut plan = removal_of_all(self, packages);
+        let cmd = Cmd::new("apt-get")
+            .args(["--simulate", "remove"])
+            .args(packages.iter().map(|package| package.id.as_str()));
+        let output = host.run(&cmd)?;
+        let by = "`apt-get --simulate remove`".to_string();
+        if output.code == Some(100) {
+            let refused = errors(&output.stderr);
+            if !refused.is_empty() {
+                plan.simulation = Some(Simulation {
+                    by,
+                    removes: Vec::new(),
+                    refused,
+                });
+                return Ok(plan);
+            }
+        }
+        if output.code != Some(0) {
+            return Err(SourceError::CommandFailed {
+                command: cmd.to_string(),
+                code: output.code,
+                stderr: output.stderr.trim().to_string(),
+            });
+        }
+        let mut removes: Vec<String> = packages.iter().map(|package| package.id.clone()).collect();
+        for id in resolve(host, &removed(&output.stdout), "")? {
+            if !removes.contains(&id) {
+                removes.push(id);
+            }
+        }
+        plan.simulation = Some(Simulation {
+            by,
+            removes,
+            refused: Vec::new(),
+        });
+        Ok(plan)
+    }
+}
+
 /// `apt-get install` with the file's path, which installs what it depends on from the repositories too.
 impl PackageInstall for Apt {
     fn formats(&self) -> &'static [&'static str] {
@@ -673,7 +729,7 @@ fn installed(stdout: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
-    use housekeeper_core::{Output, Scope, SourceId};
+    use housekeeper_core::{Action, OrphanFinder, Output, Scope, SourceId};
 
     use crate::files::set_mtime;
 
@@ -933,6 +989,35 @@ mod tests {
             ["libgcc-s1:amd64", "passwd", "libstdc++6:i386", "libsemanage2:amd64"]
         );
         assert!(simulation.refused.is_empty());
+    }
+
+    #[test]
+    fn what_apt_would_autoremove_is_the_orphans_and_removing_them_is_simulated_as_one_removal() {
+        let autoremove = "NOTE: This is only a simulation!\nRemv libold1 [1.0]\nRemv oldtool [2.0]\n";
+        let removal = "Remv oldtool [2.0]\nRemv libold1 [1.0]\n";
+        let listing = "libold1\tamd64\noldtool\tamd64\n";
+        let runner = FakeRunner::new()
+            .respond("apt-get --simulate autoremove", autoremove)
+            .respond(
+                "dpkg-query --show --showformat=${binary:Package}\\t${Architecture}\\n libold1 oldtool",
+                listing,
+            )
+            .respond(
+                "dpkg-query --show --showformat=${binary:Package}\\t${Architecture}\\n oldtool libold1",
+                listing,
+            )
+            .respond("apt-get --simulate remove libold1 oldtool", removal);
+        let host = Fixture::new().host(runner);
+
+        let found = OrphanFinder::orphans(&Apt, &host, &[]).unwrap();
+        assert_eq!(found.ids, ["libold1", "oldtool"]);
+        let plan = OrphanFinder::plan(&Apt, &host, &[dpkg("libold1", "libold1"), dpkg("oldtool", "oldtool")]).unwrap();
+        let [step] = &plan.steps[..] else {
+            panic!("one step: {plan:?}")
+        };
+        assert!(matches!(&step.action, Action::RemovePackages { packages, argv, .. }
+            if packages == &["libold1", "oldtool"] && argv.join(" ") == "apt-get remove --yes libold1 oldtool"));
+        assert_eq!(plan.simulation.unwrap().removes, ["libold1", "oldtool"]);
     }
 
     #[test]

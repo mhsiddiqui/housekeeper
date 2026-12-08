@@ -109,6 +109,20 @@ pub(crate) fn removal(tool: &dyn PackageRemoval, package: &str) -> RemovalPlan {
     )
 }
 
+/// Removing `packages` together with `tool`'s command: one step for the root helper for each batch it takes at most
+/// (`MAX_PACKAGES`), which builds the same command itself.
+pub(crate) fn removal_of_all(tool: &dyn PackageRemoval, packages: &[Package]) -> RemovalPlan {
+    let steps = packages
+        .chunks(housekeeper_core::helper::MAX_PACKAGES)
+        .map(|batch| {
+            let ids: Vec<String> = batch.iter().map(|package| package.id.clone()).collect();
+            let argv = tool.command(&ids);
+            Step::remove_packages(tool.tool(), ids, argv)
+        })
+        .collect();
+    RemovalPlan::new(Tier::PackageManager, steps)
+}
+
 /// `command` followed by `packages`.
 pub(crate) fn command_for(command: &[&str], packages: &[String]) -> Vec<String> {
     command

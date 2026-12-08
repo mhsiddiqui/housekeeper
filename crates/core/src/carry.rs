@@ -178,6 +178,30 @@ impl Housekeeper {
         self.carry(entry, job, None, cancel, events)
     }
 
+    /// Carries out `plan`, a reviewed removal of several packages at once (orphans, D70), and records it as `entry`.
+    /// `source` is the backend when no step names a package tool.
+    pub(crate) fn carry_plan(
+        &self,
+        entry: HistoryEntry,
+        plan: &RemovalPlan,
+        source: &str,
+        refusal: Option<String>,
+        cancel: &Cancel,
+        events: &(dyn Fn(Event) + Sync),
+    ) -> Recorded {
+        let job = ChangeJob {
+            housekeeper: self,
+            backend: backend(&plan.steps).unwrap_or(source).to_string(),
+            steps: &plan.steps,
+            sha256: None,
+            reviewed: None,
+            leftovers: &[],
+            lines: &[],
+            recheck: Recheck::Nothing,
+        };
+        self.carry(entry, job, refusal, cancel, events)
+    }
+
     /// Carries out one cleaning of caches (D69): `steps` for the root helper, then `leftovers`, folders that go to the
     /// Trash after being checked as caches again, and records it as `entry`.
     pub(crate) fn carry_caches(

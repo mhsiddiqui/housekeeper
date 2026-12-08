@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- `housekeeper orphans` lists the packages nothing needs any more, as each package manager says (apt, dnf, pacman,
+  Flatpak's unused runtimes, Homebrew), as one reviewed removal plan per source with the tool's simulation; a protected
+  package is kept out. `--remove` removes them after asking, planning again just before; it is recorded in
+  `housekeeper history` as `orphans`.
 - `housekeeper caches` lists what package managers and programs keep downloaded: apt's, dnf's, zypper's and pacman's
   caches, npm's, pip's, pipx's, uv's, cargo's, Homebrew's and Flatpak's, and folders in `~/.cache` that no installed
   app is named after (ticked when nothing in them was written for 90 days), each with its size. `--clean` empties the

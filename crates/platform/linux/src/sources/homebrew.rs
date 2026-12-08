@@ -8,9 +8,9 @@ use std::time::UNIX_EPOCH;
 
 use housekeeper_core::SourceCache;
 use housekeeper_core::{
-    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, HoldPlan, Holds, Host, InstallReason, Package,
-    PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId, SourceInfo, SourceKind, Step,
-    Tier, Update, UpdatePlan, Updater,
+    Actor, Availability, CHECK_TIMEOUT, Checked, Cmd, FileType, HoldPlan, Holds, Host, InstallReason, OrphanFinder,
+    OrphansFound, Package, PackageKind, RemovalPlan, Remover, ScanContext, Scope, Source, SourceError, SourceId,
+    SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, Updater,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -88,6 +88,10 @@ impl Source for HomebrewSource {
         Ok(packages)
     }
 
+    fn orphan_finder(&self) -> Option<&dyn OrphanFinder> {
+        Some(self)
+    }
+
     fn remover(&self) -> Option<&dyn Remover> {
         Some(self)
     }
@@ -95,6 +99,83 @@ impl Source for HomebrewSource {
     fn updater(&self) -> Option<&dyn Updater> {
         Some(self)
     }
+}
+
+/// What `brew autoremove` would remove, by each prefix's own `brew`, as the user: formulae installed only as
+/// dependencies that nothing installed needs now (`--dry-run` lists them and changes nothing). They are removed by name
+/// with `brew uninstall`, so exactly what was reviewed goes.
+impl OrphanFinder for HomebrewSource {
+    fn orphans(&self, host: &Host, installed: &[Package]) -> Result<OrphansFound, SourceError> {
+        let mut prefixes: Vec<&Path> = installed
+            .iter()
+            .filter_map(prefix_of)
+            .filter(|(_, cask)| !cask)
+            .map(|(prefix, _)| prefix)
+            .collect();
+        prefixes.sort();
+        prefixes.dedup();
+        let mut ids = Vec::new();
+        for prefix in prefixes {
+            let cmd = Cmd::new(prefix.join("bin/brew").display().to_string())
+                .args(["autoremove", "--dry-run"])
+                .timeout(CHECK_TIMEOUT);
+            let listing = host.run_ok(&cmd)?;
+            for name in autoremoved(&listing) {
+                let found = installed.iter().find(|package| {
+                    package.name == name && prefix_of(package).is_some_and(|(own, cask)| own == prefix && !cask)
+                });
+                if let Some(package) = found {
+                    if !ids.contains(&package.id) {
+                        ids.push(package.id.clone());
+                    }
+                }
+            }
+        }
+        Ok(OrphansFound {
+            by: "`brew autoremove --dry-run`".to_string(),
+            ids,
+        })
+    }
+
+    fn plan(&self, _: &Host, packages: &[Package]) -> Result<RemovalPlan, SourceError> {
+        let mut prefixes: Vec<&Path> = packages
+            .iter()
+            .filter_map(prefix_of)
+            .map(|(prefix, _)| prefix)
+            .collect();
+        prefixes.sort();
+        prefixes.dedup();
+        let steps = prefixes
+            .into_iter()
+            .map(|prefix| {
+                let mut argv = vec![prefix.join("bin/brew").display().to_string(), "uninstall".to_string()];
+                argv.push("--formula".to_string());
+                argv.extend(
+                    packages
+                        .iter()
+                        .filter(|package| prefix_of(package).is_some_and(|(own, _)| own == prefix))
+                        .map(|package| package.name.clone()),
+                );
+                Step::run(Actor::User, argv)
+            })
+            .collect();
+        Ok(RemovalPlan::new(Tier::PackageManager, steps))
+    }
+}
+
+/// The formulae `brew autoremove --dry-run` names: the lines after `==> Would autoremove N unneeded formulae:`. When
+/// there are none it prints nothing, or a header with no lines.
+fn autoremoved(listing: &str) -> Vec<&str> {
+    let mut lines = listing.lines();
+    let mut names = Vec::new();
+    if lines.any(|line| line.starts_with("==> Would autoremove")) {
+        names.extend(
+            lines
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && !line.starts_with("==>")),
+        );
+    }
+    names
 }
 
 impl Remover for HomebrewSource {
@@ -433,6 +514,14 @@ fn casks(
 mod tests {
     use super::*;
     use housekeeper_core::testing::{FakeRunner, Fixture, HOME};
+
+    #[test]
+    fn the_formulae_brew_would_autoremove_are_the_lines_after_its_header() {
+        let listing = "==> Would autoremove 2 unneeded formulae:\nlibyaml\nopenssl@1.1\n";
+        assert_eq!(autoremoved(listing), ["libyaml", "openssl@1.1"]);
+        assert!(autoremoved("").is_empty());
+        assert!(autoremoved("==> Would autoremove 0 unneeded formulae:\n").is_empty());
+    }
 
     const PREFIX: &str = "/home/linuxbrew/.linuxbrew";
     const ELF: &[u8] = b"\x7fELF";

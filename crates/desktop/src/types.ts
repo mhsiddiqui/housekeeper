@@ -330,7 +330,8 @@ export type Change =
   | "environment"
   | "undo"
   | "leftovers"
-  | "caches";
+  | "caches"
+  | "orphans";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {
