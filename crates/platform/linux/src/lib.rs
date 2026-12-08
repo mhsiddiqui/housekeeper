@@ -14,7 +14,9 @@ mod files;
 mod formats;
 mod icons;
 mod kernel;
+mod keyfile;
 mod lock;
+mod mimeapps;
 mod owner;
 pub mod provider;
 mod published;
@@ -23,6 +25,7 @@ mod recipe;
 mod rpmdb;
 pub mod sources;
 mod squashfs;
+mod startup;
 mod tools;
 mod xdg;
 mod xml;
@@ -203,6 +206,16 @@ impl Platform for LinuxPlatform {
     /// container images podman, buildah and skopeo share.
     fn shared_state_folders(&self) -> &'static [&'static str] {
         SHARED_STATE_FOLDERS
+    }
+
+    /// The XDG autostart entries and the user's enabled systemd units (D71).
+    fn startup_entries(&self, host: &Host) -> Vec<housekeeper_core::RawStartup> {
+        startup::entries(host)
+    }
+
+    /// `mimeapps.list` and `mimeinfo.cache` as the MIME applications specification reads them (D71).
+    fn default_apps(&self, host: &Host) -> Vec<housekeeper_core::RawDefault> {
+        mimeapps::defaults(host)
     }
 
     /// bash's, zsh's and fish's when installed, a login `sh`'s, and the graphical session's: pam_env's
