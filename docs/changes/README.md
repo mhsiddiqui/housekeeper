@@ -118,3 +118,4 @@ links back.
 | [0102](0102-desktop-ui-fixes.md) | Fix the layout, count and wording problems found walking the desktop app | none | #92 |
 | [0103](0103-release-0.6.1.md) | Prepare release 0.6.1 (the desktop fixes of 0102) | none | #93 |
 | [0104](0104-release-0.6.1-published.md) | Release 0.6.1 published and checked; the AUR checksum filled in | none | #94 |
+| [0105](0105-plan-phase-10-first.md) | Do Phase 10 (Housekeeping) before Phase 9 (Discover), and break Phase 10 into chunks | 10 | #95 |
