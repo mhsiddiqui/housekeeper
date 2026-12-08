@@ -32,6 +32,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "change_environment",
         "plan_undo",
         "undo",
+        "storage",
+        "last_sign",
+        "leftovers_found",
+        "clean_leftovers",
+        "caches_found",
+        "clean_caches",
+        "orphans_found",
+        "remove_orphans",
+        "startup",
+        "defaults",
+        "plan_startup",
+        "change_startup",
+        "plan_default",
+        "change_default",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))?;
     Ok(())

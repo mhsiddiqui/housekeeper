@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+- Desktop app: the Storage, Cleanup and Startup & defaults views (and the "Last sign of use" row of an item's details)
+  failed with "Command storage not allowed by ACL" in 0.7.0: the window's capability did not list their commands.
+
 ## 0.7.0 (2026-12-08)
 
 Housekeeping: where the disk goes, what is left behind or no longer needed, what starts at login and which app opens

@@ -1190,3 +1190,37 @@ fn main() -> Result<(), tauri::Error> {
         ])
         .run(tauri::generate_context!())
 }
+
+#[cfg(test)]
+mod tests {
+    /// The window may call a command only when `build.rs` declares it and the capability allows it; one missing from
+    /// either fails in the running app ("Command … not allowed by ACL"), which no other test sees.
+    #[test]
+    fn every_command_the_window_can_call_is_allowed_by_its_capability() {
+        let source = include_str!("main.rs");
+        let handler = source
+            .split("generate_handler![")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+            .expect("the handler list");
+        let commands: Vec<&str> = handler
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect();
+        assert!(commands.len() > 40, "the list was read: {commands:?}");
+        let manifest = include_str!("../build.rs");
+        let capability = include_str!("../capabilities/default.json");
+        for command in commands {
+            assert!(
+                manifest.contains(&format!("\"{command}\"")),
+                "{command} is not in build.rs"
+            );
+            let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+            assert!(
+                capability.contains(&permission),
+                "{command} is not allowed in capabilities/default.json"
+            );
+        }
+    }
+}
