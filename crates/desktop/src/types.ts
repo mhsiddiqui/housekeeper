@@ -693,6 +693,21 @@ export interface UndoChangeReview {
 
 // ---------- housekeeping: storage, cleanup, startup and defaults (D67–D72) ----------
 
+/** Where a sign that an app was used came from. */
+export type SignFrom = "folders" | "documents";
+
+/** The latest sign that an app was used (D74): not proof that it is, and no sign is not proof that it is not. */
+export interface LastSign {
+  /** Seconds since the Unix epoch. */
+  at: number;
+  from: SignFrom;
+}
+
+/** What a sign of use says, for people. */
+export function signText(from: SignFrom): string {
+  return from === "folders" ? "something in its own folders was written then" : "it last opened a document then";
+}
+
 /** A folder of an item that takes disk, as the storage view lists it. */
 export interface StorageFolder {
   path: string;
@@ -700,6 +715,8 @@ export interface StorageFolder {
   bytes: number;
   /** False when only part of it was counted: `bytes` is a lower bound. */
   complete: boolean;
+  /** When anything in it was last written (seconds since the Unix epoch); only when it was looked at to the end. */
+  last_written?: number;
   /** Other items that use the same folder (it is counted once in the totals). */
   shared_with?: string[];
 }
@@ -711,6 +728,8 @@ export interface StorageItem {
   name: string;
   /** `null` when the source reports no size. */
   installed_bytes: number | null;
+  /** The latest sign that it was used; absent when there is none, which does not mean it is unused (D74). */
+  last_sign?: LastSign;
   folders: StorageFolder[];
   total_bytes: number;
 }

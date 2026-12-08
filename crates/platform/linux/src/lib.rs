@@ -21,6 +21,7 @@ mod owner;
 pub mod provider;
 mod published;
 mod python;
+mod recent;
 mod recipe;
 mod rpmdb;
 pub mod sources;
@@ -206,6 +207,11 @@ impl Platform for LinuxPlatform {
     /// container images podman, buildah and skopeo share.
     fn shared_state_folders(&self) -> &'static [&'static str] {
         SHARED_STATE_FOLDERS
+    }
+
+    /// The apps in `recently-used.xbel` that opened a document (D74).
+    fn recent_apps(&self, host: &Host) -> Vec<housekeeper_core::RecentApp> {
+        recent::apps(host)
     }
 
     /// The XDG autostart entries and the user's enabled systemd units (D71).

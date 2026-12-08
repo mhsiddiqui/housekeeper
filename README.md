@@ -593,9 +593,9 @@ Installed items take 26.4 GB in their own files and 5.2 GB in the folders named 
 SOURCE           ITEMS  INSTALLED  FOLDERS   TOTAL
 Debian packages  2136   14.2 GB    3.2 GB    17.3 GB
 …
-ITEM                INSTALLED  FOLDERS  TOTAL   ID
-Visual Studio Code  1.1 GB     2.0 GB   3.1 GB  dpkg:code
-kf6-core24          1.7 GB     -        1.7 GB  snap:kf6-core24
+ITEM                INSTALLED  FOLDERS  TOTAL   LAST SIGN OF USE          ID
+Visual Studio Code  1.1 GB     2.0 GB   3.1 GB  2026-12-07 (its folders)  dpkg:code
+kf6-core24          1.7 GB     -        1.7 GB  -                         snap:kf6-core24
 
 Visual Studio Code (dpkg:code)
   ~/.config/Code  settings, 2.0 GB
@@ -607,6 +607,11 @@ Visual Studio Code (dpkg:code)
 - **A folder two items name** (the same app from a `.deb` and a snap) is in the total of each, and once in the totals
   and in the first item's source.
 - **A very large folder** is counted up to 500,000 files and then reported as "at least" its size.
+- **Last sign of use** is the latest write in an item's own folders (not a folder two items share, and only one counted
+  to the end), or the last time the item opened a document, from `~/.local/share/recently-used.xbel`, whichever is
+  later; `housekeeper show` has the same line, and the desktop app shows it in Storage and in an item's details. Linux
+  keeps no "last launched", so it is a sign and nothing more: `-` means there is no sign, not that the item is
+  unused, and Housekeeper never offers to remove anything because of it.
 - **It changes nothing.** A measurement takes a few seconds, and is kept for `--last`; `--json` prints it whole.
 
 ### What Housekeeper keeps
@@ -1008,9 +1013,10 @@ the command line and the desktop app; and every variable, PATH change and alias 
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
 fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
-Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`)
-caches (`housekeeper caches`) and orphaned dependencies (`housekeeper orphans`). Next: cleanup, a tracked terminal for install scripts, and
-then discovery.
+Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`),
+caches (`housekeeper caches`), orphaned dependencies (`housekeeper orphans`), what starts at login and which app opens
+what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: a tracked
+terminal for install scripts, then backup, and then discovery.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

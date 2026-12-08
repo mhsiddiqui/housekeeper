@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { errorMessage, storage } from "./api";
-import { formatSize, relativeTime, sourceColour } from "./library";
+import { formatDate, formatSize, relativeTime, sourceColour } from "./library";
 import { useTilde } from "./home";
 import { Breakable, Busy, ListCallout, SourceDot } from "./parts";
 import {
@@ -16,7 +16,7 @@ import {
   TOP_ITEMS,
   unmeasuredText,
 } from "./storage";
-import type { SourceInfo, Storage as StorageResult, StorageItem } from "./types";
+import { signText, type SourceInfo, type Storage as StorageResult, type StorageItem } from "./types";
 import "./storage.css";
 
 interface Props {
@@ -245,6 +245,9 @@ export function Storage({ sourceOf, onOpenItem }: Props) {
                     <th scope="col" className="st-num">
                       Total
                     </th>
+                    <th scope="col" title="The latest write in its own folders, or the last time it opened a document. No sign does not mean it is unused.">
+                      Last sign of use
+                    </th>
                     <th scope="col">
                       <span className="sr-only">Actions</span>
                     </th>
@@ -348,6 +351,15 @@ function ItemRows({
         <td className="st-num">
           <b>{itemTotalText(item)}</b>
         </td>
+        <td>
+          {item.last_sign ? (
+            <span title={signText(item.last_sign.from)}>{formatDate(item.last_sign.at)}</span>
+          ) : (
+            <span className="dim" title="No sign of use: that does not mean it is unused">
+              —
+            </span>
+          )}
+        </td>
         <td className="st-act">
           <button
             type="button"
@@ -363,7 +375,7 @@ function ItemRows({
       </tr>
       {hasFolders && expanded && (
         <tr className="st-folders" id={panel}>
-          <td colSpan={6}>
+          <td colSpan={7}>
             <ul className="st-folder-list" aria-label={`Folders of ${item.name}`}>
               {item.folders.map((folder) => {
                 const shared = sharedText(folder);

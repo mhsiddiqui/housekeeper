@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { lastSign } from "./api";
 import {
   describeShared,
   displayName,
@@ -10,7 +11,7 @@ import {
   REASON_LABELS,
 } from "./library";
 import { CodeSpans, SmallIcon, SourceBadge, Tile } from "./parts";
-import type { AppGroup, Launcher, Package, SourceInfo } from "./types";
+import { signText, type AppGroup, type LastSign, type Launcher, type Package, type SourceInfo } from "./types";
 
 interface Props {
   /** The package to show; kept while closing so the drawer slides out with it. */
@@ -141,7 +142,27 @@ function IconButtons({ pkg, onIcon }: { pkg: Package; onIcon: (launcher: Launche
   );
 }
 
+/** The latest sign that the item `key` was used; `null` until it is read, and when there is none (D74). */
+function useLastSign(key: string): LastSign | null {
+  const [read, setRead] = useState<{ key: string; sign: LastSign | null } | null>(null);
+  useEffect(() => {
+    let current = true;
+    lastSign(key).then(
+      (sign) => {
+        if (current) setRead({ key, sign });
+      },
+      // A sign is a nicety: when it cannot be read the row is left out.
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [key]);
+  return read !== null && read.key === key ? read.sign : null;
+}
+
 function Details({ pkg, source }: { pkg: Package; source: SourceInfo }) {
+  const sign = useLastSign(packageKey(pkg));
   const rows: [string, ReactNode, boolean?][] = [
     [
       "Source",
@@ -183,6 +204,15 @@ function Details({ pkg, source }: { pkg: Package; source: SourceInfo }) {
     ["Size", pkg.size_bytes !== null ? formatSize(pkg.size_bytes) : null],
     ["Scope", pkg.scope === "user" ? "Current user only" : "System-wide"],
     ["Installed", pkg.installed_at !== null ? formatDate(pkg.installed_at) : null],
+    [
+      "Last sign of use",
+      sign ? (
+        <>
+          {formatDate(sign.at)}: {signText(sign.from)}{" "}
+          <span className="dim">(no sign would not mean it is unused)</span>
+        </>
+      ) : null,
+    ],
     ["Why installed", REASON_LABELS[pkg.reason]],
     ["Kind", KIND_LABELS[pkg.kind]],
     ["Sandboxed", pkg.sandboxed ? "Yes" : "No"],

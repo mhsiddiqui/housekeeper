@@ -11,6 +11,7 @@ use crate::inventory::{Housekeeper, Selection, SourceStatus};
 use crate::leftovers::{self, Leftovers};
 use crate::model::{Package, SourceInfo};
 use crate::remove::{self, Action, Actor, RemovalPlan, Step};
+use crate::usage::LastSign;
 
 /// What a query names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,10 @@ pub struct Details {
     pub removal: Option<RemovalPlan>,
     /// What it leaves behind outside its own files (D36).
     pub leftovers: Leftovers,
+    /// The latest sign that it was used (D74). Not worked out by [`show`](Housekeeper::show), which stays quick: a caller
+    /// that wants it asks [`last_sign_of`](Housekeeper::last_sign_of).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sign: Option<LastSign>,
     /// Sources that could not be read, and questions a source could not answer.
     pub warnings: Vec<String>,
 }
@@ -201,6 +206,7 @@ impl Housekeeper {
             needed_by,
             removal,
             leftovers,
+            last_sign: None,
             warnings,
         }))
     }

@@ -41,6 +41,7 @@ pub mod undo;
 pub mod update;
 pub mod update_plan;
 pub mod update_source;
+pub mod usage;
 pub mod web;
 pub mod who;
 
@@ -96,5 +97,6 @@ pub use update_plan::{
     InstallAfter, SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange,
 };
 pub use update_source::UpdateSource;
+pub use usage::{LastSign, RecentApp, SignFrom};
 pub use web::{Fetched, HttpsClient, WebClient, WebResponse};
 pub use who::{Evidence, Found, Owner, Who};

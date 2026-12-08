@@ -119,7 +119,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
 **10, 11, 12, then 9**: Discover reaches the network and needs a decision on how it should feel, so it comes last.
 
-## Phase 10: Housekeeping 🚧
+## Phase 10: Housekeeping ✅
 Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
 does: found first, reviewed, carried out through the operation queue, nothing deleted (leftovers and caches go to the
 Trash, D43; packages through their own tool, D41). Read-only chunks come first; each chunk that changes something
@@ -135,7 +135,7 @@ Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, an
 | 10.5 ✅ | Startup apps and default apps, read-only: what starts at login (XDG autostart entries of the user and the system, user systemd units) and which app opens each file type and link (`mimeapps.list`, the desktop's defaults), each with the item that owns it; `housekeeper startup` and `defaults` (D71, change 0110) |
 | 10.6 ✅ | Changing them: turn an autostart entry off or on (a copy of the user's `.desktop` file hiding it, never deleting the system's), set a default app; each change reviewed, backed up and undoable like the environment's (D63); `startup disable/enable`, `defaults set` (D72, change 0111) |
 | 10.7 ✅ | Desktop app: Storage, Cleanup (leftovers, caches and orphans, reviewed and carried out through Activity) and Startup and defaults views; undo from History (D73, change 0112) |
-| 10.8 ⬜ | Unused apps. **Needs a decision first** (a new D-number, taken with the owner before any code): Linux keeps no reliable "last launched" for an app, and a wrong answer would point at something someone uses. Candidates: only signals Housekeeper can read without watching the user (the desktop's recently-used list, a launcher's own history), shown as "not seen used since…" and never as a reason to remove. If no signal is good enough, the chunk is dropped and the plan says why |
+| 10.8 ✅ | Unused apps: decided with the owner (D74): signs Housekeeper can read without watching the user, "last sign of use" (the latest write in an item's own folders, or the last time it opened a document), shown in `housekeeper storage` and `show` and in the desktop app's Storage view and item details, and nothing when there is no sign; never a reason to remove (D74, change 0113) |
 
 ## Phase 11: Tracked terminal ⬜
 Integrated terminal that records what an install script changed (file snapshot diff) and writes a manifest, so the

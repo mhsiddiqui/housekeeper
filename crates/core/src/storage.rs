@@ -20,6 +20,7 @@ use crate::inventory::{Housekeeper, Scan};
 use crate::leftovers::{self, LeftoverKind};
 use crate::model::{Package, SourceId};
 use crate::source::SourceError;
+use crate::usage::{FolderWrite, LastSign, last_sign};
 
 /// Version of the JSON document produced from a [`Storage`]; also the version a stored one must have to be read.
 pub const STORAGE_SCHEMA: u32 = 1;
@@ -60,6 +61,10 @@ pub struct StorageItem {
     pub name: String,
     /// What its own files take, when its source knows (`None`: unknown, not zero).
     pub installed_bytes: Option<u64>,
+    /// The latest sign that it was used (D74): something in its own folders written, or a document it opened. `None`
+    /// when there is no sign, which says nothing about whether it is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_sign: Option<LastSign>,
     /// Its per-user folders, largest first.
     pub folders: Vec<StorageFolder>,
     /// `installed_bytes` and the folders together. A folder shared with another item counts here for each of them.
@@ -75,6 +80,9 @@ pub struct StorageFolder {
     pub bytes: u64,
     /// `bytes` counts every file in it; false when counting stopped at the budget, so the folder holds more.
     pub complete: bool,
+    /// When anything in it was last written, in seconds since the Unix epoch; only when it was looked at to the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_written: Option<i64>,
     /// Other items (`source:id`) whose names match the folder too: it may be theirs as well.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_with: Vec<String>,
@@ -134,11 +142,28 @@ impl Housekeeper {
             .collect();
         paths.sort();
         paths.dedup();
-        let sizes = measure(&self.host, &paths, budget);
+        let walked = measure_with(&paths, |path| leftovers::walk(&self.host, path, budget));
+        let sizes: HashMap<PathBuf, (u64, bool)> = walked
+            .iter()
+            .map(|(path, found)| (path.clone(), (found.bytes, found.complete)))
+            .collect();
+        let recent = self.recent_apps();
 
         let mut items: Vec<StorageItem> = Vec::new();
         let mut unmeasured = 0;
         for (package, folders) in &found {
+            let writes: Vec<FolderWrite> = folders
+                .iter()
+                .map(|folder| {
+                    let found = walked.get(&folder.path);
+                    FolderWrite {
+                        newest: found.and_then(|found| found.newest),
+                        complete: found.is_none_or(|found| found.complete),
+                        shared: !folder.also_used_by.is_empty(),
+                    }
+                })
+                .collect();
+            let last_sign = last_sign(package, &writes, &recent);
             let mut folders: Vec<StorageFolder> = folders
                 .iter()
                 .map(|folder| {
@@ -148,6 +173,10 @@ impl Housekeeper {
                         kind: folder.kind,
                         bytes,
                         complete,
+                        last_written: walked
+                            .get(&folder.path)
+                            .filter(|found| found.complete)
+                            .and_then(|found| found.newest),
                         shared_with: folder.also_used_by.clone(),
                     }
                 })
@@ -163,6 +192,7 @@ impl Housekeeper {
                 id: package.id.clone(),
                 name: package.display_name().to_string(),
                 installed_bytes: package.size_bytes,
+                last_sign,
                 folders,
                 total_bytes,
             });
@@ -448,5 +478,66 @@ mod tests {
         assert_eq!(hk.last_storage(), None);
         fixture.file(&path, "{\"schema\": 1, \"measured_at\": ");
         assert_eq!(hk.last_storage(), None);
+    }
+
+    #[test]
+    fn an_item_with_its_own_folders_shows_when_they_were_last_written_and_a_shared_folder_says_nothing() {
+        let fixture = Fixture::new();
+        fixture
+            .file(&home(".config/tool/settings"), "1")
+            .aged(&home(".config/tool/settings"), 10)
+            .aged(&home(".config/tool"), 10)
+            .file(&home(".cache/tool/blob"), "1")
+            .aged(&home(".cache/tool/blob"), 40)
+            .aged(&home(".cache/tool"), 40)
+            .file(&home(".config/twin/settings"), "1")
+            .aged(&home(".config/twin/settings"), 5)
+            .aged(&home(".config/twin"), 5);
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![
+                Stub {
+                    id: "dpkg",
+                    packages: vec![
+                        sized(package("dpkg", "tool", None, &[]), 10),
+                        sized(package("dpkg", "twin", None, &[]), 10),
+                    ],
+                    ..Stub::default()
+                },
+                Stub {
+                    id: "snap",
+                    packages: vec![sized(package("snap", "twin", None, &[]), 10)],
+                    ..Stub::default()
+                },
+            ],
+        );
+        let storage = hk.storage(&hk.scan(&Selection::All), STORAGE_BUDGET);
+
+        let item = |source: &str, id: &str| {
+            storage
+                .items
+                .iter()
+                .find(|item| item.source.as_str() == source && item.id == id)
+                .unwrap()
+        };
+        let sign = item("dpkg", "tool").last_sign.expect("a folder was written");
+        let days_ago = (unix_now() - sign.at) / 86_400;
+        assert_eq!(
+            (sign.from, days_ago),
+            (crate::usage::SignFrom::Folders, 10),
+            "the newer of its two folders"
+        );
+        assert_eq!(
+            item("dpkg", "twin").last_sign,
+            None,
+            "the folder may be the other twin's"
+        );
+        assert!(
+            item("dpkg", "tool")
+                .folders
+                .iter()
+                .all(|folder| folder.last_written.is_some())
+        );
     }
 }

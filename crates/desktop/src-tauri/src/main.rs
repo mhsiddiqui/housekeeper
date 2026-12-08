@@ -13,10 +13,10 @@ use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
     Actor, Availability, Caches, Clean, DefaultReview, Defaults, EnvChange, EnvReview, Environment, FilesFrom,
-    HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup,
-    Orphans, Package, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId, SourceInfo, Startup,
-    StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice, UpdateReview,
-    UpdaterInfo, Which,
+    HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, LastSign, Leftovers, Lookup, MEASURE_BUDGET,
+    NotesLookup, Orphans, Package, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId, SourceInfo,
+    Startup, StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice,
+    UpdateReview, UpdaterInfo, Which,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
@@ -576,6 +576,13 @@ async fn storage(backend: State<'_, Handle>, fresh: bool) -> Result<Option<Stora
         Ok(Some(housekeeper.storage(&scan, STORAGE_BUDGET)))
     })
     .await
+}
+
+/// The latest sign that the item `key` (`source:id`) was used (D74), or `None` when there is none.
+#[tauri::command]
+async fn last_sign(backend: State<'_, Handle>, key: String) -> Result<Option<LastSign>, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || Ok(backend.housekeeper()?.last_sign_of(&key))).await
 }
 
 /// What the Cleanup view lists, kept as a review so a change can name an item of it (D51).
@@ -1167,6 +1174,7 @@ fn main() -> Result<(), tauri::Error> {
             plan_undo,
             undo,
             storage,
+            last_sign,
             leftovers_found,
             clean_leftovers,
             caches_found,
