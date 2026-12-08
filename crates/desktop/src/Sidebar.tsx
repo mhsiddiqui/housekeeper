@@ -5,7 +5,18 @@ import { SourceDot } from "./parts";
 import type { Package, SourceInfo, SystemInfo } from "./types";
 
 /** The page's views; the Library is the one with the drawer. */
-export type View = "library" | "updates" | "environment" | "install" | "activity" | "history" | "settings" | "help";
+export type View =
+  | "library"
+  | "updates"
+  | "storage"
+  | "cleanup"
+  | "startup"
+  | "environment"
+  | "install"
+  | "activity"
+  | "history"
+  | "settings"
+  | "help";
 
 interface Props {
   system: SystemInfo | null;
@@ -84,6 +95,21 @@ export function Sidebar(props: Props) {
           <path d="M12 20V8" />
           <path d="M7 13l5-5 5 5" />
           <path d="M4 4h16" />
+        </NavItem>
+        <NavItem label="Storage" current={view === "storage"} onClick={() => onView("storage")}>
+          <ellipse cx="12" cy="6" rx="8" ry="3" />
+          <path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6" />
+          <path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+        </NavItem>
+        <NavItem label="Cleanup" current={view === "cleanup"} onClick={() => onView("cleanup")}>
+          <path d="M4 7h16" />
+          <path d="M9 7V4h6v3" />
+          <path d="M6 7l1 13h10l1-13" />
+          <path d="M10 11v6M14 11v6" />
+        </NavItem>
+        <NavItem label="Startup & defaults" current={view === "startup"} onClick={() => onView("startup")}>
+          <path d="M12 3v9" />
+          <path d="M7.5 6.5a7 7 0 1 0 9 0" />
         </NavItem>
         <NavItem label="Environment" current={view === "environment"} onClick={() => onView("environment")}>
           <path d="M8 4C6 4 5 5 5 7v2c0 1-1 2-2 2 1 0 2 1 2 2v2c0 2 1 3 3 3" />

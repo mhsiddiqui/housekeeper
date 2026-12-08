@@ -12,9 +12,10 @@ use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Actor, Availability, EnvChange, EnvReview, Environment, FilesFrom, HoldReview, Host, Housekeeper, IconChoice,
-    IconReview, Inspection, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, RemovalPlan, Scan, Selection,
-    Shared, SourceId, SourceInfo, Step, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice, UpdateReview,
+    Actor, Availability, Caches, Clean, DefaultReview, Defaults, EnvChange, EnvReview, Environment, FilesFrom,
+    HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup,
+    Orphans, Package, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId, SourceInfo, Startup,
+    StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice, UpdateReview,
     UpdaterInfo, Which,
 };
 use serde::{Deserialize, Serialize};
@@ -562,6 +563,311 @@ fn hold(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
     backend.changes.queue(Reviewed::Hold(review), Leftovers::default())
 }
 
+/// The last stored storage result, or a fresh measurement (`fresh`), which also stores it (D67).
+#[tauri::command]
+async fn storage(backend: State<'_, Handle>, fresh: bool) -> Result<Option<Storage>, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        if !fresh {
+            return Ok(housekeeper.last_storage());
+        }
+        let scan = housekeeper.scan(&Selection::All);
+        Ok(Some(housekeeper.storage(&scan, STORAGE_BUDGET)))
+    })
+    .await
+}
+
+/// What the Cleanup view lists, kept as a review so a change can name an item of it (D51).
+#[derive(Serialize)]
+struct LeftoversView {
+    review: u64,
+    removed: Removed,
+}
+
+/// The folders apps that are no longer installed left behind, measured (D68).
+#[tauri::command]
+async fn leftovers_found(backend: State<'_, Handle>) -> Result<LeftoversView, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let scan = housekeeper.scan(&Selection::All);
+        let mut removed = housekeeper.find_removed(&scan);
+        housekeeper.measure_removed(&mut removed, STORAGE_BUDGET);
+        let review = backend.reviews().keep(Reviewed::LeftoversListed(removed.clone()));
+        Ok(LeftoversView { review, removed })
+    })
+    .await
+}
+
+/// Queues moving the chosen folders (indexes into the `item`th app's `folders`) of the apps listed as `review` to the
+/// Trash. Each folder is checked again just before it goes.
+#[tauri::command]
+fn clean_leftovers(backend: State<'_, Handle>, review: u64, item: usize, folders: Vec<usize>) -> Result<Task, String> {
+    let (app, chosen) = {
+        let reviews = backend.reviews();
+        let Some(Reviewed::LeftoversListed(removed)) = reviews.peek(review) else {
+            return Err("that list is no longer at hand; list them again".into());
+        };
+        let app = removed
+            .items
+            .get(item)
+            .ok_or("there is no such app in the list")?
+            .clone();
+        let chosen = folders
+            .iter()
+            .map(|index| {
+                app.folders
+                    .get(*index)
+                    .cloned()
+                    .ok_or("there is no such folder in the list")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        (app, chosen)
+    };
+    if chosen.is_empty() {
+        return Err("no folder is chosen".into());
+    }
+    backend.changes.queue(
+        Reviewed::Leftovers(Box::new(app)),
+        Leftovers {
+            folders: chosen,
+            shell_lines: Vec::new(),
+        },
+    )
+}
+
+/// The caches, measured (D69), and why the system tool's cannot be cleaned here.
+#[derive(Serialize)]
+struct CachesView {
+    review: u64,
+    caches: Caches,
+    /// Why a cache the root helper cleans would fail here (the root helper cannot be reached).
+    root_helper: Option<String>,
+}
+
+/// Every package manager's cache and the folders in the cache folders that nothing installed is named after, measured.
+#[tauri::command]
+async fn caches_found(backend: State<'_, Handle>) -> Result<CachesView, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let scan = housekeeper.scan(&Selection::All);
+        let caches = housekeeper.caches(&scan, STORAGE_BUDGET);
+        let root_helper = caches
+            .entries
+            .iter()
+            .any(|cache| matches!(cache.clean, Clean::Tool { .. }))
+            .then(|| housekeeper.root_helper_problem())
+            .flatten();
+        let review = backend.reviews().keep(Reviewed::CachesListed(caches.clone()));
+        Ok(CachesView {
+            review,
+            caches,
+            root_helper,
+        })
+    })
+    .await
+}
+
+/// Queues cleaning the caches (indexes into the listing `review`): the system tool's own, each as one change, and
+/// the folders in the home folder together as one. Each folder is checked again just before it goes.
+#[tauri::command]
+fn clean_caches(backend: State<'_, Handle>, review: u64, caches: Vec<usize>) -> Result<Vec<Task>, String> {
+    let chosen = {
+        let reviews = backend.reviews();
+        let Some(Reviewed::CachesListed(listed)) = reviews.peek(review) else {
+            return Err("that list is no longer at hand; list them again".into());
+        };
+        caches
+            .iter()
+            .map(|index| {
+                listed
+                    .entries
+                    .get(*index)
+                    .cloned()
+                    .ok_or("there is no such cache in the list")
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    if chosen.is_empty() {
+        return Err("no cache is chosen".into());
+    }
+    let needs_root = chosen.iter().any(|cache| matches!(cache.clean, Clean::Tool { .. }));
+    if let Some(why) = needs_root
+        .then(|| backend.housekeeper().map(Housekeeper::root_helper_problem))
+        .transpose()?
+        .flatten()
+    {
+        return Err(format!("the system's cache cannot be cleaned here: {why}"));
+    }
+    let (tools, folders): (Vec<_>, Vec<_>) = chosen
+        .into_iter()
+        .partition(|cache| matches!(cache.clean, Clean::Tool { .. }));
+    let mut tasks = Vec::new();
+    for tool in tools {
+        tasks.push(
+            backend
+                .changes
+                .queue(Reviewed::Caches(vec![tool]), Leftovers::default())?,
+        );
+    }
+    if !folders.is_empty() {
+        tasks.push(backend.changes.queue(Reviewed::Caches(folders), Leftovers::default())?);
+    }
+    Ok(tasks)
+}
+
+/// What the Cleanup view lists as orphans.
+#[derive(Serialize)]
+struct OrphansView {
+    review: u64,
+    orphans: Orphans,
+    root_helper: Option<String>,
+}
+
+/// The packages nothing needs any more, as each package manager says (D70).
+#[tauri::command]
+async fn orphans_found(backend: State<'_, Handle>) -> Result<OrphansView, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let scan = housekeeper.scan(&Selection::All);
+        let orphans = housekeeper.orphans(&scan);
+        let steps: Vec<Step> = orphans
+            .sets
+            .iter()
+            .flat_map(|set| set.plan.steps.iter().cloned())
+            .collect();
+        let root_helper = helper_problem(housekeeper, &steps);
+        let review = backend.reviews().keep(Reviewed::OrphansListed(orphans.clone()));
+        Ok(OrphansView {
+            review,
+            orphans,
+            root_helper,
+        })
+    })
+    .await
+}
+
+/// Queues removing the orphans of `source` as listed in `review`; planned again just before it starts.
+#[tauri::command]
+fn remove_orphans(backend: State<'_, Handle>, review: u64, source: String) -> Result<Task, String> {
+    let set = {
+        let reviews = backend.reviews();
+        let Some(Reviewed::OrphansListed(listed)) = reviews.peek(review) else {
+            return Err("that list is no longer at hand; list them again".into());
+        };
+        listed
+            .sets
+            .iter()
+            .find(|set| set.source.as_str() == source)
+            .ok_or("that source lists no orphans")?
+            .clone()
+    };
+    if let Some(why) = set.plan.blockers.first() {
+        return Err(format!("{} cannot be removed: {why}", set.label));
+    }
+    if let Some(why) = helper_problem(backend.housekeeper()?, &set.plan.steps) {
+        return Err(why);
+    }
+    backend
+        .changes
+        .queue(Reviewed::Orphans(Box::new(set)), Leftovers::default())
+}
+
+/// What starts at login, and what owns each (D71).
+#[tauri::command]
+async fn startup(backend: State<'_, Handle>) -> Result<Startup, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        Ok(housekeeper.startup(&housekeeper.scan(&Selection::All)))
+    })
+    .await
+}
+
+/// Which app opens each kind of file and link (D71).
+#[tauri::command]
+async fn defaults(backend: State<'_, Handle>) -> Result<Defaults, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        Ok(housekeeper.defaults(&housekeeper.scan(&Selection::All)))
+    })
+    .await
+}
+
+/// Turning something that starts at login on or off, for the user to review; carried out by `change_startup`.
+#[derive(Serialize)]
+struct StartupChangeReview {
+    review: u64,
+    #[serde(flatten)]
+    plan: StartupReview,
+    refusal: Option<String>,
+}
+
+/// Plans turning the entry `id` (as `startup` lists it) on or off (D72), and keeps the plan for `change_startup`.
+#[tauri::command]
+async fn plan_startup(backend: State<'_, Handle>, id: String, enable: bool) -> Result<StartupChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let plan = backend.housekeeper()?.plan_startup(&id, enable)?;
+        let refusal = plan.refusal();
+        let review = backend.reviews().keep(Reviewed::Startup(Box::new(plan.clone())));
+        Ok(StartupChangeReview { review, plan, refusal })
+    })
+    .await
+}
+
+/// Queues the change to what starts at login reviewed as `review`.
+#[tauri::command]
+fn change_startup(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
+    let Some(Reviewed::Startup(review)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; plan it again".into());
+    };
+    if let Some(why) = review.refusal() {
+        return Err(format!("{} cannot be changed: {why}", review.entry.name));
+    }
+    backend.changes.queue(Reviewed::Startup(review), Leftovers::default())
+}
+
+/// Choosing the app that opens a type, for the user to review; carried out by `change_default`.
+#[derive(Serialize)]
+struct DefaultChangeReview {
+    review: u64,
+    #[serde(flatten)]
+    plan: DefaultReview,
+    refusal: Option<String>,
+}
+
+/// Plans making `app` (a desktop entry ID) the app that opens `mime` (D72), and keeps the plan for `change_default`.
+#[tauri::command]
+async fn plan_default(backend: State<'_, Handle>, mime: String, app: String) -> Result<DefaultChangeReview, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let scan = housekeeper.scan(&Selection::All);
+        let plan = housekeeper.plan_default(&scan, &mime, &app);
+        let refusal = plan.refusal();
+        let review = backend.reviews().keep(Reviewed::Defaults(Box::new(plan.clone())));
+        Ok(DefaultChangeReview { review, plan, refusal })
+    })
+    .await
+}
+
+/// Queues the choice of app reviewed as `review`.
+#[tauri::command]
+fn change_default(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
+    let Some(Reviewed::Defaults(review)) = backend.reviews().take(review) else {
+        return Err("that review is no longer at hand; plan it again".into());
+    };
+    if let Some(why) = review.refusal() {
+        return Err(format!("{} cannot be changed: {why}", review.mime));
+    }
+    backend.changes.queue(Reviewed::Defaults(review), Leftovers::default())
+}
+
 /// What the startup files set and the fixes suggested for it, for the Environment view.
 #[derive(Serialize)]
 struct EnvironmentView {
@@ -859,7 +1165,20 @@ fn main() -> Result<(), tauri::Error> {
             plan_fix,
             change_environment,
             plan_undo,
-            undo
+            undo,
+            storage,
+            leftovers_found,
+            clean_leftovers,
+            caches_found,
+            clean_caches,
+            orphans_found,
+            remove_orphans,
+            startup,
+            defaults,
+            plan_startup,
+            change_startup,
+            plan_default,
+            change_default
         ])
         .run(tauri::generate_context!())
 }

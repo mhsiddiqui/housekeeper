@@ -358,16 +358,19 @@ export function newestTasksFirst(tasks: Task[]): Task[] {
   return [...tasks].sort((a, b) => b.queued_at - a.queued_at || b.id - a.id);
 }
 
+/** The changes whose steps keep copies of the files they change, which an undo puts back (D63, D72). */
+const UNDOABLE: Change[] = ["environment", "startup", "defaults", "undo"];
+
 /** Whether a change of the history can be undone, or was undone already. */
 export type UndoState = "undoable" | "undone" | null;
 
 /**
- * For each entry (oldest first, as the history keeps them): a change to the environment or an undo whose steps kept
- * copies can be undone, unless a later undo that went through undid it already.
+ * For each entry (oldest first, as the history keeps them): a change to the environment, to what starts at login or to
+ * a default app, or an undo, whose steps kept copies can be undone, unless a later undo that went through undid it already.
  */
 export function undoStates(entries: HistoryEntry[]): UndoState[] {
   return entries.map((entry, index) => {
-    if (entry.change !== "environment" && entry.change !== "undo") return null;
+    if (!UNDOABLE.includes(entry.change)) return null;
     if (!entry.steps.some((record) => record.outcome.state === "done" && record.backup)) return null;
     const undone = entries
       .slice(index + 1)

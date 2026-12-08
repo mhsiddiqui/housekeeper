@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- The desktop app has Storage (where the disk goes), Cleanup (leftovers of apps that are gone, caches and orphaned
+  dependencies, each reviewed and queued through Activity) and Startup & defaults (what starts at login and which app
+  opens each kind of file, with changes reviewed the same way) views; History offers "Undo" for changes to startup
+  entries and default apps.
 - `housekeeper startup disable` and `enable` turn a desktop entry that starts at login off and on (a system entry gets
   your own hiding copy; the system's file is never touched), and `housekeeper defaults set TYPE APP` chooses the app
   that opens a type in your `~/.config/mimeapps.list`. Each is reviewed, copies the file first, goes into

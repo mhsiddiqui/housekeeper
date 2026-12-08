@@ -8,8 +8,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
 use housekeeper_core::{
-    Cancel, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview, Inspection, InstallAfter, Leftovers,
-    LockHolder, UndoReview, UpdateReview,
+    Cache, Caches, Cancel, Clean, DefaultReview, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview,
+    Inspection, InstallAfter, Leftovers, LockHolder, OrphanSet, Orphans, Removed, RemovedItem, StartupReview,
+    UndoReview, UpdateReview,
 };
 use serde::Serialize;
 
@@ -28,6 +29,22 @@ pub enum Reviewed {
     Environment(Box<EnvReview>),
     /// Putting back the files a change of the history changed (D63).
     Undo(Box<UndoReview>),
+    /// The folders an app that is no longer installed left, as found (D68); a task takes the ones the user ticked.
+    Leftovers(Box<RemovedItem>),
+    /// Caches to clean, all of one kind: the system tool's own, or folders in the home folder (D69).
+    Caches(Vec<Cache>),
+    /// One source's orphaned dependencies and the plan that removes them (D70).
+    Orphans(Box<OrphanSet>),
+    /// Turning something that starts at login on or off (D72).
+    Startup(Box<StartupReview>),
+    /// Choosing the app that opens a type (D72).
+    Defaults(Box<DefaultReview>),
+    /// What the leftovers view listed; not a change, kept so a change can name an item of it by number.
+    LeftoversListed(Removed),
+    /// What the caches view listed.
+    CachesListed(Caches),
+    /// What the orphans view listed.
+    OrphansListed(Orphans),
 }
 
 /// Reviews waiting to be carried out, by number.
@@ -46,6 +63,14 @@ impl Reviews {
         }
         self.held.push_back((self.last, reviewed));
         self.last
+    }
+
+    /// The review numbered `id`, which stays: a listing a change names an item of.
+    pub fn peek(&self, id: u64) -> Option<&Reviewed> {
+        self.held
+            .iter()
+            .find(|(held, _)| *held == id)
+            .map(|(_, reviewed)| reviewed)
     }
 
     /// The review numbered `id`, which is spent by taking it.
@@ -181,6 +206,50 @@ impl Changes {
                 undo.entry.title.clone(),
                 Vec::new(),
             ),
+            Reviewed::Leftovers(item) => (
+                Change::Leftovers,
+                item.key.clone(),
+                item.display_name().to_string(),
+                Vec::new(),
+            ),
+            Reviewed::Caches(caches) => {
+                let (item, title) = match caches.as_slice() {
+                    [cache] if matches!(cache.clean, Clean::Tool { .. }) => {
+                        (format!("caches:{}", cache.id), cache.label.clone())
+                    }
+                    _ => ("caches:folders".to_string(), "Caches in your home folder".to_string()),
+                };
+                (Change::Caches, item, title, Vec::new())
+            }
+            Reviewed::Orphans(set) => (
+                Change::Orphans,
+                format!("orphans:{}", set.source),
+                format!("Orphaned dependencies of {}", set.label),
+                Vec::new(),
+            ),
+            Reviewed::Startup(review) => (
+                Change::Startup,
+                review.entry.id.clone(),
+                format!(
+                    "{} {} at login",
+                    if review.enable { "Start" } else { "Do not start" },
+                    review.entry.name
+                ),
+                Vec::new(),
+            ),
+            Reviewed::Defaults(review) => (
+                Change::Defaults,
+                format!("defaults:{}", review.mime),
+                format!(
+                    "Open {} with {}",
+                    review.mime,
+                    review.app_name.as_deref().unwrap_or(&review.app)
+                ),
+                Vec::new(),
+            ),
+            Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => {
+                return Err("a listing is not a change".into());
+            }
         };
         let (updates, allowed_removals) = match &reviewed {
             Reviewed::Update(review) => (
@@ -303,6 +372,14 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             Reviewed::Hold(review) => housekeeper.hold_still_as_reviewed(review),
             Reviewed::Environment(plan) => housekeeper.environment_still_as_reviewed(plan),
             Reviewed::Undo(undo) => housekeeper.undo_still_as_reviewed(undo),
+            // Each folder is checked again, from a fresh scan, just before it goes (D37).
+            Reviewed::Leftovers(_) | Reviewed::Caches(_) => Ok(()),
+            Reviewed::Orphans(set) => housekeeper.orphans_still_as_reviewed(set),
+            Reviewed::Startup(review) => housekeeper.startup_still_as_reviewed(review),
+            Reviewed::Defaults(review) => housekeeper.default_still_as_reviewed(review),
+            Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => {
+                Err("a listing is not a change".into())
+            }
         };
         if let Err(reason) = checked {
             tell(work.id, &|task| {
@@ -341,6 +418,28 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             Reviewed::Hold(review) => housekeeper.hold(review, &work.cancel, &events),
             Reviewed::Environment(plan) => housekeeper.change_environment(plan, &work.cancel, &events),
             Reviewed::Undo(undo) => housekeeper.undo(undo, &work.cancel, &events),
+            Reviewed::Leftovers(item) => {
+                housekeeper.remove_leftovers(item, &work.leftovers.folders, &work.cancel, &events)
+            }
+            Reviewed::Caches(caches) => match housekeeper
+                .clean_caches(caches, &work.cancel, &events)
+                .into_iter()
+                .next()
+            {
+                Some(recorded) => recorded,
+                None => {
+                    tell(work.id, &|task| {
+                        task.state = TaskState::Refused {
+                            reason: "there was nothing to clean".into(),
+                        };
+                    });
+                    continue;
+                }
+            },
+            Reviewed::Orphans(set) => housekeeper.remove_orphans(set, &work.cancel, &events),
+            Reviewed::Startup(review) => housekeeper.change_startup(review, &work.cancel, &events),
+            Reviewed::Defaults(review) => housekeeper.change_default(review, &work.cancel, &events),
+            Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => continue,
         };
         tell(work.id, &|task| {
             task.state = TaskState::Finished {
@@ -391,6 +490,22 @@ mod tests {
         }
         assert!(reviews.take(oldest).is_none(), "the oldest review is forgotten first");
         assert!(reviews.take(oldest + KEPT_REVIEWS as u64).is_some());
+    }
+
+    #[test]
+    fn a_listing_stays_for_every_change_that_names_an_item_of_it_and_is_not_a_change_itself() {
+        let mut reviews = Reviews::default();
+        let listed = reviews.keep(Reviewed::LeftoversListed(Removed::default()));
+        assert!(reviews.peek(listed).is_some());
+        assert!(
+            reviews.peek(listed).is_some(),
+            "naming an item does not spend the listing"
+        );
+
+        let (changes, _line) = Changes::new();
+        let queued = changes.queue(Reviewed::LeftoversListed(Removed::default()), Leftovers::default());
+        assert!(queued.is_err(), "a listing is not queued");
+        assert!(changes.list().is_empty());
     }
 
     #[test]

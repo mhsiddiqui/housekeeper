@@ -5,6 +5,9 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type {
   About,
+  CachesView,
+  DefaultChangeReview,
+  Defaults,
   EnvChange,
   EnvChangeReview,
   EnvironmentView,
@@ -12,11 +15,16 @@ import type {
   HistoryEntry,
   HoldChangeReview,
   IconChangeReview,
+  LeftoversView,
   NotesLookup,
+  OrphansView,
   RemovalReview,
   Scan,
   SourceReport,
+  Startup,
+  StartupChangeReview,
   StoredScan,
+  Storage,
   Task,
   UndoChangeReview,
   UpdateCheck,
@@ -183,6 +191,71 @@ export function planUndo(number: number): Promise<UndoChangeReview> {
 /** Queues the reviewed undo. */
 export function undo(review: number): Promise<Task> {
   return invoke<Task>("undo", { review });
+}
+
+/** The last stored storage result (quick, `null` before the first), or with `fresh` a new measurement (slow: it scans). */
+export function storage(fresh: boolean): Promise<Storage | null> {
+  return invoke<Storage | null>("storage", { fresh });
+}
+
+/** The folders apps that are no longer installed left behind, measured. Slow: it scans. */
+export function leftoversFound(): Promise<LeftoversView> {
+  return invoke<LeftoversView>("leftovers_found");
+}
+
+/** Queues moving the chosen folders (indexes into the `item`th app's `folders`) of the listing `review` to the Trash. */
+export function cleanLeftovers(review: number, item: number, folders: number[]): Promise<Task> {
+  return invoke<Task>("clean_leftovers", { review, item, folders });
+}
+
+/** Every package manager's cache and the folders in the cache folders nothing installed is named after, measured. */
+export function cachesFound(): Promise<CachesView> {
+  return invoke<CachesView>("caches_found");
+}
+
+/** Queues cleaning the caches (indexes into the listing `review`): one task for each of the system tool's, one for all folders. */
+export function cleanCaches(review: number, caches: number[]): Promise<Task[]> {
+  return invoke<Task[]>("clean_caches", { review, caches });
+}
+
+/** The packages nothing needs any more, as each package manager says, with the plan that removes each source's. */
+export function orphansFound(): Promise<OrphansView> {
+  return invoke<OrphansView>("orphans_found");
+}
+
+/** Queues removing the orphans of `source` listed in `review`. */
+export function removeOrphans(review: number, source: string): Promise<Task> {
+  return invoke<Task>("remove_orphans", { review, source });
+}
+
+/** What starts at login, and what owns each. */
+export function startup(): Promise<Startup> {
+  return invoke<Startup>("startup");
+}
+
+/** Which app opens each kind of file and link. */
+export function defaults(): Promise<Defaults> {
+  return invoke<Defaults>("defaults");
+}
+
+/** Plans turning the entry `id` that starts at login on (`enable`) or off. */
+export function planStartup(id: string, enable: boolean): Promise<StartupChangeReview> {
+  return invoke<StartupChangeReview>("plan_startup", { id, enable });
+}
+
+/** Queues the reviewed change to what starts at login. */
+export function changeStartup(review: number): Promise<Task> {
+  return invoke<Task>("change_startup", { review });
+}
+
+/** Plans making `app` (a desktop entry ID) the app that opens `mime`. */
+export function planDefault(mime: string, app: string): Promise<DefaultChangeReview> {
+  return invoke<DefaultChangeReview>("plan_default", { mime, app });
+}
+
+/** Queues the reviewed choice of app. */
+export function changeDefault(review: number): Promise<Task> {
+  return invoke<Task>("change_default", { review });
 }
 
 /** Housekeeper's version, this computer, its sources, the root helper and Housekeeper's own files. Quick. */

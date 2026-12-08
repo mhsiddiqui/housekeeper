@@ -125,3 +125,4 @@ links back.
 | [0109](0109-orphans.md) | List and remove orphaned dependencies (`housekeeper orphans`) | 10.4 | #99 |
 | [0110](0110-startup-and-defaults.md) | Show what starts at login and which app opens what (`housekeeper startup`, `housekeeper defaults`) | 10.5 | #100 |
 | [0111](0111-startup-and-defaults-changes.md) | Turn startup entries off and on, and choose default apps (`startup disable`, `startup enable`, `defaults set`) | 10.6 | #101 |
+| [0112](0112-desktop-housekeeping.md) | Desktop app: Storage, Cleanup, and Startup & defaults | 10.7 | #102 |
