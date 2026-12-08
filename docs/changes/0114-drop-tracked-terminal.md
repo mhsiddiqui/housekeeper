@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `docs/drop-tracked-terminal`, #104
 - **Plan chunks:** Phase 11 (removed; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `0bda7bd`, and the commit list
 
 ## What changed
 - **Plan:** Phase 11 (tracked terminal) is removed; the phase order is now 12, then 9. Chunk 5.4's row says the tracked
