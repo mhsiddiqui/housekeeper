@@ -120,3 +120,4 @@ links back.
 | [0104](0104-release-0.6.1-published.md) | Release 0.6.1 published and checked; the AUR checksum filled in | none | #94 |
 | [0105](0105-plan-phase-10-first.md) | Do Phase 10 (Housekeeping) before Phase 9 (Discover), and break Phase 10 into chunks | 10 | #95 |
 | [0106](0106-storage.md) | Show where the disk goes (`housekeeper storage`) | 10.1 | #96 |
+| [0107](0107-leftovers-of-removed-apps.md) | Name and move the leftovers of apps that are no longer installed (`housekeeper leftovers`) | 10.2 | #97 |

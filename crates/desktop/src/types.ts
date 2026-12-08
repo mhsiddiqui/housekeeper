@@ -319,7 +319,16 @@ export interface LockHolder {
 
 export type StepOutcome = { state: "done" } | { state: "failed"; reason: string } | { state: "skipped"; reason: string };
 
-export type Change = "remove" | "install" | "icon" | "update" | "hold" | "unhold" | "environment" | "undo";
+export type Change =
+  | "remove"
+  | "install"
+  | "icon"
+  | "update"
+  | "hold"
+  | "unhold"
+  | "environment"
+  | "undo"
+  | "leftovers";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {

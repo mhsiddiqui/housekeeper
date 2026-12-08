@@ -20,6 +20,7 @@ use crate::inventory::Housekeeper;
 use crate::leftovers::{Leftover, ShellLine};
 use crate::queue::{Cancel, Event, Job, Outcome, Queue};
 use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Step};
+use crate::removed::RemovedItem;
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
 use crate::trash::{TrashError, trash};
@@ -125,6 +126,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers,
             lines,
+            removed: None,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -138,6 +140,42 @@ impl Housekeeper {
             outcome: ChangeOutcome::NotDone,
         };
         self.carry(entry, job, refusal, cancel, events)
+    }
+
+    /// Moves `leftovers`, folders the user chose of the app `item` (`source:id`) that is no longer installed (D68), to the
+    /// Trash, and records the outcome in the history. Each folder is checked again just before it goes, from a fresh
+    /// scan (D37): the app must still be gone, no other install may now name the folder, and it must be the folder
+    /// that was found. One that is not stays, with the reason; the others go. It runs as one job of the operation
+    /// queue (no package manager's lock is held for it); `cancel` stops it before it starts.
+    pub fn remove_leftovers(
+        &self,
+        item: &RemovedItem,
+        leftovers: &[Leftover],
+        cancel: &Cancel,
+        events: &(dyn Fn(Event) + Sync),
+    ) -> Recorded {
+        let job = ChangeJob {
+            housekeeper: self,
+            backend: "files".to_string(),
+            steps: &[],
+            sha256: None,
+            reviewed: None,
+            leftovers,
+            lines: &[],
+            removed: Some(&item.key),
+        };
+        let entry = HistoryEntry {
+            at: 0,
+            change: Change::Leftovers,
+            item: item.key.clone(),
+            title: item.display_name().to_string(),
+            file: None,
+            versions: Vec::new(),
+            undoes: None,
+            steps: Vec::new(),
+            outcome: ChangeOutcome::NotDone,
+        };
+        self.carry(entry, job, None, cancel, events)
     }
 
     /// Carries out `reviewed`'s install plan and records the outcome in the history (D47). Steps run in order and stop
@@ -156,6 +194,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
+            removed: None,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -182,6 +221,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
+            removed: None,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -223,6 +263,7 @@ impl Housekeeper {
             reviewed: Some(plan),
             leftovers: &[],
             lines: &[],
+            removed: None,
         };
         let versions = match &plan.simulation {
             Some(simulation) if !simulation.upgrades.is_empty() => simulation.upgrades.clone(),
@@ -264,6 +305,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
+            removed: None,
         };
         let entry = HistoryEntry {
             at: 0,
@@ -342,6 +384,7 @@ impl Housekeeper {
             reviewed: None,
             leftovers: &[],
             lines: &[],
+            removed: None,
         }
     }
 
@@ -375,6 +418,9 @@ impl Housekeeper {
         entry.outcome = if records.iter().any(|r| matches!(r.outcome, StepOutcome::Failed { .. })) {
             ChangeOutcome::Failed
         } else if !steps.is_empty() && records[..steps.len()].iter().all(|r| r.outcome == StepOutcome::Done) {
+            ChangeOutcome::Done
+        } else if steps.is_empty() && records.iter().any(|r| r.outcome == StepOutcome::Done) {
+            // Leftovers alone: done when something went, whatever changed and stayed.
             ChangeOutcome::Done
         } else {
             ChangeOutcome::NotDone
@@ -801,6 +847,9 @@ struct ChangeJob<'a> {
     leftovers: &'a [Leftover],
     /// The startup-file lines a removal takes out (D66).
     lines: &'a [ShellLine],
+    /// For leftovers of an app that is no longer installed (D68): its key. Each folder is checked again, from a fresh
+    /// scan, just before it goes (D37).
+    removed: Option<&'a str>,
 }
 
 impl Job for ChangeJob<'_> {
@@ -838,7 +887,15 @@ impl Job for ChangeJob<'_> {
                     reason: "the removal did not finish, so what it leaves behind stays".into(),
                 }
             } else {
-                match self.housekeeper.trash_leftover(leftover) {
+                match self
+                    .removed
+                    .map_or(Ok(()), |key| self.housekeeper.still_left_behind(key, leftover))
+                    .map_err(|reason| TrashError::Changed {
+                        path: leftover.path.clone(),
+                        reason,
+                    })
+                    .and_then(|()| self.housekeeper.trash_leftover(leftover))
+                {
                     Ok(_) => StepOutcome::Done,
                     Err(e @ (TrashError::Changed { .. } | TrashError::Missing(_))) => {
                         StepOutcome::Skipped { reason: e.to_string() }

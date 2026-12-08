@@ -6,6 +6,7 @@ mod filter;
 mod history;
 mod inspect;
 mod path;
+mod removed;
 mod show;
 mod storage;
 mod table;
@@ -23,7 +24,7 @@ use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
     Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Event, Host, Housekeeper, Inspection,
     InstallAfter, Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded,
-    RemovalPlan, STORAGE_BUDGET, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus,
+    RemovalPlan, RemovedItem, STORAGE_BUDGET, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus,
     UpdateChoice, UpdateSource, is_secret,
 };
 use serde::Serialize;
@@ -147,6 +148,30 @@ enum Command {
     /// `$XDG_STATE_HOME/housekeeper/history.jsonl`.
     History {
         /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The folders apps that are no longer installed left behind (settings, caches, data and state named after them),
+    /// for apps an earlier scan saw installed and the current one does not find. Lists them, measured, and changes
+    /// nothing; `--remove` moves the chosen folders to the Trash after asking. Exits 0, and with `--remove`: 0 when a
+    /// folder was moved, 2 when no such app is listed, 3 when nothing was changed (nothing to move, declined, a folder
+    /// changed since it was found), 4 when a step failed.
+    Leftovers {
+        /// Only this app: `source:id` as listed, or its name or title.
+        #[arg(value_name = "APP")]
+        app: Option<String>,
+        /// Move folders to the Trash.
+        #[arg(long)]
+        remove: bool,
+        /// With `--remove`: the caches nothing else may use (`caches`, the default), or every folder listed, your
+        /// settings and data too (`all`).
+        #[arg(long, value_enum, default_value_t = WhichFolders::Caches, requires = "remove")]
+        which: WhichFolders,
+        /// With `--remove`: do not ask.
+        #[arg(long, requires = "remove")]
+        yes: bool,
+        /// Print JSON instead of text: the apps and their folders, or with `--remove` what was done (as the history
+        /// keeps it).
         #[arg(long)]
         json: bool,
     },
@@ -551,6 +576,20 @@ fn main() -> Result<ExitCode> {
             &mut out,
         ),
         Command::History { json } => history(&housekeeper, json, &mut out).map(|()| ExitCode::SUCCESS),
+        Command::Leftovers {
+            app,
+            remove,
+            which,
+            yes,
+            json,
+        } => leftovers(
+            &housekeeper,
+            app.as_deref(),
+            remove.then_some((which, yes)),
+            json,
+            &home,
+            &mut out,
+        ),
         Command::Storage {
             last,
             all,
@@ -1114,6 +1153,134 @@ fn which(housekeeper: &Housekeeper, command: &str, json: bool, home: &Path, out:
         return Ok(ExitCode::from(2));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Which of a removed app's folders `leftovers --remove` moves (D38).
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum WhichFolders {
+    /// Those nothing else may use (`Leftover::preselected`).
+    Caches,
+    /// Every folder listed, the user's settings and data included.
+    All,
+}
+
+/// The folders apps that are no longer installed left behind: listed, or with `remove` (which folders, and whether to
+/// skip asking) moved to the Trash. Exit codes as `leftovers` documents.
+fn leftovers(
+    housekeeper: &Housekeeper,
+    app: Option<&str>,
+    remove: Option<(WhichFolders, bool)>,
+    json: bool,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let scan = housekeeper.scan(&Selection::All);
+    let mut removed = housekeeper.find_removed(&scan);
+    if let Some(app) = app {
+        let wanted = app.to_lowercase();
+        removed.items.retain(|item| {
+            item.key == app
+                || item.name.to_lowercase() == wanted
+                || item.title.as_ref().is_some_and(|title| title.to_lowercase() == wanted)
+        });
+        if removed.items.is_empty() {
+            eprintln!("housekeeper: no app that is no longer installed and left a folder behind matches `{app}`.");
+            return Ok(ExitCode::from(2));
+        }
+    }
+    housekeeper.measure_removed(&mut removed, STORAGE_BUDGET);
+    let Some((which, yes)) = remove else {
+        if json {
+            serde_json::to_writer_pretty(&mut *out, &removed)?;
+            writeln!(out)?;
+        } else {
+            removed::render(
+                &removed,
+                home,
+                housekeeper_core::history::unix_now(),
+                out,
+                &mut io::stderr().lock(),
+            )?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let not_done = ExitCode::from(3);
+    let chosen: Vec<(&RemovedItem, Vec<Leftover>)> = removed
+        .items
+        .iter()
+        .map(|item| {
+            let folders = item
+                .folders
+                .iter()
+                .filter(|folder| which == WhichFolders::All || folder.preselected())
+                .cloned()
+                .collect::<Vec<_>>();
+            (item, folders)
+        })
+        .filter(|(_, folders)| !folders.is_empty())
+        .collect();
+    if chosen.is_empty() {
+        eprintln!(
+            "housekeeper: no folder to move{}. Nothing was changed.",
+            if which == WhichFolders::Caches {
+                " (`--which all` includes settings and data)"
+            } else {
+                ""
+            }
+        );
+        return Ok(not_done);
+    }
+    if !json {
+        for (item, folders) in &chosen {
+            writeln!(out, "{} ({})", item.display_name(), item.key)?;
+            for folder in folders {
+                writeln!(out, "  move {} to the Trash", folder.path.display())?;
+            }
+        }
+    }
+    let folders: usize = chosen.iter().map(|(_, folders)| folders.len()).sum();
+    let question = format!(
+        "Move {} of {} to the Trash?",
+        count(folders, "folder"),
+        count(chosen.len(), "app")
+    );
+    if !yes && !confirm("move them", &question)? {
+        return Ok(not_done);
+    }
+    let mut entries = Vec::new();
+    let mut code = ExitCode::SUCCESS;
+    let mut worst = 0;
+    for (item, folders) in &chosen {
+        let title = item.display_name().to_string();
+        let recorded = housekeeper.remove_leftovers(
+            item,
+            folders,
+            &Cancel::default(),
+            &progress(format!("Moving the leftovers of {title}")),
+        );
+        if !json {
+            show::render_outcome(&recorded.entry, out)?;
+        }
+        if let Some(error) = &recorded.history_error {
+            eprintln!("warning: the history could not be written: {error}");
+        }
+        let (rank, exit) = match recorded.entry.outcome {
+            ChangeOutcome::Done => (0, ExitCode::SUCCESS),
+            ChangeOutcome::NotDone => (1, not_done),
+            ChangeOutcome::Failed => (2, ExitCode::from(4)),
+        };
+        if rank > worst {
+            worst = rank;
+            code = exit;
+        }
+        entries.push(recorded.entry);
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &entries)?;
+        writeln!(out)?;
+    }
+    Ok(code)
 }
 
 /// Where the disk goes, measured now or from the last time.
