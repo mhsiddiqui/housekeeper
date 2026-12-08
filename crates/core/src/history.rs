@@ -75,6 +75,8 @@ pub enum Change {
     Environment,
     /// An earlier change undone by putting back the copies of the files it changed (D63).
     Undo,
+    /// Folders a removed app left behind moved to the Trash; the app was removed some other time (D68).
+    Leftovers,
 }
 
 /// How a whole change ended.
@@ -143,9 +145,17 @@ pub struct SeenItem {
     /// Its launchers' IDs (`firefox.desktop`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub launchers: Vec<String>,
+    /// It ran in a sandbox, so its leftovers are only looked for in its source's own folders (D36). Records from
+    /// before this was kept read as false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sandboxed: bool,
     /// Seconds since the Unix epoch.
     pub first_seen: i64,
     pub last_seen: i64,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 fn folder(host: &Host) -> PathBuf {
@@ -204,6 +214,7 @@ pub fn remember(host: &Host, scan: &Scan, now: i64) -> Result<(), SourceError> {
             title: package.title.clone(),
             app_ids: package.app_ids.clone(),
             launchers: package.launchers.iter().map(|launcher| launcher.id.clone()).collect(),
+            sandboxed: package.sandboxed,
             first_seen,
             last_seen: now,
         };
@@ -423,5 +434,19 @@ mod tests {
         let read = history(&host).unwrap();
         assert_eq!(read, [entry(1, ChangeOutcome::Done), entry(3, ChangeOutcome::Failed)]);
         assert_eq!(read[0].steps[0].step.by, Actor::Helper);
+    }
+
+    #[test]
+    fn a_record_of_an_item_from_before_sandboxing_was_kept_still_reads() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        let old = r#"{"key":"flatpak:org.x.App","source":"flatpak","name":"App","first_seen":1,"last_seen":2}"#;
+        host.write_atomic(seen_file(&host), format!("{old}\n").as_bytes())
+            .unwrap();
+        let items = seen(&host).unwrap();
+        assert_eq!(items.len(), 1);
+        assert!(!items[0].sandboxed, "read as not sandboxed");
+        let written = serde_json::to_string(&items[0]).unwrap();
+        assert!(!written.contains("sandboxed"), "a false flag is not written: {written}");
     }
 }

@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- `housekeeper leftovers` names apps that are no longer installed but left settings, caches or data behind (apps a
+  scan saw installed and the current one does not find), with each folder's size, and `--remove` moves the caches
+  nothing else uses to the Trash after asking (`--which all` also your settings and data). Each folder is checked
+  again just before it goes, and each app is one `leftovers` entry in `housekeeper history`.
 - `housekeeper storage` shows where the disk goes: what each installed item takes in its own files (where its source
   reports a size) and in the settings, cache, data and state folders named after it, by source and by item, biggest
   first (`--limit`, `--all`, `--folders`). A folder two items name is counted once in the totals. The result is kept

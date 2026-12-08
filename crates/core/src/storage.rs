@@ -265,7 +265,7 @@ fn by_source(
 
 /// The size of each of `paths` ([`leftovers::size`]), measured by several threads at once: it is time spent waiting
 /// for the disk.
-fn measure(host: &Host, paths: &[PathBuf], budget: usize) -> HashMap<PathBuf, (u64, bool)> {
+pub(crate) fn measure(host: &Host, paths: &[PathBuf], budget: usize) -> HashMap<PathBuf, (u64, bool)> {
     let next = AtomicUsize::new(0);
     let done = Mutex::new(HashMap::new());
     let workers = thread::available_parallelism()

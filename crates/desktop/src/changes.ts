@@ -189,6 +189,7 @@ export const CHANGE_TEXT: Record<Change, string> = {
   unhold: "Unhold",
   environment: "Environment",
   undo: "Undo",
+  leftovers: "Leftovers",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -201,6 +202,7 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   unhold: "Released",
   environment: "Environment changed",
   undo: "Undone",
+  leftovers: "Leftovers removed",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -213,6 +215,7 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   unhold: "Releasing",
   environment: "Changing the environment:",
   undo: "Undoing",
+  leftovers: "Removing the leftovers of",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {

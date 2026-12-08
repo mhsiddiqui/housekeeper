@@ -112,6 +112,8 @@ housekeeper remove code                        # remove it that way, after askin
 housekeeper history                            # what Housekeeper changed on this computer
 housekeeper storage                            # where the disk goes: each source and item, with its settings, caches and data
 housekeeper storage --last                     # the last measurement again, at once
+housekeeper leftovers                          # folders that apps no longer installed left behind; changes nothing
+housekeeper leftovers --remove                 # move the caches nothing else uses to the Trash, after asking
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
@@ -438,6 +440,35 @@ as you.
 - **Patterns:** a zypper lock or Flatpak mask written as a pattern (`libz*`) holds every package it matches. Releasing a
   Flatpak app removes the masks that cover it, and says so; a zypper pattern lock is left for you to remove.
 - **Homebrew** pins formulae only, not casks.
+
+### Leftovers of apps that are gone
+`housekeeper leftovers` names apps that are no longer installed but left folders behind: settings, caches, data and
+state in your XDG folders (and Flatpak's `~/.var/app`), named after the app. An app is "gone" when an earlier scan saw
+it installed (the record in `seen.jsonl`) and the current scan does not find it, and its source was read completely.
+It lists each app with when it was last seen and each folder with its size, and changes nothing.
+
+```text
+$ housekeeper leftovers
+2 apps no longer installed have left 2 folders behind, 116.2 MB in all.
+
+orca (dpkg:orca), last seen installed 5 days ago
+  ~/.config/orca  settings, 116.2 MB; yours: kept unless you choose --which all
+
+kimi-gw (manual:/home/me/.local/bin/kimi-gw), last seen installed 6 days ago
+  ~/.cache/kimi-gw  cache, 213 B; goes to the Trash with --remove
+```
+
+`housekeeper leftovers --remove` moves the caches nothing else uses to the Trash and asks first; `--which all` moves
+every folder listed, your settings and data too; `--yes` does not ask; naming an app (`leftovers kimi-gw --remove`)
+limits it to that one. Folders go to the Trash, never deleted, and each is checked again just before it moves: the app
+must still be gone, no installed app may now name the folder, and it must be the same folder that was listed. One that
+fails stays, with the reason. Every app is one `leftovers` entry in `housekeeper history`. Exit codes: 0 listed or a
+folder moved, 2 no such app is listed, 3 nothing was changed, 4 a step failed.
+
+- **Matching is by name**, as for any removal: a folder called `orca` may be another app's. That is why settings and
+  data are never moved unless you choose them.
+- **Only apps a scan saw installed are named.** One removed before Housekeeper ever scanned is not.
+- **Housekeeper's own folders** are never listed, whatever is installed.
 
 ### Where the disk goes
 `housekeeper storage` measures what each installed item takes: its own files, as its source reports them (npm, cargo and

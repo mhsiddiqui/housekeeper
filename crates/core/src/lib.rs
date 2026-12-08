@@ -23,6 +23,7 @@ mod ownership;
 pub mod platform;
 pub mod queue;
 pub mod remove;
+pub mod removed;
 pub mod show;
 pub mod source;
 pub mod storage;
@@ -70,6 +71,7 @@ pub use remove::{
     Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Remover, SecretValue, Simulation, Simulator, Step, Tier,
     UpgradeTo,
 };
+pub use removed::{Removed, RemovedItem};
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 pub use storage::{STORAGE_BUDGET, STORAGE_SCHEMA, SourceStorage, Storage, StorageFolder, StorageItem};
