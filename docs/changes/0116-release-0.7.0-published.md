@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `chore/release-0.7.0-published`, #106
 - **Plan chunks:** none (release of the work prepared in [0115](0115-release-0.7.0.md))
-- **Commits:** the commit list
+- **Commits:** `ca5972b`, and the commit list
 
 ## What changed
 - **`packaging/aur/PKGBUILD`:** `sha256sums` now holds the checksum of the `v0.7.0` source tarball (`93e021ca…ccf03f4`)
