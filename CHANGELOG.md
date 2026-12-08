@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.7.1 (2026-12-08)
+
+The desktop app's Housekeeping views, which did not work in 0.7.0.
+
 ### Fixed
 - Desktop app: the Storage, Cleanup and Startup & defaults views (and the "Last sign of use" row of an item's details)
   failed with "Command storage not allowed by ACL" in 0.7.0: the window's capability did not list their commands.

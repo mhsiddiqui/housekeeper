@@ -131,3 +131,4 @@ links back.
 | [0115](0115-release-0.7.0.md) | Prepare release 0.7.0 | none | #105 |
 | [0116](0116-release-0.7.0-published.md) | Release 0.7.0 published and checked; the AUR checksum filled in | none | #106 |
 | [0117](0117-desktop-acl-fix.md) | Allow the desktop window to call the Housekeeping commands | 10.7 | #107 |
+| [0118](0118-release-0.7.1.md) | Prepare release 0.7.1 | none | #108 |
