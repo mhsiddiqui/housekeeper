@@ -6,6 +6,9 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Added
+- `housekeeper storage`, `housekeeper show` and the desktop app's Storage view and item details show each item's last
+  sign of use: the latest write in its own folders, or the last time it opened a document (`recently-used.xbel`).
+  Where there is no sign they say nothing; it is never a reason to remove anything.
 - The desktop app has Storage (where the disk goes), Cleanup (leftovers of apps that are gone, caches and orphaned
   dependencies, each reviewed and queued through Activity) and Startup & defaults (what starts at login and which app
   opens each kind of file, with changes reviewed the same way) views; History offers "Undo" for changes to startup

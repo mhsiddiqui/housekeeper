@@ -15,6 +15,7 @@ import type {
   HistoryEntry,
   HoldChangeReview,
   IconChangeReview,
+  LastSign,
   LeftoversView,
   NotesLookup,
   OrphansView,
@@ -196,6 +197,11 @@ export function undo(review: number): Promise<Task> {
 /** The last stored storage result (quick, `null` before the first), or with `fresh` a new measurement (slow: it scans). */
 export function storage(fresh: boolean): Promise<Storage | null> {
   return invoke<Storage | null>("storage", { fresh });
+}
+
+/** The latest sign that the item `key` was used, or `null` when there is none. Looks at its folders; may take a moment. */
+export function lastSign(key: string): Promise<LastSign | null> {
+  return invoke<LastSign | null>("last_sign", { key });
 }
 
 /** The folders apps that are no longer installed left behind, measured. Slow: it scans. */

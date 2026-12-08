@@ -2421,11 +2421,13 @@ fn finish(recorded: &Recorded, json: bool, out: &mut impl Write) -> Result<ExitC
 
 fn show(housekeeper: &Housekeeper, query: &str, all_files: bool, json: bool, out: &mut impl Write) -> Result<ExitCode> {
     lookup(housekeeper, query, "show", json, out, |details, out| {
+        let mut details = details.clone();
+        details.last_sign = housekeeper.last_sign_of(&details.package.key());
         if json {
-            serde_json::to_writer_pretty(&mut *out, details)?;
+            serde_json::to_writer_pretty(&mut *out, &details)?;
             writeln!(out)?;
         } else {
-            show::render(details, all_files, out)?;
+            show::render(&details, all_files, out)?;
         }
         Ok(ExitCode::SUCCESS)
     })

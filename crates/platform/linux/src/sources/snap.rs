@@ -468,7 +468,10 @@ impl Snap {
         package.summary = self.summary.filter(|s| !s.is_empty());
         package.version = self.version;
         package.size_bytes = self.installed_size;
-        package.installed_at = self.install_date.as_deref().and_then(parse_rfc3339);
+        package.installed_at = self
+            .install_date
+            .as_deref()
+            .and_then(housekeeper_core::text::parse_rfc3339);
         package.origin = Some(origin(self.publisher.as_ref(), self.tracking_channel.as_deref()));
         package.location = Some(PathBuf::from("/snap").join(&self.name).join("current"));
         package.commands = self
@@ -558,51 +561,6 @@ fn get_within<T: for<'de> Deserialize<'de>>(socket: &Path, path: &str, timeout: 
         ));
     }
     serde_json::from_value(envelope.result).map_err(|e| SourceError::parse(&what, e.to_string()))
-}
-
-/// Seconds since the Unix epoch of an RFC 3339 timestamp such as `2026-11-09T11:47:23.930407791+05:00`.
-fn parse_rfc3339(text: &str) -> Option<i64> {
-    let (date, time) = text.split_once(['T', 't', ' '])?;
-    let mut date_parts = date.splitn(3, '-').map(str::parse::<i64>);
-    let (year, month, day) = (
-        date_parts.next()?.ok()?,
-        date_parts.next()?.ok()?,
-        date_parts.next()?.ok()?,
-    );
-
-    let (clock, offset_seconds) = if let Some(clock) = time.strip_suffix(['Z', 'z']) {
-        (clock, 0)
-    } else {
-        let sign_at = time.rfind(['+', '-'])?;
-        let (clock, offset) = time.split_at(sign_at);
-        let sign = if offset.starts_with('-') { -1 } else { 1 };
-        let (hours, minutes) = offset[1..].split_once(':')?;
-        (
-            clock,
-            sign * (hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60),
-        )
-    };
-    let clock = clock.split('.').next()?;
-    let mut clock_parts = clock.splitn(3, ':').map(str::parse::<i64>);
-    let (hour, minute, second) = (
-        clock_parts.next()?.ok()?,
-        clock_parts.next()?.ok()?,
-        clock_parts.next()?.ok()?,
-    );
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
-        return None;
-    }
-    Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset_seconds)
-}
-
-/// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
 }
 
 #[cfg(test)]
@@ -923,21 +881,6 @@ mod tests {
         );
         assert!(dependants("snapd").is_empty(), "only content connections count");
         assert!(dependants("firefox").is_empty());
-    }
-
-    #[test]
-    fn rfc3339_timestamps() {
-        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(
-            parse_rfc3339("2026-11-09T11:47:23.930407791+05:00"),
-            Some(1_794_206_843)
-        );
-        assert_eq!(parse_rfc3339("2026-11-09T06:47:23Z"), Some(1_794_206_843));
-        assert_eq!(parse_rfc3339("2026-11-09T01:17:23-05:30"), Some(1_794_206_843));
-        assert_eq!(parse_rfc3339("2024-02-29T00:00:00Z"), Some(1_709_164_800));
-        assert_eq!(parse_rfc3339("0001-01-01T00:00:00Z"), Some(-62_135_596_800));
-        assert_eq!(parse_rfc3339("not a date"), None);
-        assert_eq!(parse_rfc3339("2026-13-01T00:00:00Z"), None);
     }
 
     #[test]

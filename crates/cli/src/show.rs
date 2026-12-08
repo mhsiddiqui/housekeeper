@@ -47,6 +47,16 @@ pub fn render(details: &Details, all_files: bool, out: &mut impl Write) -> io::R
     if let Some(origin) = &package.origin {
         line("Origin", origin)?;
     }
+    if let Some(sign) = details.last_sign {
+        line(
+            "Last sign",
+            &format!(
+                "{}: {} (no sign would not mean it is unused)",
+                &housekeeper_core::text::utc_timestamp(sign.at)[..10],
+                sign.from.text()
+            ),
+        )?;
+    }
     if let Some(location) = &package.location {
         line("Location", &location.display().to_string())?;
     }
@@ -558,6 +568,7 @@ mod tests {
                 )
             }),
             leftovers: leftovers(),
+            last_sign: None,
             warnings: Vec::new(),
         };
         let mut out = Vec::new();
@@ -606,6 +617,7 @@ Leftovers:  3 folders and 3 lines in shell startup files (`housekeeper remove --
             needed_by: None,
             removal: Some(RemovalPlan::unknown()),
             leftovers: leftovers(),
+            last_sign: None,
             warnings: Vec::new(),
         };
         let mut out = Vec::new();

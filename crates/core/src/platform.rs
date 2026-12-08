@@ -15,6 +15,7 @@ use crate::queue::PackageLock;
 use crate::remove::Step;
 use crate::source::{ScanContext, Source, SourceError};
 use crate::startup::RawStartup;
+use crate::usage::RecentApp;
 
 /// Implemented once per operating system (`LinuxPlatform`, later macOS and Windows).
 pub trait Platform: Send + Sync {
@@ -117,6 +118,12 @@ pub trait Platform: Send + Sync {
     /// What starts when the user logs in: desktop entries in the autostart folders and enabled services of the user's
     /// service manager (D71), each with the file that decides it. Entries and folders that cannot be read are left out.
     fn startup_entries(&self, _host: &Host) -> Vec<RawStartup> {
+        Vec::new()
+    }
+
+    /// The apps that opened a document, from the platform's list of recent documents, with the last time each did (D74);
+    /// empty when it keeps none.
+    fn recent_apps(&self, _host: &Host) -> Vec<RecentApp> {
         Vec::new()
     }
 

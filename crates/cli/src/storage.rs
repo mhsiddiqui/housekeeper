@@ -3,7 +3,8 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use housekeeper_core::{Storage, StorageFolder, StorageItem};
+use housekeeper_core::text::utc_timestamp;
+use housekeeper_core::{LastSign, SignFrom, Storage, StorageFolder, StorageItem};
 
 use crate::env::tilde;
 use crate::show::kind_text;
@@ -66,13 +67,14 @@ pub fn render(
                 storage.items.len()
             )?;
         }
-        let mut items = Table::new(["ITEM", "INSTALLED", "FOLDERS", "TOTAL", "ID"]);
+        let mut items = Table::new(["ITEM", "INSTALLED", "FOLDERS", "TOTAL", "LAST SIGN OF USE", "ID"]);
         for item in &storage.items[..listed] {
             items.row([
                 item.name.clone(),
                 item.installed_bytes.map_or("unknown".to_string(), human_size),
                 folders_text(item),
                 human_size(item.total_bytes),
+                sign_text(item.last_sign),
                 format!("{}:{}", item.source, item.id),
             ]);
         }
@@ -97,6 +99,11 @@ pub fn render(
     }
     writeln!(
         err,
+        "LAST SIGN OF USE is the latest write in an item's own folders or the last time it opened a document (from \
+         `recently-used.xbel`); `-` means there is no sign, not that the item is unused."
+    )?;
+    writeln!(
+        err,
         "A folder shared by several items (marked in `--folders`) is in the total of each, and once in the totals above."
     )?;
     if view.stored {
@@ -110,6 +117,21 @@ pub fn render(
         writeln!(err, "warning: {warning}")?;
     }
     Ok(())
+}
+
+/// `2026-11-30 (a document)`, or `-` when there is no sign.
+pub fn sign_text(sign: Option<LastSign>) -> String {
+    match sign {
+        Some(sign) => format!(
+            "{} ({})",
+            &utc_timestamp(sign.at)[..10],
+            match sign.from {
+                SignFrom::Folders => "its folders",
+                SignFrom::Documents => "a document",
+            }
+        ),
+        None => "-".to_string(),
+    }
 }
 
 /// What an item's folders take, with `at least` where one was only counted in part.
@@ -163,12 +185,17 @@ mod tests {
                     id: "big".into(),
                     name: "Big App".into(),
                     installed_bytes: Some(2_000_000),
+                    last_sign: Some(LastSign {
+                        at: 1_796_688_000,
+                        from: SignFrom::Documents,
+                    }),
                     folders: vec![
                         StorageFolder {
                             path: PathBuf::from("/home/u/.cache/big"),
                             kind: LeftoverKind::Cache,
                             bytes: 1_500_000,
                             complete: false,
+                            last_written: None,
                             shared_with: vec!["snap:big".into()],
                         },
                         StorageFolder {
@@ -176,6 +203,7 @@ mod tests {
                             kind: LeftoverKind::Config,
                             bytes: 500,
                             complete: true,
+                            last_written: None,
                             shared_with: Vec::new(),
                         },
                     ],
@@ -186,11 +214,13 @@ mod tests {
                     id: "small".into(),
                     name: "small".into(),
                     installed_bytes: None,
+                    last_sign: None,
                     folders: vec![StorageFolder {
                         path: PathBuf::from("/home/u/.config/small"),
                         kind: LeftoverKind::Config,
                         bytes: 10,
                         complete: true,
+                        last_written: None,
                         shared_with: Vec::new(),
                     }],
                     total_bytes: 10,
@@ -235,7 +265,7 @@ mod tests {
         assert!(out.contains("3.5 MB in all."));
         assert!(out.contains("Debian packages  3      2.0 MB     1.5 MB   3.5 MB"));
         assert!(out.contains("The 1 biggest of 2 items (`--all` lists every one):"));
-        assert!(out.contains("Big App  2.0 MB     at least 1.5 MB  3.5 MB  dpkg:big"));
+        assert!(out.contains("Big App  2.0 MB     at least 1.5 MB  3.5 MB  2026-12-08 (a document)  dpkg:big"));
         assert!(!out.contains("dpkg:small"), "only the biggest one is listed");
         assert!(err.contains("1 item no source reports a size for"));
         assert!(!err.contains("Measured"), "a fresh result says nothing of its age");
