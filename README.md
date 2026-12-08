@@ -1013,9 +1013,10 @@ the command line and the desktop app; and every variable, PATH change and alias 
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
 fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
-Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`)
-caches (`housekeeper caches`) and orphaned dependencies (`housekeeper orphans`). Next: cleanup, a tracked terminal for install scripts, and
-then discovery.
+Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`),
+caches (`housekeeper caches`), orphaned dependencies (`housekeeper orphans`), what starts at login and which app opens
+what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: a tracked
+terminal for install scripts, then backup, and then discovery.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

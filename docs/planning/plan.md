@@ -119,7 +119,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
 **10, 11, 12, then 9**: Discover reaches the network and needs a decision on how it should feel, so it comes last.
 
-## Phase 10: Housekeeping 🚧
+## Phase 10: Housekeeping ✅
 Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
 does: found first, reviewed, carried out through the operation queue, nothing deleted (leftovers and caches go to the
 Trash, D43; packages through their own tool, D41). Read-only chunks come first; each chunk that changes something

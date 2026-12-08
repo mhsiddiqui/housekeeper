@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/unused-signs`, #103
 - **Plan chunks:** 10.8 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `469665e`, and the commit list
 
 ## What changed
 - **Decision D74**, taken with the owner as the plan asked: which signals may be used, and where it shows (see
