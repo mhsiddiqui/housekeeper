@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/caches`, #98
 - **Plan chunks:** 10.3 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `382d85a`, and the commit list
 
 ## What changed
 - **`core::caches` (new):** `Housekeeper::caches(&Scan, budget)` returns the caches found, measured (the parallel
