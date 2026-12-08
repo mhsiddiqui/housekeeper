@@ -209,7 +209,7 @@ fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
 }
 
 /// `just now`, `5 minutes ago`, `1 hour ago`, `3 days ago`.
-fn ago(then: i64, now: i64) -> String {
+pub fn ago(then: i64, now: i64) -> String {
     let seconds = (now - then).max(0);
     let (n, unit) = match seconds {
         0..60 => return "just now".to_string(),

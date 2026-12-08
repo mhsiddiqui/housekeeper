@@ -110,6 +110,8 @@ housekeeper show code                          # everything about one item: file
 housekeeper remove --dry-run code              # how it would be removed and what it would leave behind; changes nothing
 housekeeper remove code                        # remove it that way, after asking (root steps ask for a password)
 housekeeper history                            # what Housekeeper changed on this computer
+housekeeper storage                            # where the disk goes: each source and item, with its settings, caches and data
+housekeeper storage --last                     # the last measurement again, at once
 housekeeper updates                            # what the package manager could update, checked as you; changes nothing
 housekeeper updates --last                     # the last check again, without asking anyone
 housekeeper notes firefox                      # what is new in its update, from where its package manager keeps it
@@ -437,6 +439,35 @@ as you.
   Flatpak app removes the masks that cover it, and says so; a zypper pattern lock is left for you to remove.
 - **Homebrew** pins formulae only, not casks.
 
+### Where the disk goes
+`housekeeper storage` measures what each installed item takes: its own files, as its source reports them (npm, cargo and
+uv report none, which shows as `-`, not `0 B`), and the folders named after it in your settings, cache, data and state
+folders, found by the same rules as an item's leftovers. It prints the total, each source's share and the 20 biggest
+items; `--limit N` and `--all` change how many, and `--folders` lists the folders under each item.
+
+```text
+$ housekeeper storage --limit 2 --folders
+Installed items take 26.4 GB in their own files and 5.2 GB in the folders named after them (settings, caches and data): 31.6 GB in all.
+
+SOURCE           ITEMS  INSTALLED  FOLDERS   TOTAL
+Debian packages  2136   14.2 GB    3.2 GB    17.3 GB
+…
+ITEM                INSTALLED  FOLDERS  TOTAL   ID
+Visual Studio Code  1.1 GB     2.0 GB   3.1 GB  dpkg:code
+kf6-core24          1.7 GB     -        1.7 GB  snap:kf6-core24
+
+Visual Studio Code (dpkg:code)
+  ~/.config/Code  settings, 2.0 GB
+  ~/.cache/Code  cache, 456.5 kB
+```
+
+- **Only folders named after an item** are counted. The rest of your cache and data folders belongs to no item
+  Housekeeper can name; cleaning them is for a later release.
+- **A folder two items name** (the same app from a `.deb` and a snap) is in the total of each, and once in the totals
+  and in the first item's source.
+- **A very large folder** is counted up to 500,000 files and then reported as "at least" its size.
+- **It changes nothing.** A measurement takes a few seconds, and is kept for `--last`; `--json` prints it whole.
+
 ### What Housekeeper keeps
 Housekeeper keeps its records in `~/.local/state/housekeeper` (or `$XDG_STATE_HOME/housekeeper`) and the rest in
 `~/.cache/housekeeper` (or `$XDG_CACHE_HOME/housekeeper`), and nothing leaves the computer:
@@ -454,6 +485,7 @@ Housekeeper keeps its records in `~/.local/state/housekeeper` (or `$XDG_STATE_HO
 - `scan.json`: the last scan of every source, which the desktop app shows at once when it starts while it scans
   again. Each `list` (without `--source`) or `show` replaces it, and so does the app's own scan. Nothing that changes
   the system uses it; deleting it is harmless.
+- `storage.json`: the last `housekeeper storage`, shown again by `--last`; deleting it is harmless.
 - `updates.json`: the last `housekeeper updates`, shown again by `--last`. Next to it, `apt/` or `pacman/` hold the
   copy of the repository data the check compared against; deleting them only means the next check fetches it whole.
 
@@ -829,8 +861,9 @@ and the desktop app, packaged with the command line, as an AppImage and for the 
 the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
 shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
 and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
-fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring. Next: discovery,
-cleanup, and a tracked terminal for install scripts.
+fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
+Housekeeping, where the disk goes (`housekeeper storage`). Next: cleanup, a tracked terminal for install scripts, and
+then discovery.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

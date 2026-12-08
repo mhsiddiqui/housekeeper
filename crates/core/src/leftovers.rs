@@ -180,13 +180,33 @@ pub(crate) fn find(
     installed: &[Package],
     installer_lines: &[String],
 ) -> Leftovers {
-    let own = names(package);
-    let shared_folders = platform.shared_state_folders();
-    let install_roots: Vec<PathBuf> = platform
+    let install_roots = install_roots(platform, host);
+    Leftovers {
+        folders: folders(platform, host, package, installed, &install_roots),
+        shell_lines: shell_lines(platform, host, package, installed, &install_roots, installer_lines),
+    }
+}
+
+/// Every folder a source installs into, which are installs and not leftovers.
+pub(crate) fn install_roots(platform: &dyn Platform, host: &Host) -> Vec<PathBuf> {
+    platform
         .sources()
         .iter()
         .flat_map(|source| source.install_roots(host))
-        .collect();
+        .collect()
+}
+
+/// The folders `package` (one of `installed`) keeps per-user state in, by path, not measured. `install_roots` are
+/// [`install_roots`]; taking them lets a caller that asks about many items work them out once.
+pub(crate) fn folders(
+    platform: &dyn Platform,
+    host: &Host,
+    package: &Package,
+    installed: &[Package],
+    install_roots: &[PathBuf],
+) -> Vec<Leftover> {
+    let own = names(package);
+    let shared_folders = platform.shared_state_folders();
     // Folders that hold installs (a package's location, a source's install root) are installs, not leftovers.
     let install_dirs: Vec<&Path> = installed
         .iter()
@@ -230,10 +250,7 @@ pub(crate) fn find(
         }
     }
     folders.sort_by(|a, b| a.path.cmp(&b.path));
-    Leftovers {
-        folders,
-        shell_lines: shell_lines(platform, host, package, installed, &install_roots, installer_lines),
-    }
+    folders
 }
 
 /// The names a folder of the item may carry, lowercase: its name, its AppStream IDs and its launchers' IDs.
@@ -443,7 +460,7 @@ impl Housekeeper {
 
 /// Size of the files under `dir`, not following symlinks, from at most `budget` files and folders; folders that cannot
 /// be read count as empty. Also whether it looked at everything.
-fn size(host: &Host, dir: &Path, budget: usize) -> (u64, bool) {
+pub(crate) fn size(host: &Host, dir: &Path, budget: usize) -> (u64, bool) {
     let mut total = 0;
     let mut seen = 0;
     let mut pending = vec![dir.to_path_buf()];

@@ -7,6 +7,7 @@ mod history;
 mod inspect;
 mod path;
 mod show;
+mod storage;
 mod table;
 mod updates;
 mod who;
@@ -22,8 +23,8 @@ use housekeeper_core::history::{ChangeOutcome, HistoryEntry};
 use housekeeper_core::{
     Availability, Cancel, Details, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Event, Host, Housekeeper, Inspection,
     InstallAfter, Leftover, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Package, Reach, Reader, Recorded,
-    RemovalPlan, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus, UpdateChoice, UpdateSource,
-    is_secret,
+    RemovalPlan, STORAGE_BUDGET, Selection, SessionFolder, ShellLine, ShellPath, SourceInfo, SourceStatus,
+    UpdateChoice, UpdateSource, is_secret,
 };
 use serde::Serialize;
 
@@ -146,6 +147,26 @@ enum Command {
     /// `$XDG_STATE_HOME/housekeeper/history.jsonl`.
     History {
         /// Print JSON instead of a table.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Where the disk goes: what each installed item takes in its own files and in the per-user folders named after it
+    /// (settings, caches and data), by source and by item, biggest first. The result is kept for `--last`. Reads, and
+    /// changes nothing.
+    Storage {
+        /// Show the last result instead of measuring again (quick).
+        #[arg(long)]
+        last: bool,
+        /// List every item, not only the biggest.
+        #[arg(long)]
+        all: bool,
+        /// How many of the biggest items to list.
+        #[arg(long, value_name = "N", default_value_t = storage::DEFAULT_LIMIT, conflicts_with = "all")]
+        limit: usize,
+        /// Also list the folders of each item listed.
+        #[arg(long)]
+        folders: bool,
+        /// Print JSON instead of text (schema version in the `schema` field).
         #[arg(long)]
         json: bool,
     },
@@ -530,6 +551,16 @@ fn main() -> Result<ExitCode> {
             &mut out,
         ),
         Command::History { json } => history(&housekeeper, json, &mut out).map(|()| ExitCode::SUCCESS),
+        Command::Storage {
+            last,
+            all,
+            limit,
+            folders,
+            json,
+        } => {
+            let limit = (!all).then_some(limit);
+            storage(&housekeeper, last, limit, folders, json, &home, &mut out).map(|()| ExitCode::SUCCESS)
+        }
         Command::Updates { last, json } => updates(&housekeeper, last, json, &mut out).map(|()| ExitCode::SUCCESS),
         Command::Update {
             items,
@@ -1083,6 +1114,45 @@ fn which(housekeeper: &Housekeeper, command: &str, json: bool, home: &Path, out:
         return Ok(ExitCode::from(2));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Where the disk goes, measured now or from the last time.
+fn storage(
+    housekeeper: &Housekeeper,
+    last: bool,
+    limit: Option<usize>,
+    folders: bool,
+    json: bool,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<()> {
+    let result = if last {
+        match housekeeper.last_storage() {
+            Some(result) => result,
+            None => bail!("Housekeeper has not measured the storage yet; `housekeeper storage` measures"),
+        }
+    } else {
+        let scan = housekeeper.scan(&Selection::All);
+        housekeeper.storage(&scan, STORAGE_BUDGET)
+    };
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &result)?;
+        writeln!(out)?;
+        return Ok(());
+    }
+    let view = storage::View {
+        limit,
+        folders,
+        stored: last,
+    };
+    Ok(storage::render(
+        &result,
+        &view,
+        home,
+        housekeeper_core::history::unix_now(),
+        out,
+        &mut io::stderr().lock(),
+    )?)
 }
 
 fn updates(housekeeper: &Housekeeper, last: bool, json: bool, out: &mut impl Write) -> Result<()> {

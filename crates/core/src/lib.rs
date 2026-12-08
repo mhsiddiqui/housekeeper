@@ -25,6 +25,7 @@ pub mod queue;
 pub mod remove;
 pub mod show;
 pub mod source;
+pub mod storage;
 #[cfg(test)]
 mod stub;
 #[cfg(any(test, feature = "test-support"))]
@@ -71,6 +72,7 @@ pub use remove::{
 };
 pub use show::{Details, Files, FilesFrom, Lookup};
 pub use source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
+pub use storage::{STORAGE_BUDGET, STORAGE_SCHEMA, SourceStorage, Storage, StorageFolder, StorageItem};
 pub use undo::UndoReview;
 pub use update::{
     CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,

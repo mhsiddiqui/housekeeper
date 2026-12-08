@@ -119,7 +119,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
 **10, 11, 12, then 9**: Discover reaches the network and needs a decision on how it should feel, so it comes last.
 
-## Phase 10: Housekeeping ⬜
+## Phase 10: Housekeeping 🚧
 Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
 does: found first, reviewed, carried out through the operation queue, nothing deleted (leftovers and caches go to the
 Trash, D43; packages through their own tool, D41). Read-only chunks come first; each chunk that changes something
@@ -128,7 +128,7 @@ Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, an
 
 | Chunk | Delivers |
 |---|---|
-| 10.1 ⬜ | Storage, read-only: the size of each item (known today for most sources) plus the size of its per-user folders (config, cache, data, state; the leftover folders D36 already finds), by source and by item, biggest first; sizes cached in Housekeeper's state so a second look is instant and the desktop app can show them at start (the cache D39 and change 0043 left for this phase); `housekeeper storage` (table/JSON) |
+| 10.1 ✅ | Storage, read-only: the size of each item (known today for most sources) plus the size of its per-user folders (config, cache, data, state; the leftover folders D36 already finds), by source and by item, biggest first; sizes cached in Housekeeper's state so a second look is instant and the desktop app can show them at start (the cache D39 and change 0043 left for this phase); `housekeeper storage` (table/JSON) (D67, change 0106) |
 | 10.2 ⬜ | Leftovers of apps no longer installed: items in the record of items seen (4.3) that a scan no longer finds, with the folders D36 would have named, found with the same rules and marked per D38; reviewed and moved to the Trash through the existing leftover path (D37, D43); `housekeeper leftovers` and `leftovers --remove` |
 | 10.3 ⬜ | Caches: per-user cache folders nothing installed uses (D38's rule), and each package manager's own cache (apt archives, dnf, pacman, zypper, Flatpak, npm, pip, cargo, Homebrew) with its size; user-owned ones go to the Trash, the others are cleaned with the tool's own command, through the root helper where root is needed (D40); `housekeeper caches` and `caches --clean` |
 | 10.4 ⬜ | Orphaned dependencies: what each tool says nothing needs any more (apt and dnf `autoremove` simulations, pacman's unrequired dependencies, unused Flatpak runtimes, Homebrew's `autoremove`), each as a reviewed removal plan with the tool's simulation, never one that would remove a protected package (D5, D32); `housekeeper orphans` and `orphans --remove` |
