@@ -3,7 +3,7 @@
 - **Date:** 2026-12-08
 - **Branch / PR:** `feat/orphans`, #99
 - **Plan chunks:** 10.4 (done; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `a4eed37`, and the commit list
 
 ## What changed
 - **`core::orphans` (new):** the `OrphanFinder` ability (`orphans`, `plan`), `Housekeeper::orphans(&Scan)` returning an
