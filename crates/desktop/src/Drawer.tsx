@@ -11,7 +11,8 @@ import {
   REASON_LABELS,
 } from "./library";
 import { CodeSpans, SmallIcon, SourceBadge, Tile } from "./parts";
-import { signText, type AppGroup, type LastSign, type Launcher, type Package, type SourceInfo } from "./types";
+import { signText, type AppGroup, type LastSign, type Launcher, type Package, type SourceInfo, type Update } from "./types";
+import { versionText } from "./updates";
 
 interface Props {
   /** The package to show; kept while closing so the drawer slides out with it. */
@@ -26,6 +27,12 @@ interface Props {
   onRemove: (key: string) => void;
   /** Opens the review of a new icon for `launcher` of the package shown, or of its own put back. */
   onIcon: (launcher: Launcher, restore: boolean) => void;
+  /** The update the last check found for the package shown. */
+  update: Update | undefined;
+  /** Opens the update review for the package (`source:id`). */
+  onUpdate: (key: string) => void;
+  /** Opens what is new in `update`. */
+  onNotes: (update: Update) => void;
   /** The package's tool keeps holds Housekeeper can change (D60). */
   canHold: boolean;
   /** Opens the review of holding the package shown at its version (`hold`) or releasing it. */
@@ -35,7 +42,7 @@ interface Props {
 }
 
 export function Drawer(props: Props) {
-  const { pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, onIcon, canHold, onHold, blocked } = props;
+  const { pkg, open, group, packageOf, sourceOf, onOpen, onClose, onRemove, onIcon, update, onUpdate, onNotes, canHold, onHold, blocked } = props;
   const closeRef = useRef<HTMLButtonElement>(null);
   const key = pkg ? packageKey(pkg) : null;
   useEffect(() => {
@@ -76,6 +83,20 @@ export function Drawer(props: Props) {
               </button>
             </div>
             <div className="drawer-body">
+              {update && (
+                <div className="callout info">
+                  <b>{update.security ? "Security update available." : "Update available."}</b>{" "}
+                  <span className="mono">{versionText(update.installed, update.version)}</span>
+                  <div className="callout-actions">
+                    <button type="button" className="btn small primary" onClick={() => onUpdate(packageKey(pkg))}>
+                      Update…
+                    </button>
+                    <button type="button" className="btn small" onClick={() => onNotes(update)}>
+                      What's new
+                    </button>
+                  </div>
+                </div>
+              )}
               {others.length > 0 && group && (
                 <div className="callout warn">
                   <b>Installed more than once.</b> Also installed as:

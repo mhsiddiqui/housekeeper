@@ -16,7 +16,8 @@ import {
   type SourceFilter,
 } from "./library";
 import { SourceBadge, SourceDot, Tile } from "./parts";
-import type { AppGroup, Package, Scan, SourceInfo, SourceReport } from "./types";
+import type { AppGroup, Package, Scan, SourceInfo, SourceReport, Update } from "./types";
+import { versionText } from "./updates";
 
 /** The stored scan shown while the fresh one runs. */
 export interface Stale {
@@ -53,6 +54,8 @@ interface Props {
   hidden: ReadonlySet<string>;
   /** What each chip lists for the search. */
   counts: RowCounts;
+  /** The updates the last check found, by the item (`source:id`) each is for. */
+  updateOf: ReadonlyMap<string, Update>;
   /** Empties the search. */
   onClearQuery: () => void;
 }
@@ -112,6 +115,11 @@ export function Library(props: Props) {
                 {source.label}
               </Chip>
             ))}
+          {props.updateOf.size > 0 && (
+            <Chip active={filter.kind === "updates"} onClick={() => onFilter({ kind: "updates" })} count={matching.updates}>
+              Updates available
+            </Chip>
+          )}
           {props.groupsShown.length > 0 && (
             <Chip active={filter.kind === "twice"} onClick={() => onFilter({ kind: "twice" })} count={matching.twice}>
               Installed twice
@@ -169,6 +177,7 @@ export function Library(props: Props) {
               pkg={pkg}
               source={props.sourceOf(pkg.source)}
               twice={props.groupOf.has(packageKey(pkg))}
+              update={props.updateOf.get(packageKey(pkg))}
               cursor={index === props.cursor}
               selected={props.selected === packageKey(pkg)}
               onFocus={() => props.onCursor(index)}
@@ -262,6 +271,8 @@ interface RowProps {
   pkg: Package;
   source: SourceInfo;
   twice: boolean;
+  /** The update the last check found for it. */
+  update: Update | undefined;
   cursor: boolean;
   selected: boolean;
   onFocus: () => void;
@@ -269,7 +280,7 @@ interface RowProps {
   buttonRef: (element: HTMLButtonElement | null) => void;
 }
 
-function Row({ pkg, source, twice, cursor, selected, onFocus, onOpen, buttonRef }: RowProps) {
+function Row({ pkg, source, twice, update, cursor, selected, onFocus, onOpen, buttonRef }: RowProps) {
   const name = displayName(pkg);
   const kindShown = pkg.kind === "runtime" || pkg.kind === "library" || pkg.kind === "component";
   // Its accessible name is its text, as shown: the app, its pills, ID, source, version, size, scope and date.
@@ -287,6 +298,11 @@ function Row({ pkg, source, twice, cursor, selected, onFocus, onOpen, buttonRef 
           <span className="app-name">
             <span className="title">{name}</span>
             {isCommandLineOnly(pkg) && <span className="pill">CLI</span>}
+            {update && (
+              <span className="pill accent" title={versionText(update.installed, update.version)}>
+                {update.security ? "security update" : "update available"}
+              </span>
+            )}
             {twice && <span className="pill warn">installed twice</span>}
             {pkg.protected && (
               <span className="pill info" title={pkg.protected}>

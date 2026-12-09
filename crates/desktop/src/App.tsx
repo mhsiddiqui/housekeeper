@@ -52,6 +52,7 @@ import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
 import { Dashboard, useHomeData } from "./Dashboard";
 import { NotesModal, Updates } from "./Updates";
+import { updateKey } from "./updates";
 import { UpdateModal, type UpdateTarget } from "./UpdateModal";
 import type { About, Launcher, Package, Scan, SourceInfo, SourceReport, Task, Update, UpdateCheck } from "./types";
 
@@ -331,16 +332,22 @@ export default function App() {
     () => visible.packages.filter((pkg) => isShown(pkg, showComponents)),
     [visible, showComponents],
   );
+  // The updates the last check found, by the item they are for.
+  const updateOf = useMemo(
+    () => new Map((updateCheck?.updates ?? []).map((update) => [updateKey(update), update])),
+    [updateCheck],
+  );
+  const updatable = useMemo(() => new Set(updateOf.keys()), [updateOf]);
   const rows = useMemo(
     () =>
-      libraryRows(visible.packages, visible.groups, { showComponents, filter: shownFilter, query, sort }, (id) =>
+      libraryRows(visible.packages, visible.groups, { showComponents, filter: shownFilter, query, sort, updatable }, (id) =>
         sourceOf(id).label,
       ),
-    [visible, showComponents, shownFilter, query, sort, sourceOf],
+    [visible, showComponents, shownFilter, query, sort, sourceOf, updatable],
   );
   const counts = useMemo(
-    () => rowCounts(visible.packages, visible.groups, showComponents, query),
-    [visible, showComponents, query],
+    () => rowCounts(visible.packages, visible.groups, showComponents, query, updatable),
+    [visible, showComponents, query, updatable],
   );
   const groupOf = useMemo(() => groupByKey(visible.groups), [visible]);
   const groupsShown = useMemo(
@@ -720,6 +727,7 @@ export default function App() {
                 rowRefs={rowRefs}
                 hidden={hidden}
                 counts={counts}
+                updateOf={updateOf}
                 onClearQuery={() => setQuery("")}
               />
             ) : (
@@ -740,6 +748,9 @@ export default function App() {
         onIcon={(launcher, restore) => {
           if (drawerPackage) void openIcon(drawerPackage, launcher, restore);
         }}
+        update={drawerKey !== null ? updateOf.get(drawerKey) : undefined}
+        onUpdate={(key) => setUpdating({ items: [key], allowRemovals: [] })}
+        onNotes={setNotesOf}
         canHold={
           drawerPackage !== undefined &&
           (about?.updaters ?? []).some((updater) => updater.source === drawerPackage.source && updater.holds)

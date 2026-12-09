@@ -117,7 +117,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 
 ## Phase order
 Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
-**10, then 9** (Phase 11, the tracked terminal, was dropped in change 0114, and Phase 12, backup and other platforms, in change 0120): Discover reaches the network and needs a decision on how it should feel, so it comes last.
+**10, then 9** (Phase 11, the tracked terminal, was dropped in change 0114, and Phase 12, backup and other platforms, in change 0120). Phase 9 was Discover until change 0123, which replaced it with Home.
 
 ## Phase 10: Housekeeping ✅
 Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
@@ -137,11 +137,20 @@ Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, an
 | 10.7 ✅ | Desktop app: Storage, Cleanup (leftovers, caches and orphans, reviewed and carried out through Activity) and Startup and defaults views; undo from History (D73, change 0112) |
 | 10.8 ✅ | Unused apps: decided with the owner (D74): signs Housekeeper can read without watching the user, "last sign of use" (the latest write in an item's own folders, or the last time it opened a document), shown in `housekeeper storage` and `show` and in the desktop app's Storage view and item details, and nothing when there is no sign; never a reason to remove (D74, change 0113) |
 
-## Phase 9: Discover ⬜ (last)
-Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`). Fetched by the backend, cached, HTML turned into
-sanitised text before it reaches the UI; offline snapshot fallback. Moved to the end in change 0105: it is the one
-phase that needs the network to be useful, so what Discover should feel like (and what D15 and D61 allow it to fetch)
-is decided with the owner first.
+## Phase 9: Home ⬜
+Discover (browse and install from Flathub, the Snap Store and the distribution's catalog) was designed with the owner
+and put off (change 0123, D75): it needs a way to install by name from each tool's repositories, catalogs that differ
+by distribution, and either network access or local catalogs that are missing on some systems. What replaces it is a
+landing page built only from what Housekeeper already knows, plus the missing way to update Housekeeper itself.
+
+| Chunk | Delivers |
+|---|---|
+| 9.1 ⬜ | Home, the view the app opens on: how many apps from how many sources and how much disk they take; updates available (from the last check); what Cleanup could free; the biggest apps; what needs attention (apps installed more than once, orphaned packages, environment problems); what starts at login; the last changes with Undo where there is one; a running task. Built from the scan, the last update check and the stored results of Storage and Cleanup, with nothing new fetched, and every card hidden when it has nothing to say (D75) |
+| 9.2 ⬜ | Housekeeper's own updates: the Updates view also asks whether a newer Housekeeper release exists, says what is new, and installs it from the release's file for how it was installed (`.deb`, `.rpm`, Arch package, AppImage) after checking its checksum, through the install path that already exists (inspect, review, root helper) |
+
+## Later: Discover ⬜ (not planned)
+Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`); the design notes and the findings behind the decision
+are in [change 0123](../changes/0123-plan-home-instead-of-discover.md) and [spec §17](../product/spec.md#17-discover).
 
 ## Later: Website ⬜
 A project website (what it does, install instructions, downloads from GitHub releases). Not started; planned once the
