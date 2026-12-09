@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `ci/desktop-smoke`, #117
 - **Plan chunks:** none (a finding of the review after 0125)
-- **Commits:** the commit list
+- **Commits:** `3bfc9d3`, and the commit list
 
 ## What changed
 - **Backend (`src-tauri`):** two commands, `smoke_mode` (whether `HOUSEKEEPER_SMOKE` is set) and `smoke_report` (prints
