@@ -169,7 +169,7 @@ export function Sidebar(props: Props) {
               ))}
             </div>
           )}
-          <div className="dim">{formatSize(total)} used by apps</div>
+          <div className="dim">{formatSize(total)} in apps' own files</div>
         </div>
       )}
     </aside>

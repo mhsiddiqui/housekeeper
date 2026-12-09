@@ -41,6 +41,14 @@ pub fn render(
         human_size(storage.folders_bytes),
         human_size(storage.total_bytes()),
     )?;
+    let listed = storage.listed_installed_bytes();
+    writeln!(
+        out,
+        "Of the own files, {} are the apps and tools `housekeeper list` shows (the size the desktop app's sidebar and \
+         Installed add up) and {} are libraries, runtimes and other components.",
+        human_size(listed),
+        human_size(storage.installed_bytes - listed),
+    )?;
 
     writeln!(out)?;
     let mut sources = Table::new(["SOURCE", "ITEMS", "INSTALLED", "FOLDERS", "TOTAL"]);
@@ -171,19 +179,20 @@ fn folder_text(folder: &StorageFolder, home: &Path) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use housekeeper_core::{LeftoverKind, SourceId, SourceStorage, StorageItem};
+    use housekeeper_core::{LeftoverKind, STORAGE_SCHEMA, SourceId, SourceStorage, StorageItem};
 
     use super::*;
 
     fn storage() -> Storage {
         Storage {
-            schema: 1,
+            schema: STORAGE_SCHEMA,
             measured_at: 1_000,
             items: vec![
                 StorageItem {
                     source: SourceId::new("dpkg"),
                     id: "big".into(),
                     name: "Big App".into(),
+                    listed: true,
                     installed_bytes: Some(2_000_000),
                     last_sign: Some(LastSign {
                         at: 1_796_688_000,
@@ -213,6 +222,7 @@ mod tests {
                     source: SourceId::new("dpkg"),
                     id: "small".into(),
                     name: "small".into(),
+                    listed: false,
                     installed_bytes: None,
                     last_sign: None,
                     folders: vec![StorageFolder {
@@ -263,6 +273,8 @@ mod tests {
         });
         assert!(out.starts_with("Installed items take 2.0 MB in their own files and 1.5 MB in the folders"));
         assert!(out.contains("3.5 MB in all."));
+        assert!(out.contains("Of the own files, 2.0 MB are the apps and tools `housekeeper list` shows"));
+        assert!(out.contains("and 0 B are libraries, runtimes and other components."));
         assert!(out.contains("Debian packages  3      2.0 MB     1.5 MB   3.5 MB"));
         assert!(out.contains("The 1 biggest of 2 items (`--all` lists every one):"));
         assert!(out.contains("Big App  2.0 MB     at least 1.5 MB  3.5 MB  2026-12-08 (a document)  dpkg:big"));

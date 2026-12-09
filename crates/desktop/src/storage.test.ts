@@ -3,6 +3,7 @@ import {
   filterItems,
   folderTotals,
   itemTotalText,
+  listedBytes,
   percentText,
   sharedText,
   sizeText,
@@ -18,7 +19,7 @@ function folder(bytes: number, complete = true, shared_with?: string[]): Storage
 }
 
 function item(source: string, id: string, name: string, total: number, folders: StorageFolder[] = []): StorageItem {
-  return { source, id, name, installed_bytes: null, folders, total_bytes: total };
+  return { source, id, name, listed: true, installed_bytes: null, folders, total_bytes: total };
 }
 
 describe("sizeText", () => {
@@ -109,5 +110,16 @@ describe("sharedText", () => {
     expect(sharedText(folder(1, true, ["dpkg:a", "dpkg:b"]))).toBe("Shared with dpkg:a, dpkg:b");
     expect(sharedText(folder(1))).toBe("");
     expect(sharedText(folder(1, true, []))).toBe("");
+  });
+});
+
+describe("the listed apps' share of the own files", () => {
+  it("adds up the own files of the listed items only, an unknown size counting nothing", () => {
+    const items = [
+      { ...item("dpkg", "app", "App", 0), installed_bytes: 900 },
+      { ...item("dpkg", "libc6", "libc6", 0), listed: false, installed_bytes: 5_000 },
+      { ...item("npm", "tool", "tool", 0), installed_bytes: null },
+    ];
+    expect(listedBytes({ items })).toBe(900);
   });
 });
