@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `feat/tidy-tables`, #119
 - **Plan chunks:** none (the review after 0125)
-- **Commits:** the commit list
+- **Commits:** `9e84d3f`, and the commit list
 
 ## What changed
 - **Updates:** the list shows the updates of apps only. Libraries, runtimes and components (116 of 124 on the machine
