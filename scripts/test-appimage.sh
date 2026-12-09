@@ -1,6 +1,9 @@
 #!/bin/sh
 # Starts the AppImage on a virtual display, as a user with no Housekeeper package installed, and checks that its page
-# loaded and asked its backend to scan: the scan it stores is the proof (decision D53).
+# loaded and asked its backend to scan: the scan it stores is the proof (decision D53). It is started to check itself
+# (HOUSEKEEPER_SMOKE): its page then calls every command that only reads, as a person opening each view would, and
+# the app prints "SMOKE OK" and exits, or lists the commands that failed (change 0127). A command the window may not
+# call, as the Storage view's in 0.7.0, fails here.
 #
 #   scripts/test-appimage.sh <dist-dir>
 #
@@ -31,10 +34,13 @@ home=$(mktemp -d)
 log=$(mktemp)
 code=0
 env -u XDG_CACHE_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CONFIG_HOME HOME="$home" APPIMAGE_EXTRACT_AND_RUN=1 \
-  timeout --kill-after=5 45 xvfb-run -a "$appimage" > "$log" 2>&1 || code=$?
-# timeout's 124: still running after 45 seconds, as an app that started does.
-[ "$code" = 124 ] || { cat "$log" >&2; fail "the AppImage exited with code $code within 45 seconds"; }
+  HOUSEKEEPER_SMOKE=1 timeout --kill-after=5 120 xvfb-run -a "$appimage" > "$log" 2>&1 || code=$?
+# It ends itself: 0 when every read answered, 1 with the failures printed, 124 when it was still running.
+[ "$code" != 124 ] || { cat "$log" >&2; fail "the AppImage did not finish its self-check within 120 seconds"; }
 ! grep -q 'panicked' "$log" || { cat "$log" >&2; fail "the AppImage panicked"; }
+grep -q '^SMOKE FAILED' "$log" && { cat "$log" >&2; fail "the AppImage's page could not call: $(grep -A20 '^SMOKE FAILED' "$log" | tr '\n' ' ')"; }
+[ "$code" = 0 ] && grep -q '^SMOKE OK' "$log" \
+  || { cat "$log" >&2; fail "the AppImage exited with code $code without reporting a self-check"; }
 [ -s "$home/.cache/housekeeper/scan.json" ] \
   || { cat "$log" >&2; fail "the AppImage started but its page never had the backend scan"; }
-echo "OK: $(basename "$appimage") started, loaded its page and scanned"
+echo "OK: $(basename "$appimage") started, loaded its page, scanned and answered every read: $(grep '^SMOKE OK' "$log")"
