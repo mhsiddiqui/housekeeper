@@ -355,13 +355,18 @@ Debian packages: 166 updates, against repository data from just now.
   file in the release, or the `.zsync` file's); one that does not match is removed. The new file's install plan is
   then shown, as `housekeeper install` shows it, and once you agree it takes the old copy's place: the old file, its
   menu entry and its icon go to the Trash.
-- **Housekeeper itself** is checked too (decision D76): when the installed Housekeeper is a package (`.deb`, `.rpm`,
-  Arch package) or an AppImage kept by Housekeeper, the project's latest GitHub release is asked about, and a newer
-  one is listed as an update of Housekeeper with the release's text as "what's new". `housekeeper update housekeeper`
-  downloads the release's file for how Housekeeper was installed into your download folder, checks it against the
-  checksum the release publishes, shows its install plan as `housekeeper install` does, and installs it in place of
-  the old one; the program you have open keeps running the old version until you start it again. A Housekeeper
-  installed any other way (the tarball, `cargo install`) is not checked: download the release by hand.
+- **Housekeeper itself** is checked too (decisions D76, D77): when the installed Housekeeper is a package (`.deb`,
+  `.rpm`, Arch package) or an AppImage kept by Housekeeper, the project's latest GitHub release is asked about, and a
+  newer one is listed as an update of Housekeeper with the release's text as "what's new". `housekeeper update
+  housekeeper` downloads the release's file for how Housekeeper was installed into your download folder, shows its
+  install plan as `housekeeper install` does, and installs it in place of the old one; the program you have open keeps
+  running the old version until you start it again. Every release is signed: its `SHA256SUMS` carries a
+  [minisign](https://jedisct1.github.io/minisign/) signature, `SHA256SUMS.minisig`, by a key built into Housekeeper
+  ([packaging/release/housekeeper-release.pub](packaging/release/housekeeper-release.pub)), and the download is checked
+  against the checksum in that signed list. A release without a valid signature is not installed, whatever else it
+  carries; the plan says why. To check a download yourself: `minisign -Vm SHA256SUMS -p housekeeper-release.pub`
+  (or `rsign verify -p housekeeper-release.pub -x SHA256SUMS.minisig SHA256SUMS`), then `sha256sum -c SHA256SUMS`. A
+  Housekeeper installed any other way (the tarball, `cargo install`) is not checked: download the release by hand.
 - **Housekeeper's own lookups** use HTTPS only, trust the certificates your system trusts, follow `HTTPS_PROXY`, send
   no account or cookie, and keep each answer in `~/.cache/housekeeper/web` so an unchanged one is not sent again.
   GitHub answers 60 lookups an hour without an account; when that is used up, Housekeeper waits until it resets.
