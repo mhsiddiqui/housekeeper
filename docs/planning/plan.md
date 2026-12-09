@@ -137,7 +137,7 @@ Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, an
 | 10.7 ✅ | Desktop app: Storage, Cleanup (leftovers, caches and orphans, reviewed and carried out through Activity) and Startup and defaults views; undo from History (D73, change 0112) |
 | 10.8 ✅ | Unused apps: decided with the owner (D74): signs Housekeeper can read without watching the user, "last sign of use" (the latest write in an item's own folders, or the last time it opened a document), shown in `housekeeper storage` and `show` and in the desktop app's Storage view and item details, and nothing when there is no sign; never a reason to remove (D74, change 0113) |
 
-## Phase 9: Home ⬜
+## Phase 9: Home ✅
 Discover (browse and install from Flathub, the Snap Store and the distribution's catalog) was designed with the owner
 and put off (change 0123, D75): it needs a way to install by name from each tool's repositories, catalogs that differ
 by distribution, and either network access or local catalogs that are missing on some systems. What replaces it is a
@@ -145,7 +145,7 @@ landing page built only from what Housekeeper already knows, plus the missing wa
 
 | Chunk | Delivers |
 |---|---|
-| 9.1 ⬜ | Home, the view the app opens on: how many apps from how many sources and how much disk they take; updates available (from the last check); what Cleanup could free; the biggest apps; what needs attention (apps installed more than once, orphaned packages, environment problems); what starts at login; the last changes with Undo where there is one; a running task. Built from the scan, the last update check and the stored results of Storage and Cleanup, with nothing new fetched, and every card hidden when it has nothing to say (D75) |
+| 9.1 ✅ | Home, the view the app opens on: how many apps from how many sources and how much disk they take, a search of the installed apps and "Install from file"; updates available (from the last check, with a button to check again); what Cleanup would free (its ticked caches and the cache folders of apps that are gone); the biggest apps (from the stored Storage result); what needs attention (security updates, apps installed more than once, orphaned packages, suggested environment fixes); the desktop entries that start at login; the last changes; a running task. Built from the scan, the last update check and reads that only look at files, never fetching anything; the quick reads are made each time Home is shown, the scanning ones once and again after a change, and a card that cannot be read says so on its own (D75, change 0125) |
 | 9.2 ⬜ | Housekeeper's own updates: the Updates view also asks whether a newer Housekeeper release exists, says what is new, and installs it from the release's file for how it was installed (`.deb`, `.rpm`, Arch package, AppImage) after checking its checksum, through the install path that already exists (inspect, review, root helper) |
 
 ## Later: Discover ⬜ (not planned)
