@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `docs/plan-home`, #113
 - **Plan chunks:** 9.1, 9.2 (new), Discover moved to "Later" (see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `e064c42`, and the commit list
 
 ## What changed
 - **[Plan](../planning/plan.md):** Phase 9 is now Home, in two chunks: 9.1 the Home view built from local data, 9.2
