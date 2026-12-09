@@ -7,9 +7,13 @@
 .su-table th { text-align: left; font-weight: 600; color: var(--dim); font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .su-table td { padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: top; }
 .su-table tbody tr:first-child td { border-top: 0; }
-.su-table .su-sub { display: block; color: var(--muted); font-size: 12.5px; word-break: break-all; }
-.su-table .su-name { font-weight: 560; word-break: break-word; }
-.su-table .su-command { word-break: break-all; max-width: 280px; }
+.su-table .su-sub { display: block; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.su-table .su-name { font-weight: 560; overflow-wrap: anywhere; }
+.su-table .su-name .pill { margin-left: 6px; font-weight: 400; }
+.su-table .su-who { width: 38%; min-width: 220px; }
+.su-table .su-state { white-space: nowrap; }
+.su-table .su-command { width: 38%; font-size: 12px; overflow-wrap: anywhere; }
+.su-table .su-command span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .su-table .su-act { white-space: nowrap; }
 .su-table .su-pick { display: flex; gap: 6px; align-items: center; }
 .su-table .su-pick select { max-width: 220px; }

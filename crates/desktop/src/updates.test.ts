@@ -7,6 +7,7 @@ import {
   reportText,
   stillOffered,
   updateAllKeys,
+  updateFilter,
   updatesBySource,
   versionText,
 } from "./updates";
@@ -120,5 +121,20 @@ describe("Housekeeper's own update", () => {
     expect(housekeeperUpdate(check)?.version).toBe("0.8.0");
     expect(housekeeperUpdate({ updates: [check.updates[0]] } as UpdateCheck)).toBeUndefined();
     expect(housekeeperUpdate(null)).toBeUndefined();
+  });
+});
+
+describe("the update filter", () => {
+  const update = (id: string, security?: boolean) => ({ source: "dpkg", id, name: id, version: "2", security }) as Update;
+  const isApp = (u: Update) => u.id !== "libssl3";
+
+  it("leaves out libraries and components unless asked, and keeps only security fixes when asked", () => {
+    const updates = [update("firefox", true), update("vim"), update("libssl3", true)];
+    const keep = (appsOnly: boolean, securityOnly: boolean) =>
+      updates.filter(updateFilter({ appsOnly, securityOnly, isApp })).map((u) => u.id);
+    expect(keep(true, false)).toEqual(["firefox", "vim"]);
+    expect(keep(false, false)).toEqual(["firefox", "vim", "libssl3"]);
+    expect(keep(true, true)).toEqual(["firefox"]);
+    expect(keep(false, true)).toEqual(["firefox", "libssl3"]);
   });
 });

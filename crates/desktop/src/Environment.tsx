@@ -13,6 +13,7 @@ import {
   pathAddedBy,
   preferredPath,
   readersText,
+  scopeSettings,
   setInText,
   settingsByKind,
   tilde,
@@ -50,6 +51,7 @@ export function Environment({ version, home, onReview }: Props) {
   const [query, setQuery] = useState("");
   const [reader, setReader] = useState<Reader | null>(null);
   const [allFixes, setAllFixes] = useState(false);
+  const [showSystem, setShowSystem] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,6 +83,9 @@ export function Environment({ version, home, onReview }: Props) {
     ((setting.kind === "variable" || setting.kind === "alias") && setting.name.toLowerCase().includes(q)) ||
     (setting.text ?? "").toLowerCase().includes(q) ||
     setting.location.file.toLowerCase().includes(q);
+
+  const variables = scopeSettings(kinds?.variables.filter(matches) ?? [], home, showSystem);
+  const aliases = scopeSettings(kinds?.aliases.filter(matches) ?? [], home, showSystem);
 
   const add = () =>
     onReview({
@@ -126,6 +131,12 @@ export function Environment({ version, home, onReview }: Props) {
           })}
         </div>
         <div className="grow" />
+        {tab !== "path" && (
+          <label className="toggle">
+            <input type="checkbox" checked={showSystem} onChange={(event) => setShowSystem(event.target.checked)} />
+            Show the system's files
+          </label>
+        )}
         {tab !== "path" && (
           <input
             type="search"
@@ -203,10 +214,12 @@ export function Environment({ version, home, onReview }: Props) {
           {tab === "variables" && (
             <>
               <SettingsTable
-                settings={kinds.variables.filter(matches)}
+                settings={variables.shown}
                 home={home}
                 label="Variables"
-                empty={q ? "No variable matches." : "No startup file sets a variable."}
+                empty={q ? "No variable matches." : "None of your startup files sets a variable."}
+                hidden={variables.hidden}
+                onShowSystem={() => setShowSystem(true)}
                 onReview={onReview}
               />
               {kinds.commands.length > 0 && (
@@ -231,10 +244,12 @@ export function Environment({ version, home, onReview }: Props) {
           )}
           {tab === "aliases" && (
             <SettingsTable
-              settings={kinds.aliases.filter(matches)}
+              settings={aliases.shown}
               home={home}
               label="Aliases"
-              empty={q ? "No alias matches." : "No startup file sets an alias."}
+              empty={q ? "No alias matches." : "None of your startup files sets an alias."}
+              hidden={aliases.hidden}
+              onShowSystem={() => setShowSystem(true)}
               onReview={onReview}
             />
           )}
@@ -264,15 +279,20 @@ function SettingsTable({
   home,
   label,
   empty,
+  hidden,
+  onShowSystem,
   onReview,
 }: {
   settings: Setting[];
   home: string;
   label: string;
   empty: string;
+  /** How many of the system's are left out. */
+  hidden: number;
+  onShowSystem: () => void;
   onReview: (target: EnvTarget) => void;
 }) {
-  return (
+  return (<>
     <div className="table" role="table" aria-label={label}>
       <div className="tr env-row th" role="row">
         <div role="columnheader">Name</div>
@@ -291,6 +311,15 @@ function SettingsTable({
         ))
       )}
     </div>
+    {hidden > 0 && (
+      <p className="note muted">
+        {hidden} more {hidden === 1 ? "is" : "are"} set by the system's own files, which Housekeeper does not change.{" "}
+        <button type="button" className="link" onClick={onShowSystem}>
+          Show them
+        </button>
+      </p>
+    )}
+    </>
   );
 }
 

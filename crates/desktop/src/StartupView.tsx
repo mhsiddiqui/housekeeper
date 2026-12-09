@@ -8,7 +8,6 @@ import {
   hiddenUnitsText,
   howText,
   kindText,
-  originText,
   startupActionText,
   visibleDefaults,
   visibleStartup,
@@ -156,9 +155,6 @@ function LoginSection({ section, onReview }: { section: Section<Startup>; onRevi
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
-                    <th scope="col">Kind</th>
-                    <th scope="col">From</th>
-                    <th scope="col">Made by</th>
                     <th scope="col">Command</th>
                     <th scope="col">At login</th>
                     <th scope="col">
@@ -184,24 +180,27 @@ function LoginRow({ entry, onReview }: { entry: StartupEntry; onReview: Props["o
   const action = startupActionText(entry);
   return (
     <tr>
-      <td>
-        <span className="su-name">{entry.name}</span>
+      <td className="su-who">
+        <span className="su-name">
+          {entry.name}
+          {entry.from === "user" && <span className="pill">yours</span>}
+          {entry.kind !== "autostart" && <span className="pill">{kindText(entry.kind)}</span>}
+        </span>
         <span className="su-sub mono">{entry.id}</span>
+        <span className="su-sub">
+          {entry.owner ? `Made by ${entry.owner.name}` : "Made by you or by a program, not by a package"}
+        </span>
       </td>
-      <td>{kindText(entry.kind)}</td>
-      <td>{originText(entry.from)}</td>
-      <td>
-        {entry.owner ? (
-          <>
-            {entry.owner.name}
-            {entry.owner.key && <span className="su-sub mono">{entry.owner.key}</span>}
-          </>
+      <td className="su-command">
+        {entry.command ? (
+          <span className="mono" title={entry.command}>
+            {entry.command}
+          </span>
         ) : (
-          <span title="made by you or by a program, not by a package">—</span>
+          "—"
         )}
       </td>
-      <td className="su-command">{entry.command ? <span className="mono">{entry.command}</span> : "—"}</td>
-      <td>
+      <td className="su-state">
         {entry.enabled ? <span className="pill ok">starts</span> : <span className="pill">does not start</span>}
         {entry.off_because && <span className="su-state-why">{entry.off_because}</span>}
       </td>

@@ -213,3 +213,18 @@ export function lineGroups(lines: LineChange[]): { file: string; line?: number; 
   }
   return groups;
 }
+
+/**
+ * The settings of the user's own startup files (under `home`) first and, with `showSystem`, those of the system's files
+ * after them; without it the system's are only counted. With no `home` known nothing is the user's, so all are shown.
+ */
+export function scopeSettings<T extends { location: { file: string } }>(
+  settings: T[],
+  home: string,
+  showSystem: boolean,
+): { shown: T[]; hidden: number } {
+  if (home === "") return { shown: settings, hidden: 0 };
+  const yours = settings.filter((setting) => setting.location.file.startsWith(`${home}/`));
+  const system = settings.filter((setting) => !setting.location.file.startsWith(`${home}/`));
+  return showSystem ? { shown: [...yours, ...system], hidden: 0 } : { shown: yours, hidden: system.length };
+}

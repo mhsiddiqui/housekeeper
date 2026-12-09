@@ -9,11 +9,6 @@ export function kindText(kind: StartupEntry["kind"]): string {
   return kind === "autostart" ? "desktop entry" : "systemd unit";
 }
 
-/** Whose the file is. */
-export function originText(from: StartupEntry["from"]): string {
-  return from === "user" ? "you" : "the system";
-}
-
 /** Only a desktop entry can be turned on or off here; a unit is changed with systemctl. */
 export function isChangeable(entry: StartupEntry): boolean {
   return entry.kind === "autostart";
@@ -38,15 +33,16 @@ export function startupMatches(entry: StartupEntry, query: string): boolean {
 }
 
 /**
- * The entries to list, in their order. Units show only when asked for; `hiddenUnits` counts the ones the search
- * matches that this leaves out.
+ * The entries to list: yours first, then the system's, each in their order. Units show only when asked for;
+ * `hiddenUnits` counts the ones the search matches that this leaves out.
  */
 export function visibleStartup(
   entries: StartupEntry[],
   query: string,
   showUnits: boolean,
 ): { rows: StartupEntry[]; hiddenUnits: number } {
-  const found = entries.filter((entry) => startupMatches(entry, query));
+  const matching = entries.filter((entry) => startupMatches(entry, query));
+  const found = [...matching.filter((entry) => entry.from === "user"), ...matching.filter((entry) => entry.from !== "user")];
   if (showUnits) return { rows: found, hiddenUnits: 0 };
   const rows = found.filter(isChangeable);
   return { rows, hiddenUnits: found.length - rows.length };

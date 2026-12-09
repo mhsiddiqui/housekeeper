@@ -10,6 +10,7 @@ import {
   stillOffered,
   updateAllKeys,
   updateKey,
+  updateFilter,
   updatesBySource,
   versionText,
 } from "./updates";
@@ -27,12 +28,16 @@ interface Props {
   onUpdate: (items: string[] | null) => void;
   /** Opens what is new in `update`. */
   onNotes: (update: Update) => void;
+  /** Whether `update` is for an app, not a library, runtime or component. */
+  isApp: (update: Update) => boolean;
 }
 
 /** What can be updated, from the last check (D57), and the buttons that review and install updates. */
-export function Updates({ check, checking, error, onCheck, updaters, onUpdate, onNotes }: Props) {
+export function Updates({ check, checking, error, onCheck, updaters, onUpdate, onNotes, isApp }: Props) {
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
+  const [showComponents, setShowComponents] = useState(false);
+  const [securityOnly, setSecurityOnly] = useState(false);
 
   // A new check keeps only the chosen updates it still offers.
   useEffect(() => {
@@ -43,7 +48,16 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
   const all = check ? updateAllKeys(check, updaters) : [];
   const leftOut = check ? leftOutOfAll(check, updaters) : 0;
   const own = housekeeperUpdate(check);
-  const groups = check ? updatesBySource(check, query) : [];
+  const keep = updateFilter({ appsOnly: !showComponents, securityOnly, isApp });
+  const groups = check ? updatesBySource(check, query, keep) : [];
+  // What the list leaves out only because it is a library, runtime or component.
+  const hiddenComponents =
+    check && !showComponents
+      ? updatesBySource(check, query, updateFilter({ appsOnly: false, securityOnly, isApp })).reduce(
+          (total, group) => total + group.updates.filter((update) => !isApp(update)).length,
+          0,
+        )
+      : 0;
   const searching = query.trim() !== "";
   const failed = check ? check.sources.filter((report) => report.status.state === "failed") : [];
   const inAll = new Set(updaters.filter((updater) => updater.in_update_all).map((updater) => updater.source));
@@ -108,6 +122,18 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
           Update all ({all.length})…
         </button>
       </div>
+      {check && check.updates.length > 0 && (
+        <div className="toolbar update-filters">
+          <label className="toggle">
+            <input type="checkbox" checked={showComponents} onChange={(event) => setShowComponents(event.target.checked)} />
+            Show libraries and components
+          </label>
+          <label className="toggle">
+            <input type="checkbox" checked={securityOnly} onChange={(event) => setSecurityOnly(event.target.checked)} />
+            Security fixes only
+          </label>
+        </div>
+      )}
       {own && !checking && (
         <div className="callout info with-action" role="status">
           <div className="grow">
@@ -147,6 +173,13 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
             title="Some sources could not be checked"
             items={failed.map((report) => `${report.label}: ${reportText(report, now)}`)}
           />
+          {hiddenComponents > 0 && (
+            <p className="note muted update-note">
+              {hiddenComponents} more {hiddenComponents === 1 ? "update is" : "updates are"} for libraries and
+              components that other software needs; “Show libraries and components” lists them. “Update all” takes them
+              too.
+            </p>
+          )}
           {shownKeys.length > 1 && (
             <label className="toggle update-choose-all">
               <input type="checkbox" checked={allShownChosen} onChange={toggleShown} />
@@ -163,8 +196,26 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
                       Clear search
                     </button>
                   </>
-                ) : (
+                ) : check.updates.length === 0 ? (
                   "Everything is up to date."
+                ) : (
+                  <>
+                    {securityOnly
+                      ? hiddenComponents > 0
+                        ? "No app has a security fix."
+                        : "No update fixes a security problem."
+                      : "No app has an update."}{" "}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        setShowComponents(true);
+                        setSecurityOnly(false);
+                      }}
+                    >
+                      Show everything
+                    </button>
+                  </>
                 )}
               </div>
             </div>

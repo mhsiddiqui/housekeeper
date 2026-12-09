@@ -27,13 +27,28 @@ export function matchesUpdate(update: Update, sourceLabel: string, query: string
  * The check's updates grouped by source, in the check's source order; sources with no update are left out. With a
  * `query`, only the updates that fit it.
  */
-export function updatesBySource(check: UpdateCheck, query = ""): { report: CheckReport; updates: Update[] }[] {
+export function updatesBySource(
+  check: UpdateCheck,
+  query = "",
+  keep: (update: Update) => boolean = () => true,
+): { report: CheckReport; updates: Update[] }[] {
   return check.sources
     .map((report) => ({
       report,
-      updates: check.updates.filter((update) => update.source === report.id && matchesUpdate(update, report.label, query)),
+      updates: check.updates.filter(
+        (update) => update.source === report.id && keep(update) && matchesUpdate(update, report.label, query),
+      ),
     }))
     .filter((group) => group.updates.length > 0);
+}
+
+/** Which updates the list keeps: with `appsOnly`, only those of apps (not libraries, runtimes and components); with `securityOnly`, only those that fix a security problem. */
+export function updateFilter(options: {
+  appsOnly: boolean;
+  securityOnly: boolean;
+  isApp: (update: Update) => boolean;
+}): (update: Update) => boolean {
+  return (update) => (!options.appsOnly || options.isApp(update)) && (!options.securityOnly || update.security === true);
 }
 
 /** The updates "Update all" takes: those of sources whose tool keeps holds (D58); the rest only when chosen. */

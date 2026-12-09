@@ -32,6 +32,7 @@ import {
   groupByKey,
   groupsWithShown,
   isShown,
+  isUsersChoice,
   libraryRows,
   rowCounts,
   packageIcon,
@@ -672,6 +673,11 @@ export default function App() {
                 updaters={about?.updaters ?? []}
                 onUpdate={(items) => setUpdating({ items, allowRemovals: [] })}
                 onNotes={setNotesOf}
+                isApp={(update) => {
+                  const pkg = byKey.get(updateKey(update));
+                  // An update of something the scan does not list is shown: it is not known to be a library.
+                  return pkg === undefined || isUsersChoice(pkg);
+                }}
               />
             ) : view === "install" ? (
               <Install onQueued={queued} />
