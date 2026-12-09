@@ -31,6 +31,7 @@ interface Props {
 /** What can be updated, from the last check (D57), and the buttons that review and install updates. */
 export function Updates({ check, checking, error, onCheck, updaters, onUpdate, onNotes }: Props) {
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState("");
 
   // A new check keeps only the chosen updates it still offers.
   useEffect(() => {
@@ -40,9 +41,21 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
   const now = Math.floor(Date.now() / 1000);
   const all = check ? updateAllKeys(check, updaters) : [];
   const leftOut = check ? leftOutOfAll(check, updaters) : 0;
-  const groups = check ? updatesBySource(check) : [];
+  const groups = check ? updatesBySource(check, query) : [];
+  const searching = query.trim() !== "";
   const failed = check ? check.sources.filter((report) => report.status.state === "failed") : [];
   const inAll = new Set(updaters.filter((updater) => updater.in_update_all).map((updater) => updater.source));
+  const shownKeys = groups.flatMap(({ updates }) => updates.map(updateKey));
+  const allShownChosen = shownKeys.length > 0 && shownKeys.every((key) => chosen.has(key));
+  const toggleShown = () =>
+    setChosen((current) => {
+      const next = new Set(current);
+      for (const key of shownKeys) {
+        if (allShownChosen) next.delete(key);
+        else next.add(key);
+      }
+      return next;
+    });
   const toggle = (key: string) =>
     setChosen((current) => {
       const next = new Set(current);
@@ -64,6 +77,16 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
         <button type="button" className={`btn${check ? "" : " primary"}`} onClick={onCheck} disabled={checking}>
           {checking ? "Checking…" : "Check now"}
         </button>
+        {check && check.updates.length > 0 && (
+          <input
+            type="search"
+            className="text update-search"
+            placeholder="Search updates"
+            aria-label="Search updates"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        )}
         <div className="grow" />
         <button
           type="button"
@@ -107,9 +130,26 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
             title="Some sources could not be checked"
             items={failed.map((report) => `${report.label}: ${reportText(report, now)}`)}
           />
+          {shownKeys.length > 1 && (
+            <label className="toggle update-choose-all">
+              <input type="checkbox" checked={allShownChosen} onChange={toggleShown} />
+              {searching ? `Choose all ${shownKeys.length} matching` : `Choose all ${shownKeys.length}`}
+            </label>
+          )}
           {groups.length === 0 ? (
             <div className="list">
-              <div className="empty">Everything is up to date.</div>
+              <div className="empty">
+                {searching ? (
+                  <>
+                    No update matches “{query.trim()}”.{" "}
+                    <button type="button" className="link" onClick={() => setQuery("")}>
+                      Clear search
+                    </button>
+                  </>
+                ) : (
+                  "Everything is up to date."
+                )}
+              </div>
             </div>
           ) : (
             groups.map(({ report, updates }) => {

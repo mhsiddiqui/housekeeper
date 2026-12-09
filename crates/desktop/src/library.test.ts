@@ -39,7 +39,13 @@ function pkg(source: string, id: string, fields: Partial<Package> = {}): Package
   };
 }
 
-const defaults: LibraryOptions = { showComponents: false, filter: { kind: "all" }, query: "", sort: DEFAULT_SORT };
+const defaults: LibraryOptions = {
+  showComponents: false,
+  filter: { kind: "all" },
+  query: "",
+  sort: DEFAULT_SORT,
+  updatable: new Set(),
+};
 const label = (source: string) => source;
 const ids = (packages: Package[]) => packages.map((p) => p.id);
 
@@ -174,7 +180,7 @@ describe("what each chip counts for a search", () => {
   ];
 
   it("counts everything, each source and the copies installed twice when nothing is searched for", () => {
-    const counts = rowCounts(packages, groups, false, "");
+    const counts = rowCounts(packages, groups, false, "", new Set());
     expect(counts.all).toBe(4);
     expect([...counts.bySource]).toEqual([
       ["flatpak", 1],
@@ -185,12 +191,25 @@ describe("what each chip counts for a search", () => {
   });
 
   it("counts only what matches the search, so a chip says what it would list", () => {
-    const counts = rowCounts(packages, groups, false, "firefox");
+    const counts = rowCounts(packages, groups, false, "firefox", new Set());
     expect(counts.all).toBe(2);
     expect(counts.bySource.get("snap")).toBe(1);
     expect(counts.bySource.get("dpkg")).toBeUndefined();
     expect(counts.twice).toBe(2);
-    expect(rowCounts(packages, groups, false, "vim").twice).toBe(0);
+    expect(rowCounts(packages, groups, false, "vim", new Set()).twice).toBe(0);
+  });
+});
+
+describe("apps with an update", () => {
+  const packages = [pkg("dpkg", "firefox"), pkg("dpkg", "vim"), pkg("snap", "firefox"), pkg("dpkg", "libssl3", { kind: "library" })];
+  const updatable = new Set(["dpkg:firefox", "dpkg:libssl3"]);
+
+  it("lists only the apps the last check found an update for, and counts them for the search", () => {
+    const options = { ...defaults, filter: { kind: "updates" } as const, updatable };
+    expect(ids(libraryRows(packages, [], options, label))).toEqual(["firefox"]);
+    expect(rowCounts(packages, [], false, "", updatable).updates).toBe(1);
+    expect(rowCounts(packages, [], false, "vim", updatable).updates).toBe(0);
+    expect(rowCounts(packages, [], true, "", updatable).updates).toBe(2);
   });
 });
 
