@@ -6,6 +6,9 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Changed
+- Desktop app: Updates lists the updates of apps and puts libraries and components behind "Show libraries and components",
+  with "Security fixes only"; the Startup table has fewer columns and lists your entries first; Environment shows the
+  settings of your own startup files and keeps the system's behind "Show the system's files".
 - The disk figures now say what they count: `housekeeper storage` and the desktop app's Storage view split the own files into
   the apps and tools the list shows and the libraries, runtimes and components they need; the sidebar, Home and
   Installed say "own files". The stored storage result is measured again once (its format gained a field).

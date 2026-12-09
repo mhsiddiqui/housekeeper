@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { changeTitle, findingText, fixTab, folderNotes, preferredPath, readersText, tilde } from "./environment";
+import {
+  changeTitle,
+  findingText,
+  fixTab,
+  folderNotes,
+  preferredPath,
+  readersText,
+  scopeSettings,
+  tilde,
+} from "./environment";
 import type { Environment } from "./types";
 
 describe("readersText", () => {
@@ -89,5 +98,22 @@ describe("fixTab", () => {
     expect(fixTab({ kind: "obsolete", name: "fgrep", command: "fgrep" })).toBe("aliases");
     expect(fixTab({ kind: "missing", folder: "/opt/gone" })).toBe("path");
     expect(fixTab({ kind: "repeated", folder: "/opt/bin" })).toBe("path");
+  });
+});
+
+describe("yours and the system's settings", () => {
+  const at = (file: string) => ({ location: { file } });
+  const settings = [at("/etc/profile.d/a.sh"), at("/home/u/.bashrc"), at("/etc/environment"), at("/home/u/.profile")];
+
+  it("shows the ones in the user's files, and the system's only when asked, after them", () => {
+    expect(scopeSettings(settings, "/home/u", false)).toEqual({ shown: [settings[1], settings[3]], hidden: 2 });
+    expect(scopeSettings(settings, "/home/u", true)).toEqual({
+      shown: [settings[1], settings[3], settings[0], settings[2]],
+      hidden: 0,
+    });
+  });
+
+  it("shows everything until the home folder is known", () => {
+    expect(scopeSettings(settings, "", false)).toEqual({ shown: settings, hidden: 0 });
   });
 });

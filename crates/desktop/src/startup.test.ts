@@ -6,7 +6,6 @@ import {
   howText,
   kindText,
   modalTitle,
-  originText,
   startupActionText,
   startupHowText,
   visibleDefaults,
@@ -50,6 +49,16 @@ describe("what starts at login", () => {
     expect(hiddenUnits).toBe(2);
   });
 
+  it("puts yours before the system's, each in their order", () => {
+    const entries = [
+      entry("autostart:a.desktop", { from: "system" }),
+      entry("autostart:b.desktop"),
+      entry("autostart:c.desktop", { from: "system" }),
+      entry("autostart:d.desktop"),
+    ];
+    expect(visibleStartup(entries, "", false).rows.map((row) => row.name)).toEqual(["b.desktop", "d.desktop", "a.desktop", "c.desktop"]);
+  });
+
   it("lists units too when asked, in their order", () => {
     const { rows, hiddenUnits } = visibleStartup(ENTRIES, "", true);
     expect(rows).toHaveLength(4);
@@ -70,11 +79,9 @@ describe("what starts at login", () => {
     expect(startupActionText(entry("unit:a.service"))).toBeNull();
   });
 
-  it("names the kind and whose file it is", () => {
+  it("names the kind", () => {
     expect(kindText("autostart")).toBe("desktop entry");
     expect(kindText("user-unit")).toBe("systemd unit");
-    expect(originText("user")).toBe("you");
-    expect(originText("system")).toBe("the system");
   });
 
   it("pluralises the hidden count", () => {
