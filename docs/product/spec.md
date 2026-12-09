@@ -275,6 +275,9 @@ script-installed tools (start with the ~50 most common). Anything still unknown 
   languages such as Urdu are supported.
 
 ### 17. Discover
+> **Put off** (change 0123, D75): the plan's Phase 9 is a Home page built from local data instead. This section is the
+> design Discover would start from.
+
 - Home page:
   - A guide/editorial hero (e.g. "Flatpak, Snap or AppImage?").
   - A personal card (e.g. "Free up 29.5 GB" → Storage).
