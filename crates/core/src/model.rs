@@ -192,6 +192,16 @@ pub struct Metainfo {
 }
 
 impl Package {
+    /// Installed on purpose and something a person uses directly: what a list of installed apps shows by default (the
+    /// rest is dependencies, libraries, runtimes and components).
+    pub fn is_users_choice(&self) -> bool {
+        matches!(self.reason, InstallReason::Explicit | InstallReason::Unknown)
+            && !matches!(
+                self.kind,
+                PackageKind::Library | PackageKind::Runtime | PackageKind::Component
+            )
+    }
+
     pub fn new(source: SourceId, id: impl Into<String>, name: impl Into<String>, scope: Scope) -> Self {
         Self {
             source,

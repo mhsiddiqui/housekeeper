@@ -7,6 +7,7 @@ import {
   filterItems,
   itemFoldersText,
   itemTotalText,
+  listedBytes,
   percentText,
   sharedText,
   sizeText,
@@ -138,7 +139,11 @@ export function Storage({ sourceOf, onOpenItem }: Props) {
             <div className="st-tile">
               <div className="dim">Own files</div>
               <div className="st-big">{formatSize(data.installed_bytes)}</div>
-              <div className="desc muted">Where the source reports a size</div>
+              <div className="desc muted">
+                {formatSize(listedBytes(data))} are the apps and tools Installed lists (the size in the sidebar and on
+                Home); {formatSize(data.installed_bytes - listedBytes(data))} are libraries, runtimes and other
+                components
+              </div>
             </div>
             <div className="st-tile">
               <div className="dim">Folders</div>

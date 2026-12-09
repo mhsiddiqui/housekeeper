@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use housekeeper_core::{InstallReason, Package, PackageKind, Scan};
+use housekeeper_core::{Package, Scan};
 
 /// What `housekeeper list` shows: the filtered packages, or only the apps installed more than once.
 pub struct View {
@@ -18,7 +18,7 @@ pub struct Filter {
 
 impl Filter {
     pub fn keeps(&self, package: &Package) -> bool {
-        (self.all || is_users_choice(package)) && self.matches_search(package)
+        (self.all || package.is_users_choice()) && self.matches_search(package)
     }
 
     fn matches_search(&self, package: &Package) -> bool {
@@ -30,15 +30,6 @@ impl Filter {
             .flatten()
             .any(|text| text.to_lowercase().contains(&needle))
     }
-}
-
-/// Installed on purpose and something a person uses directly.
-fn is_users_choice(package: &Package) -> bool {
-    matches!(package.reason, InstallReason::Explicit | InstallReason::Unknown)
-        && !matches!(
-            package.kind,
-            PackageKind::Library | PackageKind::Runtime | PackageKind::Component
-        )
 }
 
 /// Keeps the groups with at least one install the filter keeps, and all of their installs (the point is to see every
@@ -75,7 +66,7 @@ pub fn keep_duplicates(scan: &mut Scan, filter: &Filter) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use housekeeper_core::{AppGroup, Scope, SourceId, SystemInfo};
+    use housekeeper_core::{AppGroup, InstallReason, PackageKind, Scope, SourceId, SystemInfo};
 
     fn package(name: &str, reason: InstallReason, kind: PackageKind) -> Package {
         let mut package = Package::new(SourceId::new("test"), name, name, Scope::System);

@@ -595,7 +595,8 @@ items; `--limit N` and `--all` change how many, and `--folders` lists the folder
 
 ```text
 $ housekeeper storage --limit 2 --folders
-Installed items take 26.4 GB in their own files and 5.2 GB in the folders named after them (settings, caches and data): 31.6 GB in all.
+Installed items take 26.4 GB in their own files and 5.8 GB in the folders named after them (settings, caches and data): 32.2 GB in all.
+Of the own files, 9.5 GB are the apps and tools `housekeeper list` shows (the size the desktop app's sidebar and Installed add up) and 16.8 GB are libraries, runtimes and other components.
 
 SOURCE           ITEMS  INSTALLED  FOLDERS   TOTAL
 Debian packages  2136   14.2 GB    3.2 GB    17.3 GB
@@ -609,6 +610,9 @@ Visual Studio Code (dpkg:code)
   ~/.cache/Code  cache, 456.5 kB
 ```
 
+- **Two sizes, one total.** The total counts every installed item, libraries, runtimes and components included. The
+  desktop app's sidebar, Home and Installed add up only the own files of the apps and tools they list, which is the
+  "9.5 GB are the apps and tools" part of the second line; the rest of the own files is what those apps need.
 - **Only folders named after an item** are counted. The rest of your cache and data folders belongs to no item
   Housekeeper can name; cleaning them is for a later release.
 - **A folder two items name** (the same app from a `.deb` and a snap) is in the total of each, and once in the totals
