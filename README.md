@@ -12,9 +12,7 @@ their format intends.
 It is a front door to the native tools, not a replacement for them: it reads what they already know and, when it
 changes something, it asks them to do it.
 
-> **Status:** early development. Housekeeper lists software, removes it, and installs downloaded package files,
-> Flatpak and Snap files and AppImages, from the command line or its desktop app; see the
-> [build plan](docs/planning/plan.md).
+> **Status:** v0.8.0 — lists, removes, installs, updates, manages environment and startup, cleans up disk. See [releases](https://github.com/mhsiddiqui/housekeeper/releases).
 
 ## Why
 Linux software arrives through many channels, and each keeps its own list. `apt list --installed` knows nothing about
@@ -966,85 +964,9 @@ Derivatives work through `ID_LIKE` in `/etc/os-release` (Linux Mint, Pop!_OS, Ro
 CachyOS…). On a distribution none of the package managers claims, Housekeeper uses whichever of dpkg, rpm or pacman
 is installed, and every other source works as usual.
 
-## Build from source
-You need Rust 1.85 or newer.
-
-```sh
-git clone https://github.com/mhsiddiqui/housekeeper.git
-cd housekeeper
-cargo build --release -p housekeeper-cli
-./target/release/housekeeper list
-```
-
-`scripts/build-desktop.sh` then `scripts/package.sh` build the same packages and AppImage as a release (they need
-the `x86_64-unknown-linux-musl` Rust target, the musl C compiler (`musl-tools` on Debian and Ubuntu),
-[nfpm](https://nfpm.goreleaser.com), and what the desktop app needs below). Running the checks and contributing are
-described in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-To build only the desktop app you need Rust 1.92 or newer, Node.js 22 and WebKitGTK's development files
-(`sudo apt install libwebkit2gtk-4.1-dev librsvg2-dev` on Debian and Ubuntu):
-
-```sh
-cd crates/desktop
-npm ci
-npm run tauri build -- --no-bundle
-./src-tauri/target/release/housekeeper-desktop
-```
-
-The desktop app opens on the list of everything installed, the same as `housekeeper list`: search, filters by source,
-sorting by any column (click its header; again to turn it around), and the details of each item. It shows the last
-scan at once and scans again in the background, naming the sources whose package database changed since. "Remove…" in
-an item's details shows the same plan as `housekeeper remove --dry-run` (steps, what else would go, leftover folders and
-startup-file lines to tick), and "Install from file" takes a file you drop on the window or choose with "Choose a
-file…" from anywhere on the computer, as `housekeeper inspect` and `install` would. "Change icon…" in an item's
-details gives the app's menu entry an image you choose (PNG or SVG): a copy of its entry with that icon goes into
-`~/.local/share/applications`, which menus read first, and "Restore original icon" moves that copy and the image to
-the Trash again; removing the
-app takes them too. Updates shows the last update check at once and checks again only when you ask ("Check now"); you
-can read what is new in an update, then update chosen items, one, or all ("Update all" takes the package managers that
-keep holds, as `housekeeper update --all` does), after the same review `housekeeper update` shows. A new build of an
-AppImage is downloaded first; Activity then offers its install review, and installing it replaces the old copy. An
-item's details offer "Hold at this version…" or "Release hold…" where its package manager keeps holds. Changes run one
-at a time; Activity follows them and History lists every change made so far, with each updated package's versions.
-Storage shows where the disk goes, as `housekeeper storage` does (the last result at once, measured again in the
-background); Cleanup lists the leftovers of apps that are gone, the caches and the orphaned dependencies, each with its
-own ticks and a review before anything is queued (`housekeeper leftovers`, `caches` and `orphans`); and Startup &
-defaults lists what starts at login and which app opens each kind of file, and turns an entry off or on or chooses
-another app after a review (`housekeeper startup` and `defaults`). History offers "Undo" for those changes too.
-Steps that need root use the
-root helper that Housekeeper's packages install (`/usr/lib/housekeeper/housekeeper-helper`); without it, those steps
-fail and say so, and the app warns before you start one. On first start it says what it found on this computer and
-whether that helper is ready. Settings has the theme (follow the system, dark or light) and which sources Installed
-shows; Help & about has the keyboard shortcuts (`?` anywhere), the command line, this computer's sources and where
-Housekeeper keeps its files.
-
-## Roadmap
-The [build plan](docs/planning/plan.md) has the details. Done: the inventory, identity and ownership (`who`, `show`,
-duplicates), removal planning (the way each installer intended, simulated, protected packages blocked, leftovers
-listed), removing safely (`housekeeper remove`: a root helper started through polkit, an operation queue that waits
-for busy package managers, leftovers moved to the Trash, a history), installing downloaded files (`housekeeper
-inspect`, `housekeeper install`: package, Flatpak and Snap files and AppImages; archives and scripts refused with why),
-and the desktop app, packaged with the command line, as an AppImage and for the AUR (v1); updates and holds, from
-the command line and the desktop app; and every variable, PATH change and alias the startup files set, with each
-shell's PATH and what runs for a command (`housekeeper env`, `path`, `which`), changing them with a copy of every file
-and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out when it is removed, and suggested
-fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
-Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`),
-caches (`housekeeper caches`), orphaned dependencies (`housekeeper orphans`), what starts at login and which app opens
-what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: discovery.
-
-## Documentation
-All documentation lives in [docs/](docs/README.md), grouped by section:
-
-- **Product**: [spec](docs/product/spec.md), [interactive mockup](docs/design/mockup/index.html) (open in a browser).
-- **Architecture**: [overview and decisions](docs/architecture/README.md),
-  [illustrated guide](docs/architecture/guide.html) (how to add a distribution or operating system).
-- **Planning**: [build plan](docs/planning/plan.md), phases and chunks with status.
-- **Development**: [contributing](CONTRIBUTING.md), [releasing](docs/development/releasing.md).
-- **History**: [change records](docs/changes/README.md) (one per change), [changelog](CHANGELOG.md) (per release).
-
-Working on the code with an AI agent? It follows [AGENTS.md](AGENTS.md).
-
+## Help
+- [GitHub Issues](https://github.com/mhsiddiqui/housekeeper/issues) — bug reports, questions
+- [Releases](https://github.com/mhsiddiqui/housekeeper/releases) — downloads and changelog
 ## Contributing
 Bug reports and pull requests are welcome on [GitHub](https://github.com/mhsiddiqui/housekeeper/issues). When
 something is listed wrongly, missing, or shown twice, the output of `housekeeper sources` and your distribution's
