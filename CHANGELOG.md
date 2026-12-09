@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- The disk figures now say what they count: `housekeeper storage` and the desktop app's Storage view split the own files into
+  the apps and tools the list shows and the libraries, runtimes and components they need; the sidebar, Home and
+  Installed say "own files". The stored storage result is measured again once (its format gained a field).
+
 ### Security
 - Releases are signed: `SHA256SUMS` carries a minisign signature (`SHA256SUMS.minisig`) by the release key in
   `packaging/release/housekeeper-release.pub`, and Housekeeper installs a newer Housekeeper only from a release with a

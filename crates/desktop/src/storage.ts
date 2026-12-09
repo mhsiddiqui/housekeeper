@@ -18,6 +18,14 @@ export function totalBytes(storage: Pick<Storage, "installed_bytes" | "folders_b
   return storage.installed_bytes + storage.folders_bytes;
 }
 
+/**
+ * What the own files of the listed apps and tools take: the part of `installed_bytes` that the sidebar, Home and the
+ * Installed view add up. The rest of it is libraries, runtimes and components.
+ */
+export function listedBytes(storage: Pick<Storage, "items">): number {
+  return storage.items.filter((item) => item.listed).reduce((sum, item) => sum + (item.installed_bytes ?? 0), 0);
+}
+
 /** What an item's folders add up to, and whether every one was counted in full. */
 export function folderTotals(item: Pick<StorageItem, "folders">): { bytes: number; complete: boolean } {
   let bytes = 0;

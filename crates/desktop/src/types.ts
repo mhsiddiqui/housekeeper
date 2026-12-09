@@ -726,6 +726,8 @@ export interface StorageItem {
   source: string;
   id: string;
   name: string;
+  /** An app or tool installed on purpose, which Installed lists by default; not a library, runtime or component. */
+  listed: boolean;
   /** `null` when the source reports no size. */
   installed_bytes: number | null;
   /** The latest sign that it was used; absent when there is none, which does not mean it is unused (D74). */

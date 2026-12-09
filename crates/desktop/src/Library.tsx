@@ -87,7 +87,7 @@ export function Library(props: Props) {
         <div className="stat">
           <b>{formatSize(size.bytes)}</b>
           <span>
-            disk used (sizes known for {size.known} of {shown.length})
+            in their own files (sizes known for {size.known} of {shown.length}); Storage adds settings, caches and the libraries they need
           </span>
         </div>
         <button type="button" className="stat clickable" onClick={() => onFilter({ kind: "twice" })}>
