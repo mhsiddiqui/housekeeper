@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `feat/update-indicators`, #112
 - **Plan chunks:** none (the owner's feedback on the desktop app)
-- **Commits:** the commit list
+- **Commits:** `290253e`, and the commit list
 
 ## What changed
 - **Updates view:** a search box (words match the update's name, ID, origin or source's name, without case) and a
