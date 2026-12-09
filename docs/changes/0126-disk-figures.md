@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `fix/disk-figures`, #116
 - **Plan chunks:** none (a finding of the review after 0125)
-- **Commits:** the commit list
+- **Commits:** `798463b`, and the commit list
 
 ## What changed
 - **Core:** `Package::is_users_choice` (the rule that decides what a list of installed apps shows, moved from the CLI's
