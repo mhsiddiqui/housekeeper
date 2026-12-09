@@ -24,6 +24,7 @@ import {
 } from "./dashboard";
 import "./dashboard.css";
 import { formatSize, knownSize, packageKey, relativeTime } from "./library";
+import { housekeeperUpdate } from "./updates";
 import { SourceDot } from "./parts";
 import type { View } from "./Sidebar";
 import type {
@@ -143,6 +144,7 @@ export function Dashboard(props: Props) {
   const size = knownSize(shown);
   const sourceIds = new Set(shown.map((pkg) => pkg.source));
   const security = check ? securityUpdates(check) : 0;
+  const own = housekeeperUpdate(check);
   const orphans = data.orphans.state === "ready" ? orphanTotals(data.orphans.data) : null;
   const fixes = data.environment.state === "ready" ? environmentFixes(data.environment.data) : 0;
   const attention = attentionItems({
@@ -210,6 +212,14 @@ export function Dashboard(props: Props) {
                 {security > 0 && <>{security} fix a security problem. </>}
                 Checked {relativeTime(check.checked_at, now)}.
               </p>
+              {own && (
+                <p>
+                  <b>Housekeeper {own.version} is available.</b>{" "}
+                  <button type="button" className="link" onClick={() => onView("updates")}>
+                    Update Housekeeper
+                  </button>
+                </p>
+              )}
             </>
           )}
           <button type="button" className={`btn small${check === null ? " primary" : ""}`} onClick={onCheck} disabled={checking}>
