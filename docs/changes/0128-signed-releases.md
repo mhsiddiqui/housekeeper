@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `feat/signed-releases`, #118
 - **Plan chunks:** none (a finding of the review after 0125; hardens 9.2, [0124](0124-self-update.md))
-- **Commits:** the commit list
+- **Commits:** `09523a2`, and the commit list
 
 ## What changed
 - **Release key:** a minisign key pair made with `rsign2` (no password). The public key is
