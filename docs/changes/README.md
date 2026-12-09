@@ -135,3 +135,4 @@ links back.
 | [0119](0119-release-0.7.1-published.md) | Release 0.7.1 published and checked; the AUR checksum filled in | none | #109 |
 | [0120](0120-drop-phase-12.md) | Drop Phase 12 (backup and other platforms) from the plan | 12 | #110 |
 | [0121](0121-serde-yanked.md) | Move off the yanked serde 1.0.229 | none | #111 |
+| [0123](0123-plan-home-instead-of-discover.md) | Plan Home instead of Discover | 9 | #113 |
