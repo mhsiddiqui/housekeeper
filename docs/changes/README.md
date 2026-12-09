@@ -144,3 +144,4 @@ links back.
 | [0128](0128-signed-releases.md) | Sign releases, and install Housekeeper's own updates only from signed ones | none | #118 |
 | [0129](0129-tidy-tables.md) | Tidier Startup and Environment tables, and a quieter update list | none | #119 |
 | [0130](0130-appimage-leftover-icons.md) | Removing an AppImage after changing its icon no longer blocks installing it again | none | #120 |
+| [0131](0131-release-0.8.0.md) | Prepare release 0.8.0 | 9.1, 9.2, 10 (review), 0128, 0129, 0130 | `chore/release-0.8.0`, #121 |
