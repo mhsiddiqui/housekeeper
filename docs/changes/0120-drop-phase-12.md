@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `docs/drop-phase-12`, #110
 - **Plan chunks:** Phase 12 (removed; see [plan](../planning/plan.md))
-- **Commits:** the commit list
+- **Commits:** `5d14932`, and the commit list
 
 ## What changed
 - **Plan:** Phase 12 is removed; Discover (Phase 9) is the only phase left.
