@@ -138,3 +138,4 @@ links back.
 | [0122](0122-update-indicators.md) | Search in Updates, and show which apps have an update | none | #112 |
 | [0123](0123-plan-home-instead-of-discover.md) | Plan Home instead of Discover | 9 | #113 |
 | [0124](0124-self-update.md) | Update Housekeeper itself from its GitHub releases | 9.2 | #114 |
+| [0125](0125-home.md) | Home, the page the desktop app opens on | 9.1 | #115 |

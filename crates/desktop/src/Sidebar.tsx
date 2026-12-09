@@ -6,6 +6,7 @@ import type { Package, SourceInfo, SystemInfo } from "./types";
 
 /** The page's views; the Library is the one with the drawer. */
 export type View =
+  | "home"
   | "library"
   | "updates"
   | "storage"
@@ -51,6 +52,11 @@ export function Sidebar(props: Props) {
         Housekeeper
       </div>
       <nav aria-label="Views">
+        <NavItem label="Home" current={view === "home"} onClick={() => onView("home")}>
+          <path d="M4 11l8-7 8 7" />
+          <path d="M6 10v10h12V10" />
+          <path d="M10 20v-6h4v6" />
+        </NavItem>
         <button
           type="button"
           className={`nav-item${library && filter.kind === "all" ? " active" : ""}`}

@@ -50,6 +50,7 @@ import { Help } from "./Help";
 import { HomeContext } from "./home";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
+import { Dashboard, useHomeData } from "./Dashboard";
 import { NotesModal, Updates } from "./Updates";
 import { updateKey } from "./updates";
 import { UpdateModal, type UpdateTarget } from "./UpdateModal";
@@ -68,7 +69,7 @@ export default function App() {
   // One status region for the scan and the changes, read out politely.
   const [announcement, setAnnouncement] = useState("");
 
-  const [view, setView] = useState<View>("library");
+  const [view, setView] = useState<View>("home");
   const [scan, setScan] = useState<Scan | null>(null);
   const [stale, setStale] = useState<Stale | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -116,6 +117,7 @@ export default function App() {
   const [envVersion, setEnvVersion] = useState(0);
   // Changes when a change that may touch what Cleanup, Startup & defaults and Storage list ends.
   const [housekeepingVersion, setHousekeepingVersion] = useState(0);
+  const home = useHomeData(view === "home", housekeepingVersion);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -621,7 +623,27 @@ export default function App() {
             </button>
           </header>
           <main className="main" ref={mainRef}>
-            {view === "storage" ? (
+            {view === "home" && scan ? (
+              <Dashboard
+                system={scan.system}
+                shown={shown}
+                sourceOf={sourceOf}
+                installedTwice={groupsShown.length}
+                check={updateCheck}
+                checking={checkingUpdates}
+                onCheck={() => void runUpdateCheck()}
+                activeTasks={activeCount(tasks)}
+                data={home.data}
+                onReload={home.reload}
+                onView={setView}
+                onSearch={(text) => {
+                  setQuery(text);
+                  setCursor(0);
+                  setFilter({ kind: "all" });
+                  setView("library");
+                }}
+              />
+            ) : view === "storage" ? (
               <Storage sourceOf={sourceOf} onOpenItem={openStorageItem} />
             ) : view === "cleanup" ? (
               <Cleanup
