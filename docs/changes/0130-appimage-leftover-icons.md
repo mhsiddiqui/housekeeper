@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `fix/appimage-leftover-icons`, #120
 - **Plan chunks:** none (a fix to the AppImage source, [D48](../architecture/README.md), [D55](../architecture/README.md) and the icon change, D56)
-- **Commits:** the commit list
+- **Commits:** `b2954a5`, and the commit list
 
 ## What changed
 - **Removal (`sources/appimage.rs`):** besides the folder its menu entry's icon names, removing an AppImage also trashes
