@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `feat/self-update`, #114
 - **Plan chunks:** 9.2 (see [plan](../planning/plan.md))
-- **Commits:** `f6973cd`, `HASH`, and the commit list
+- **Commits:** `f6973cd`, `d704143`, and the commit list
 
 ## What changed
 - **Core:** `Platform` gains `own_update`, `plan_own_update` and `own_notes` (default: nothing); `OWN_ORIGIN`
