@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.8.0 (2026-12-09)
+
+Home, self-update, signed releases, tidier desktop tables, and the AppImage icon fix.
+
 ### Fixed
 - An AppImage removed after changing its icon left its extracted icon folder behind, and installing it again was blocked
   ("…/icons/appimage/<name> is there already"). Removing now takes that folder too, and installing moves such a leftover to
