@@ -1017,6 +1017,33 @@ async fn inspect_download(backend: State<'_, Handle>, task: u64, index: usize) -
     .await
 }
 
+/// The environment variable that makes the app check itself (see [`smoke_report`]).
+const SMOKE_VAR: &str = "HOUSEKEEPER_SMOKE";
+
+/// Whether the app was started to check itself: the page then calls every command that only reads, and reports.
+#[tauri::command]
+fn smoke_mode() -> bool {
+    std::env::var_os(SMOKE_VAR).is_some_and(|value| !value.is_empty())
+}
+
+/// Ends a self-check (CI's, `scripts/test-appimage.sh`): prints what the page called and what failed, and exits 0 when
+/// nothing failed and 1 otherwise. Refused when the app was not started to check itself.
+#[tauri::command]
+fn smoke_report(checked: usize, failures: Vec<String>) -> Result<(), String> {
+    if !smoke_mode() {
+        return Err(format!("{SMOKE_VAR} is not set"));
+    }
+    if failures.is_empty() {
+        println!("SMOKE OK: {checked} commands answered");
+        std::process::exit(0);
+    }
+    println!("SMOKE FAILED: {} of {checked} commands:", failures.len());
+    for failure in &failures {
+        println!("  {failure}");
+    }
+    std::process::exit(1);
+}
+
 /// One source of this system, and whether it is here.
 #[derive(Serialize)]
 struct SourceAvailability {
@@ -1157,6 +1184,8 @@ fn main() -> Result<(), tauri::Error> {
             cancel_task,
             history,
             about,
+            smoke_mode,
+            smoke_report,
             icons,
             last_update_check,
             check_updates,

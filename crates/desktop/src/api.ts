@@ -278,3 +278,13 @@ export function icons(names: string[]): Promise<Record<string, string>> {
 export function onDragDrop(cb: (event: DragDropEvent) => void): Promise<UnlistenFn> {
   return getCurrentWebview().onDragDropEvent((event) => cb(event.payload));
 }
+
+/** Whether the app was started to check itself (`HOUSEKEEPER_SMOKE`): the page then runs `runSmoke` and reports. */
+export function smokeMode(): Promise<boolean> {
+  return invoke<boolean>("smoke_mode");
+}
+
+/** Ends the self-check: the backend prints what failed and exits. */
+export function smokeReport(checked: number, failures: string[]): Promise<void> {
+  return invoke<void>("smoke_report", { checked, failures });
+}
