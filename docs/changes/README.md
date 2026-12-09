@@ -133,3 +133,4 @@ links back.
 | [0117](0117-desktop-acl-fix.md) | Allow the desktop window to call the Housekeeping commands | 10.7 | #107 |
 | [0118](0118-release-0.7.1.md) | Prepare release 0.7.1 | none | #108 |
 | [0119](0119-release-0.7.1-published.md) | Release 0.7.1 published and checked; the AUR checksum filled in | none | #109 |
+| [0120](0120-drop-phase-12.md) | Drop Phase 12 (backup and other platforms) from the plan | 12 | #110 |

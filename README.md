@@ -1015,8 +1015,7 @@ and undo (`env set`, `alias set`, `path add`, `undo`), taking an app's lines out
 fixes (`env fix`), with the desktop app's Environment view, and secrets kept in the system keyring; and, from
 Housekeeping, where the disk goes (`housekeeper storage`), the leftovers of apps that are gone (`housekeeper leftovers`),
 caches (`housekeeper caches`), orphaned dependencies (`housekeeper orphans`), what starts at login and which app opens
-what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: backup and other
-platforms, and then discovery.
+what (`housekeeper startup`, `defaults`) and each item's last sign of use, with the desktop app's views for them. Next: discovery.
 
 ## Documentation
 All documentation lives in [docs/](docs/README.md), grouped by section:

@@ -308,6 +308,10 @@ script-installed tools (start with the ~50 most common). Anything still unknown 
 - Editorial content (guides, "What's new") is plain files in the project's GitHub repo, so it costs nothing to host.
 
 ### 19. Backup my apps (later, not in v1)
+> **Dropped** (change 0120): a Gist backup would upload a list of what is installed and need a GitHub sign-in (D15), and
+> `housekeeper list --json` already gives a list to keep wherever you like. macOS and Windows platform crates are not
+> planned either; core builds on any OS, so someone could add one.
+
 - **No sign-in in v1.** Everything works without an account. Users are counted with download numbers and the
   off-by-default anonymous check-in (Settings → Privacy).
 - Moving apps to a new computer in v1: **Export app list** to a file, then import it on the other machine.
