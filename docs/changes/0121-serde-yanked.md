@@ -3,7 +3,7 @@
 - **Date:** 2026-12-09
 - **Branch / PR:** `fix/yanked-serde`, #111
 - **Plan chunks:** none (CI repair)
-- **Commits:** the commit list
+- **Commits:** `1e937ae`, and the commit list
 
 ## What changed
 - **`Cargo.lock` and `crates/desktop/src-tauri/Cargo.lock`:** `serde`, `serde_core` and `serde_derive` 1.0.229 →
