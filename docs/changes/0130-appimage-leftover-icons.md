@@ -27,8 +27,9 @@ the install.
 - `housekeeper inspect` on the owner's downloaded Pinta AppImage, with the leftover folder on disk: the plan no longer
   blocks and reads "move …/icons/appimage/pinta to the Trash" first, with the caution. Nothing was installed.
 
-- CI: the first run's `packages / test (ubuntu:22.04, x86_64)` stopped with "exit code 100", apt's failure code, in the
-  container's own package setup and not in anything this change touches; the commit that adds this line runs it again.
+- CI: two runs failed in `scripts/test-desktop.sh`, the step that installs the `.deb` with `apt-get` in an Ubuntu
+  container (`ubuntu:22.04` x86_64 first, `ubuntu:latest` aarch64 next), with apt's exit code 100, a different container
+  each time and nothing in the code this change touches; the commit that adds this line runs them again.
 
 ## Known limits and follow-ups
 - An installed 0.7.1 still blocks; the folder can be moved to the Trash by hand
