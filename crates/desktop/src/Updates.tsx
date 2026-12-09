@@ -3,6 +3,7 @@ import { errorMessage, releaseNotes } from "./api";
 import { relativeTime } from "./library";
 import { Busy, CodeSpans, ListCallout, Modal, SourceBadge } from "./parts";
 import {
+  housekeeperUpdate,
   leftOutOfAll,
   repeatedNames,
   reportText,
@@ -41,6 +42,7 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
   const now = Math.floor(Date.now() / 1000);
   const all = check ? updateAllKeys(check, updaters) : [];
   const leftOut = check ? leftOutOfAll(check, updaters) : 0;
+  const own = housekeeperUpdate(check);
   const groups = check ? updatesBySource(check, query) : [];
   const searching = query.trim() !== "";
   const failed = check ? check.sources.filter((report) => report.status.state === "failed") : [];
@@ -106,6 +108,21 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
           Update all ({all.length})…
         </button>
       </div>
+      {own && !checking && (
+        <div className="callout info with-action" role="status">
+          <div className="grow">
+            <b>Housekeeper {own.version} is available</b> (this is {own.installed ?? "an older version"}). It is
+            downloaded from Housekeeper's releases on GitHub, checked against the checksum the release publishes, and
+            installed after you review it.
+          </div>
+          <button type="button" className="btn small" onClick={() => onNotes(own)}>
+            What's new
+          </button>
+          <button type="button" className="btn small primary" onClick={() => onUpdate([updateKey(own)])}>
+            Update Housekeeper…
+          </button>
+        </div>
+      )}
       {check && leftOut > 0 && !checking && (
         <p className="note muted update-note">
           “Update all” takes {all.length} of the {check.updates.length} updates. The other {leftOut} come from sources

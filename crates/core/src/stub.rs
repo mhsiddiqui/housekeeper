@@ -21,8 +21,8 @@ use crate::remove::{Action, Actor, RemovalPlan, Remover, Simulation, Simulator, 
 use crate::source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
 use crate::startup::{Origin, RawStartup, StartupKind};
 use crate::testing::{FakeRunner, FakeWeb, Fixture, HOME};
-use crate::update::{Checked, Update, Updater};
-use crate::update_plan::{UpdatePlan, UpdateSimulation};
+use crate::update::{Checked, OWN_ORIGIN, Update, Updater};
+use crate::update_plan::{InstallAfter, UpdatePlan, UpdateSimulation};
 
 /// A source with fixed packages, install folders and package-database files.
 #[derive(Default)]
@@ -368,6 +368,26 @@ impl Platform for TestPlatform {
     }
     fn launchers(&self, _: &Host, _: &ScanContext<'_>) -> Vec<Launcher> {
         self.launchers.clone()
+    }
+    /// A package named `housekeeper` has Housekeeper 9.9 to update to, a file it downloads and installs in its place.
+    fn own_update(&self, _: &Host, package: &Package) -> Result<Option<Update>, SourceError> {
+        Ok((package.name == "housekeeper").then(|| {
+            let mut update = Update::of(package, "9.9");
+            update.origin = Some(OWN_ORIGIN.to_string());
+            update
+        }))
+    }
+    fn plan_own_update(&self, _: &Host, package: &Package, update: &Update) -> Result<UpdatePlan, SourceError> {
+        let file = PathBuf::from(HOME).join("Downloads/housekeeper-9.9.pkg");
+        let mut plan = UpdatePlan::new(
+            std::slice::from_ref(update),
+            vec![Step::download("https://example.org/housekeeper-9.9.pkg", &file, None)],
+        );
+        plan.installs.push(InstallAfter {
+            file,
+            replacing: package.id.clone(),
+        });
+        Ok(plan)
     }
     fn metainfo(&self, _: &Host, _: &ScanContext<'_>) -> Vec<Metainfo> {
         self.metainfo.clone()

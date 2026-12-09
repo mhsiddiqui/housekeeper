@@ -10,11 +10,13 @@ use crate::host::Host;
 use crate::icon::{IconChoice, IconPlan};
 use crate::inspect::Recognised;
 use crate::leftovers::LeftoverKind;
-use crate::model::{Launcher, Metainfo, SystemInfo};
+use crate::model::{Launcher, Metainfo, Package, SystemInfo};
 use crate::queue::PackageLock;
 use crate::remove::Step;
 use crate::source::{ScanContext, Source, SourceError};
 use crate::startup::RawStartup;
+use crate::update::{ReleaseNotes, Update};
+use crate::update_plan::UpdatePlan;
 use crate::usage::RecentApp;
 
 /// Implemented once per operating system (`LinuxPlatform`, later macOS and Windows).
@@ -187,6 +189,28 @@ pub trait Platform: Send + Sync {
     /// system names none.
     fn download_dir(&self, _host: &Host) -> Option<PathBuf> {
         None
+    }
+
+    /// Housekeeper's own newer release, when `package` (an installed one, from a source) is Housekeeper and a release
+    /// newer than its version is published (D76): an update whose `origin` is [`crate::update::OWN_ORIGIN`]. `Ok(None)`
+    /// when `package` is not Housekeeper, or is the newest. May ask the web.
+    fn own_update(&self, _host: &Host, _package: &Package) -> Result<Option<Update>, SourceError> {
+        Ok(None)
+    }
+
+    /// How `update` (from [`own_update`](Self::own_update)) of `package` would be fetched and installed: the release's
+    /// file for how `package` was installed is downloaded, checked against its published checksum, and installed
+    /// through the install review (D61).
+    fn plan_own_update(&self, _host: &Host, package: &Package, _update: &Update) -> Result<UpdatePlan, SourceError> {
+        Err(SourceError::parse(
+            package.name.as_str(),
+            "this system has no way to update Housekeeper itself".to_string(),
+        ))
+    }
+
+    /// What is new in Housekeeper's release `update` offers, as the release's text.
+    fn own_notes(&self, _host: &Host, _update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        Ok(None)
     }
 
     /// The image file of the icon `name` (logical, absolute): a name in the icon theme (`firefox`) or an absolute path,
