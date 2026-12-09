@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- The disk figures now say what they count: `housekeeper storage` and the desktop app's Storage view split the own files into
+  the apps and tools the list shows and the libraries, runtimes and components they need; the sidebar, Home and
+  Installed say "own files". The stored storage result is measured again once (its format gained a field).
+
 ### Added
 - Desktop app: Home, the page it opens on: updates, what Cleanup could free, the biggest apps, what needs attention, what
   starts at login and the last changes, each from what Housekeeper has already read, with a search of the installed apps.

@@ -23,7 +23,7 @@ use crate::source::SourceError;
 use crate::usage::{FolderWrite, LastSign, last_sign};
 
 /// Version of the JSON document produced from a [`Storage`]; also the version a stored one must have to be read.
-pub const STORAGE_SCHEMA: u32 = 1;
+pub const STORAGE_SCHEMA: u32 = 2;
 
 /// How many files and folders [`Housekeeper::storage`] looks at in each folder before it stops counting. Far above
 /// [`MEASURE_BUDGET`](crate::MEASURE_BUDGET), which keeps `show` quick: a storage view is where a big cache is the
@@ -59,6 +59,9 @@ pub struct StorageItem {
     pub id: String,
     /// Its display name.
     pub name: String,
+    /// It is an app or tool someone installed on purpose, which a list of installed apps shows by default
+    /// ([`Package::is_users_choice`]), not a library, runtime or component.
+    pub listed: bool,
     /// What its own files take, when its source knows (`None`: unknown, not zero).
     pub installed_bytes: Option<u64>,
     /// The latest sign that it was used (D74): something in its own folders written, or a document it opened. `None`
@@ -106,6 +109,16 @@ impl Storage {
     /// Everything the items take: their own files and their folders.
     pub fn total_bytes(&self) -> u64 {
         self.installed_bytes + self.folders_bytes
+    }
+
+    /// What the own files of the listed apps and tools take (`StorageItem::listed`): the part of
+    /// `installed_bytes` that a list of installed apps adds up, the rest being libraries, runtimes and components.
+    pub fn listed_installed_bytes(&self) -> u64 {
+        self.items
+            .iter()
+            .filter(|item| item.listed)
+            .filter_map(|item| item.installed_bytes)
+            .sum()
     }
 }
 
@@ -191,6 +204,7 @@ impl Housekeeper {
                 source: package.source.clone(),
                 id: package.id.clone(),
                 name: package.display_name().to_string(),
+                listed: package.is_users_choice(),
                 installed_bytes: package.size_bytes,
                 last_sign,
                 folders,
@@ -326,6 +340,7 @@ pub(crate) fn measure_with<T: Send>(paths: &[PathBuf], look: impl Fn(&Path) -> T
 mod tests {
     use super::*;
     use crate::inventory::Selection;
+    use crate::model::{InstallReason, PackageKind};
     use crate::stub::{Stub, housekeeper, package};
     use crate::testing::{Fixture, HOME};
 
@@ -382,6 +397,34 @@ mod tests {
         );
         assert_eq!((storage.installed_bytes, storage.folders_bytes), (1_500, 111));
         assert_eq!(storage.total_bytes(), 1_611);
+    }
+
+    #[test]
+    fn the_own_files_of_listed_apps_are_told_from_those_of_libraries_and_runtimes() {
+        let fixture = Fixture::new();
+        let mut library = sized(package("dpkg", "libfoo", None, &[]), 7_000);
+        library.kind = PackageKind::Library;
+        let mut dependency = sized(package("dpkg", "helper", None, &[]), 300);
+        dependency.reason = InstallReason::Dependency;
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![Stub {
+                id: "dpkg",
+                packages: vec![sized(package("dpkg", "tool", None, &[]), 500), library, dependency],
+                ..Stub::default()
+            }],
+        );
+        let storage = hk.storage(&hk.scan(&Selection::All), STORAGE_BUDGET);
+
+        let listed: Vec<(&str, bool)> = storage
+            .items
+            .iter()
+            .map(|item| (item.id.as_str(), item.listed))
+            .collect();
+        assert_eq!(listed, [("libfoo", false), ("tool", true), ("helper", false)]);
+        assert_eq!(storage.listed_installed_bytes(), 500);
+        assert_eq!(storage.installed_bytes, 7_800);
     }
 
     #[test]

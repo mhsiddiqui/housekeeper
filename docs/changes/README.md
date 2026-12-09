@@ -139,4 +139,5 @@ links back.
 | [0123](0123-plan-home-instead-of-discover.md) | Plan Home instead of Discover | 9 | #113 |
 | [0124](0124-self-update.md) | Update Housekeeper itself from its GitHub releases | 9.2 | #114 |
 | [0125](0125-home.md) | Home, the page the desktop app opens on | 9.1 | #115 |
+| [0126](0126-disk-figures.md) | Say what each disk figure counts | none | #116 |
 | [0127](0127-desktop-self-check.md) | The desktop app checks every read in its built window, and CI runs it | none | #117 |

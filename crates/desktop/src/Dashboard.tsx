@@ -165,7 +165,7 @@ export function Dashboard(props: Props) {
       <h1>Home</h1>
       <p className="sub">
         {system ? `${system.name} · ` : ""}
-        {shown.length} apps and tools from {sourceIds.size} source{sourceIds.size === 1 ? "" : "s"}, {formatSize(size.bytes)}
+        {shown.length} apps and tools from {sourceIds.size} source{sourceIds.size === 1 ? "" : "s"}, {formatSize(size.bytes)} in their own files
       </p>
       <form className="home-search" onSubmit={search} role="search">
         <input
