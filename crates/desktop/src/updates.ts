@@ -3,6 +3,14 @@
 import { relativeTime } from "./library";
 import type { CheckReport, Update, UpdateCheck, UpdaterInfo, VersionChange } from "./types";
 
+/** The `origin` of the update that is Housekeeper itself, offered from its own releases (D76). */
+export const OWN_ORIGIN = "github.com/mhsiddiqui/housekeeper";
+
+/** The update of Housekeeper itself in the check, when its releases have a newer one. */
+export function housekeeperUpdate(check: UpdateCheck | null): Update | undefined {
+  return check?.updates.find((update) => update.origin === OWN_ORIGIN);
+}
+
 /** `source:id`, as the backend names an update's item. */
 export function updateKey(update: Pick<Update, "source" | "id">): string {
   return `${update.source}:${update.id}`;

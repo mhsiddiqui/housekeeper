@@ -17,11 +17,16 @@ use crate::hold::Holds;
 use crate::host::Host;
 use crate::inventory::Housekeeper;
 use crate::model::{Availability, Package, SourceId, SourceInfo};
+use crate::platform::Platform;
 use crate::source::{ScanContext, Source, SourceError};
 use crate::update_plan::UpdatePlan;
 
 /// Version of the JSON document produced from an [`UpdateCheck`]. Bumped on incompatible changes.
 pub const UPDATES_SCHEMA: u32 = 1;
+
+/// The `origin` of an update that is Housekeeper itself, offered from its own releases (D76), whichever source installed
+/// it: its plan downloads the release's file instead of asking the package manager.
+pub const OWN_ORIGIN: &str = "github.com/mhsiddiqui/housekeeper";
 
 /// How long fetching repository data for one check may take: the first download of a distribution's metadata can be
 /// a hundred megabytes (Fedora's), on a slow line too. It only stops a tool that hangs.
@@ -210,7 +215,9 @@ impl Housekeeper {
         let results: Vec<Option<(CheckReport, Vec<Update>)>> = thread::scope(|scope| {
             let handles: Vec<_> = checkable
                 .iter()
-                .map(|(source, updater)| scope.spawn(move || check_one(*source, *updater, &self.host, all)))
+                .map(|(source, updater)| {
+                    scope.spawn(move || check_one(*source, *updater, &self.host, all, self.platform.as_ref()))
+                })
                 .collect();
             handles
                 .into_iter()
@@ -301,6 +308,7 @@ fn check_one(
     updater: &dyn Updater,
     host: &Host,
     all: &[Arc<dyn Source>],
+    platform: &dyn Platform,
 ) -> Option<(CheckReport, Vec<Update>)> {
     let started = Instant::now();
     let info = source.info();
@@ -318,7 +326,20 @@ fn check_one(
     let context = ScanContext::new(all);
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let installed = source.inventory(host, &context)?;
-        updater.check(host, &installed)
+        let mut checked = updater.check(host, &installed)?;
+        // Housekeeper's own release, when the source holds Housekeeper and its tool offers nothing for it (D76).
+        let offered: Vec<String> = checked.updates.iter().map(|update| update.id.clone()).collect();
+        for package in installed.iter().filter(|package| !offered.contains(&package.id)) {
+            match platform.own_update(host, package) {
+                Ok(Some(update)) => checked.updates.push(update),
+                Ok(None) => {}
+                Err(error) => checked.warnings.push(format!(
+                    "Housekeeper's own releases could not be checked: {}",
+                    error.reason()
+                )),
+            }
+        }
+        Ok::<Checked, SourceError>(checked)
     }));
     let (status, updates) = match outcome {
         Err(_) => (failed("internal error while checking"), Vec::new()),

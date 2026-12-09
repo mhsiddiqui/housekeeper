@@ -90,8 +90,8 @@ pub use startup::{
 pub use storage::{STORAGE_BUDGET, STORAGE_SCHEMA, SourceStorage, Storage, StorageFolder, StorageItem};
 pub use undo::UndoReview;
 pub use update::{
-    CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck, Updater,
-    UpdaterInfo,
+    CHECK_TIMEOUT, CheckReport, CheckStatus, Checked, OWN_ORIGIN, ReleaseNotes, UPDATES_SCHEMA, Update, UpdateCheck,
+    Updater, UpdaterInfo,
 };
 pub use update_plan::{
     InstallAfter, SourcePlan, UpdateChoice, UpdatePlan, UpdateReview, UpdateSimulation, VersionChange,

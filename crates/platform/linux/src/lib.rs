@@ -17,6 +17,7 @@ mod kernel;
 mod keyfile;
 mod lock;
 mod mimeapps;
+mod own;
 mod owner;
 pub mod provider;
 mod published;
@@ -36,9 +37,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use housekeeper_core::{
-    Host, IconChoice, IconPlan, Keyring, Launcher, LeftoverKind, Metainfo, OwnFiles, PackageCache, PackageHold,
-    PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, Platform, Recognised, RootHelper, ScanContext, Source,
-    SourceError, SourceKind, StartupFiles, SystemInfo, path_dirs,
+    Host, IconChoice, IconPlan, Keyring, Launcher, LeftoverKind, Metainfo, OwnFiles, Package, PackageCache,
+    PackageHold, PackageInstall, PackageLock, PackageRemoval, PackageUpgrade, Platform, Recognised, ReleaseNotes,
+    RootHelper, ScanContext, Source, SourceError, SourceKind, StartupFiles, SystemInfo, Update, UpdatePlan, path_dirs,
 };
 
 use crate::distro::Distro;
@@ -284,6 +285,18 @@ impl Platform for LinuxPlatform {
     /// `~/.local/share/icons/housekeeper` (D56).
     fn icon_plan(&self, host: &Host, launcher: &Launcher, choice: &IconChoice) -> Option<IconPlan> {
         Some(desktop::icon_plan(host, launcher, choice))
+    }
+
+    fn own_update(&self, host: &Host, package: &Package) -> Result<Option<Update>, SourceError> {
+        own::own_update(host, package)
+    }
+
+    fn plan_own_update(&self, host: &Host, package: &Package, update: &Update) -> Result<UpdatePlan, SourceError> {
+        own::plan_own_update(host, package, update)
+    }
+
+    fn own_notes(&self, host: &Host, update: &Update) -> Result<Option<ReleaseNotes>, SourceError> {
+        own::own_notes(host, update)
     }
 
     fn made_for_launcher(&self, host: &Host, launcher: &Launcher) -> Vec<PathBuf> {

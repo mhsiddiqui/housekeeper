@@ -10,17 +10,18 @@ use std::path::{Path, PathBuf};
 use housekeeper_core::text::wildcard_match;
 use housekeeper_core::update_source::update_sources;
 use housekeeper_core::{
-    Action, Actor, Availability, Checked, DigestAlgorithm, Fetched, FileDigest, FileInstaller, FilePackage, FileType,
-    Host, InstallAfter, InstallFile, InstallPlan, InstallReason, Package, PackageKind, RemovalPlan, Remover,
-    ScanContext, Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, UpdateSource,
-    Updater,
+    Action, Actor, Availability, Checked, DigestAlgorithm, FileDigest, FileInstaller, FilePackage, FileType, Host,
+    InstallAfter, InstallFile, InstallPlan, InstallReason, Package, PackageKind, RemovalPlan, Remover, ScanContext,
+    Source, SourceError, SourceId, SourceInfo, SourceKind, Step, Tier, Update, UpdatePlan, UpdateSource, Updater,
 };
 
 use crate::desktop::{appimage_entry, icon_of};
 use crate::files::{is_appimage, is_appimage_head, looks_like_version, resolve_symlinks, scope_of};
 use crate::formats::{elf_machine, path_arg};
 use crate::provider::{Context, FileFormat, LinuxSource, register};
-use crate::published::{Asset, Lookups, compare_versions, github_release};
+use crate::published::{
+    Lookups, compare_versions, free_path, github_digest, github_release, published_checksum, release_version,
+};
 use crate::xdg::download_dir;
 use crate::{elf, squashfs, zsync};
 
@@ -429,45 +430,6 @@ fn by_zsync(
     }))
 }
 
-/// The SHA-256 GitHub gives for a release file (`sha256:<hex>`).
-fn github_digest(asset: &Asset) -> Option<FileDigest> {
-    let hex = asset.digest.as_deref()?.strip_prefix("sha256:")?;
-    Some(FileDigest {
-        algorithm: DigestAlgorithm::Sha256,
-        hex: hex.to_ascii_lowercase(),
-        from: "the GitHub release".to_string(),
-    })
-}
-
-/// The SHA-256 of the release file `name` in a checksum file the release publishes beside it (`<name>.sha256`,
-/// `SHA256SUMS`, `checksums.txt`…): a line with the file's name, or the file's only checksum.
-fn published_checksum(host: &Host, assets: &[Asset], name: &str) -> Result<Option<FileDigest>, SourceError> {
-    let own = [format!("{name}.sha256"), format!("{name}.sha256sum")];
-    let shared = ["sha256sums", "sha256sums.txt", "checksums.txt", "checksums.sha256"];
-    let Some(file) = assets
-        .iter()
-        .find(|asset| own.contains(&asset.name) || shared.contains(&asset.name.to_ascii_lowercase().as_str()))
-    else {
-        return Ok(None);
-    };
-    let Fetched::Found(text) = host.fetch(&file.url)? else {
-        return Ok(None);
-    };
-    let is_hex = |word: &&str| word.len() == 64 && word.chars().all(|c| c.is_ascii_hexdigit());
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
-    let line = lines
-        .iter()
-        .find(|line| line.split_whitespace().any(|word| word.trim_start_matches('*') == name))
-        .or_else(|| lines.first().filter(|_| lines.len() == 1 && own.contains(&file.name)));
-    Ok(line
-        .and_then(|line| line.split_whitespace().find(is_hex))
-        .map(|hex| FileDigest {
-            algorithm: DigestAlgorithm::Sha256,
-            hex: hex.to_ascii_lowercase(),
-            from: format!("{} in the GitHub release", file.name),
-        }))
-}
-
 /// The file name at the end of `url`, with `%XX` escapes undone.
 fn file_name_of(url: &str) -> String {
     let last = url.rsplit('/').next().unwrap_or(url);
@@ -497,29 +459,6 @@ fn file_name_of(url: &str) -> String {
     } else {
         name
     }
-}
-
-/// `dir/name`, or `dir/name (2)`… when something is there or another download of the plan takes it.
-fn free_path(host: &Host, dir: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
-    let (stem, extension) = match name.rsplit_once('.') {
-        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
-        _ => (name, String::new()),
-    };
-    (1..)
-        .map(|n| match n {
-            1 => dir.join(name),
-            n => dir.join(format!("{stem} ({n}){extension}")),
-        })
-        .find(|path| host.symlink_metadata(path).is_none() && !taken.contains(path))
-        .unwrap_or_else(|| dir.join(name))
-}
-
-/// A release's version: its tag without a leading `v`.
-fn release_version(tag: &str) -> String {
-    tag.strip_prefix(['v', 'V'])
-        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-        .unwrap_or(tag)
-        .to_string()
 }
 
 /// Whether a release file's name names a processor other than `machine` (as [`elf_machine`] names them).
