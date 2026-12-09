@@ -104,18 +104,29 @@ export function sortPackages(packages: Package[], sort: Sort, labelOf: (source: 
   return [...packages].sort(compare);
 }
 
-/** The source chip or sub-item picked, every source, or only the apps installed more than once. */
-export type SourceFilter = { kind: "all" } | { kind: "source"; id: string } | { kind: "twice" };
+/** The source chip or sub-item picked, every source, the apps installed more than once, or those with an update. */
+export type SourceFilter = { kind: "all" } | { kind: "source"; id: string } | { kind: "twice" } | { kind: "updates" };
 
 export interface LibraryOptions {
   showComponents: boolean;
   filter: SourceFilter;
   query: string;
   sort: Sort;
+  /** The keys of the packages the last update check found an update for. */
+  updatable: ReadonlySet<string>;
 }
 
 /** The packages a filter lists, before the search and the sort. */
-function candidatesOf(packages: Package[], groups: AppGroup[], filter: SourceFilter, showComponents: boolean): Package[] {
+function candidatesOf(
+  packages: Package[],
+  groups: AppGroup[],
+  filter: SourceFilter,
+  showComponents: boolean,
+  updatable: ReadonlySet<string>,
+): Package[] {
+  if (filter.kind === "updates") {
+    return packages.filter((pkg) => isShown(pkg, showComponents) && updatable.has(packageKey(pkg)));
+  }
   if (filter.kind === "twice") {
     const keys = new Set(groupsWithShown(groups, packages, showComponents).flatMap((group) => group.packages));
     return packages.filter((pkg) => keys.has(packageKey(pkg)));
@@ -134,7 +145,7 @@ export function libraryRows(
   labelOf: (source: string) => string,
 ): Package[] {
   return sortPackages(
-    candidatesOf(packages, groups, options.filter, options.showComponents).filter((pkg) =>
+    candidatesOf(packages, groups, options.filter, options.showComponents, options.updatable).filter((pkg) =>
       matchesSearch(pkg, options.query),
     ),
     options.sort,
@@ -142,24 +153,28 @@ export function libraryRows(
   );
 }
 
-/** How many rows each chip would list for the search: every source, all of them, and the copies installed twice. */
+/** How many rows each chip would list for the search: every source, all of them, the copies installed twice, and the updates. */
 export interface RowCounts {
   all: number;
   bySource: Map<string, number>;
   twice: number;
+  updates: number;
 }
 
 /** The count on each chip for `query`; with no query, what each lists whole. */
-export function rowCounts(packages: Package[], groups: AppGroup[], showComponents: boolean, query: string): RowCounts {
-  const everyone = candidatesOf(packages, groups, { kind: "all" }, showComponents).filter((pkg) =>
-    matchesSearch(pkg, query),
-  );
+export function rowCounts(
+  packages: Package[],
+  groups: AppGroup[],
+  showComponents: boolean,
+  query: string,
+  updatable: ReadonlySet<string>,
+): RowCounts {
+  const count = (filter: SourceFilter) =>
+    candidatesOf(packages, groups, filter, showComponents, updatable).filter((pkg) => matchesSearch(pkg, query));
+  const everyone = count({ kind: "all" });
   const bySource = new Map<string, number>();
   for (const pkg of everyone) bySource.set(pkg.source, (bySource.get(pkg.source) ?? 0) + 1);
-  const twice = candidatesOf(packages, groups, { kind: "twice" }, showComponents).filter((pkg) =>
-    matchesSearch(pkg, query),
-  );
-  return { all: everyone.length, bySource, twice: twice.length };
+  return { all: everyone.length, bySource, twice: count({ kind: "twice" }).length, updates: count({ kind: "updates" }).length };
 }
 
 /** The groups with at least one shown install: what "installed more than once" counts. */
