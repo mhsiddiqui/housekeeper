@@ -3,9 +3,10 @@
 //! lookup goes through `Host::fetch` (HTTPS, cached with its `ETag`, rate limits respected).
 
 use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
 
 use housekeeper_core::history::unix_now;
-use housekeeper_core::{Checked, Fetched, Host, Package, SourceError, Update};
+use housekeeper_core::{Checked, DigestAlgorithm, Fetched, FileDigest, Host, Package, SourceError, Update};
 use serde::Deserialize;
 
 use crate::python::normalize_name;
@@ -90,6 +91,9 @@ pub(crate) fn github(host: &Host, repo: &str, tag_prefix: &str) -> Result<Option
 pub(crate) struct Release {
     #[serde(rename = "tag_name")]
     pub tag: String,
+    /// The text the publisher wrote for the release (Markdown).
+    #[serde(default)]
+    pub body: Option<String>,
     #[serde(default)]
     pub assets: Vec<Asset>,
 }
@@ -188,6 +192,68 @@ impl Lookups {
         self.checked.data_from = Some(unix_now());
         Ok(self.checked)
     }
+}
+
+/// The SHA-256 GitHub gives for a release file (`sha256:<hex>`).
+pub(crate) fn github_digest(asset: &Asset) -> Option<FileDigest> {
+    let hex = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+    Some(FileDigest {
+        algorithm: DigestAlgorithm::Sha256,
+        hex: hex.to_ascii_lowercase(),
+        from: "the GitHub release".to_string(),
+    })
+}
+
+/// The SHA-256 of the release file `name` in a checksum file the release publishes beside it (`<name>.sha256`,
+/// `SHA256SUMS`, `checksums.txt`…): a line with the file's name, or the file's only checksum.
+pub(crate) fn published_checksum(host: &Host, assets: &[Asset], name: &str) -> Result<Option<FileDigest>, SourceError> {
+    let own = [format!("{name}.sha256"), format!("{name}.sha256sum")];
+    let shared = ["sha256sums", "sha256sums.txt", "checksums.txt", "checksums.sha256"];
+    let Some(file) = assets
+        .iter()
+        .find(|asset| own.contains(&asset.name) || shared.contains(&asset.name.to_ascii_lowercase().as_str()))
+    else {
+        return Ok(None);
+    };
+    let Fetched::Found(text) = host.fetch(&file.url)? else {
+        return Ok(None);
+    };
+    let is_hex = |word: &&str| word.len() == 64 && word.chars().all(|c| c.is_ascii_hexdigit());
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let line = lines
+        .iter()
+        .find(|line| line.split_whitespace().any(|word| word.trim_start_matches('*') == name))
+        .or_else(|| lines.first().filter(|_| lines.len() == 1 && own.contains(&file.name)));
+    Ok(line
+        .and_then(|line| line.split_whitespace().find(is_hex))
+        .map(|hex| FileDigest {
+            algorithm: DigestAlgorithm::Sha256,
+            hex: hex.to_ascii_lowercase(),
+            from: format!("{} in the GitHub release", file.name),
+        }))
+}
+
+/// `dir/name`, or `dir/name (2)`… when something is there or another download of the plan takes it.
+pub(crate) fn free_path(host: &Host, dir: &Path, name: &str, taken: &[PathBuf]) -> PathBuf {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
+    (1..)
+        .map(|n| match n {
+            1 => dir.join(name),
+            n => dir.join(format!("{stem} ({n}){extension}")),
+        })
+        .find(|path| host.symlink_metadata(path).is_none() && !taken.contains(path))
+        .unwrap_or_else(|| dir.join(name))
+}
+
+/// A release's version: its tag without a leading `v`.
+pub(crate) fn release_version(tag: &str) -> String {
+    tag.strip_prefix(['v', 'V'])
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(tag)
+        .to_string()
 }
 
 #[cfg(test)]

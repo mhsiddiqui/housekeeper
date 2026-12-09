@@ -261,6 +261,9 @@ export default function App() {
         setEnvVersion((version) => version + 1);
       setHousekeepingVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
+      // Housekeeper installed over itself keeps running as the version it started as.
+      if (task.change === "install" && task.state.state === "finished" && task.state.outcome === "done" && task.title.toLowerCase() === "housekeeper")
+        showToast({ text: "Housekeeper was updated. Close it and open it again to use the new version." });
       if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
       // A done update leaves the stored check; its downloads wait in Activity for their install review.
       void loadUpdateCheck();

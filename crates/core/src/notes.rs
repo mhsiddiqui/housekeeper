@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::inventory::Housekeeper;
 use crate::source::ScanContext;
-use crate::update::{ReleaseNotes, Update};
+use crate::update::{OWN_ORIGIN, ReleaseNotes, Update};
 use crate::update_plan::names;
 
 /// Most characters of release notes kept; longer ones are cut, saying so.
@@ -48,20 +48,24 @@ impl Housekeeper {
             return NotesLookup::None;
         };
         let all = self.platform.sources();
-        let notes = match all.iter().find(|source| source.info().id == update.source) {
-            None => Err(format!("{} is not a source of this system", update.source)),
-            Some(source) => match source.updater() {
-                None => Ok(None),
-                Some(updater) => source
-                    .inventory(&self.host, &ScanContext::new(all))
-                    .and_then(
-                        |installed| match installed.iter().find(|package| package.id == update.id) {
-                            Some(package) => updater.notes(&self.host, package, &update),
-                            None => Ok(None),
-                        },
-                    )
-                    .map_err(|e| e.reason()),
-            },
+        let notes = if update.origin.as_deref() == Some(OWN_ORIGIN) {
+            self.platform.own_notes(&self.host, &update).map_err(|e| e.reason())
+        } else {
+            match all.iter().find(|source| source.info().id == update.source) {
+                None => Err(format!("{} is not a source of this system", update.source)),
+                Some(source) => match source.updater() {
+                    None => Ok(None),
+                    Some(updater) => source
+                        .inventory(&self.host, &ScanContext::new(all))
+                        .and_then(
+                            |installed| match installed.iter().find(|package| package.id == update.id) {
+                                Some(package) => updater.notes(&self.host, package, &update),
+                                None => Ok(None),
+                            },
+                        )
+                        .map_err(|e| e.reason()),
+                },
+            }
         };
         let (notes, error) = match notes {
             Ok(notes) => (

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  housekeeperUpdate,
   leftOutOfAll,
+  OWN_ORIGIN,
   repeatedNames,
   reportText,
   stillOffered,
@@ -104,5 +106,19 @@ describe("searching updates", () => {
     expect(ids("firefox security")).toEqual(["dpkg:firefox"]);
     expect(ids("snap")).toEqual(["snap:firefox"]);
     expect(ids("chromium")).toEqual([]);
+  });
+});
+
+describe("Housekeeper's own update", () => {
+  it("is the update offered from its own releases, if the check has one", () => {
+    const check = {
+      updates: [
+        { source: "dpkg", id: "curl", name: "curl", version: "2" },
+        { source: "dpkg", id: "housekeeper", name: "housekeeper", version: "0.8.0", origin: OWN_ORIGIN },
+      ],
+    } as unknown as UpdateCheck;
+    expect(housekeeperUpdate(check)?.version).toBe("0.8.0");
+    expect(housekeeperUpdate({ updates: [check.updates[0]] } as UpdateCheck)).toBeUndefined();
+    expect(housekeeperUpdate(null)).toBeUndefined();
   });
 });

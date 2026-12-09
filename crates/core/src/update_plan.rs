@@ -10,7 +10,7 @@ use crate::inventory::{Housekeeper, Selection};
 use crate::model::{Package, SourceInfo};
 use crate::remove::{Action, Step, UpgradeTo};
 use crate::source::{ScanContext, SourceError};
-use crate::update::{Update, UpdateCheck};
+use crate::update::{OWN_ORIGIN, Update, UpdateCheck};
 
 /// How one source's chosen updates would be installed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,13 +294,49 @@ impl Housekeeper {
                     continue;
                 }
             }
-            let mut plan = match updater.plan(&self.host, &installed, &updates) {
-                Ok(plan) => plan,
-                Err(e) => {
-                    warnings.push(format!("could not plan the updates of {}: {e}", info.label));
-                    continue;
+            // Housekeeper's own release is fetched and installed from its file (D76); the rest is the tool's.
+            let (own, tool_updates): (Vec<Update>, Vec<Update>) = updates
+                .iter()
+                .cloned()
+                .partition(|update| update.origin.as_deref() == Some(OWN_ORIGIN));
+            let mut plan = if tool_updates.is_empty() {
+                UpdatePlan::new(&[], Vec::new())
+            } else {
+                match updater.plan(&self.host, &installed, &tool_updates) {
+                    Ok(plan) => plan,
+                    Err(e) => {
+                        warnings.push(format!("could not plan the updates of {}: {e}", info.label));
+                        continue;
+                    }
                 }
             };
+            for update in &own {
+                let planned = installed
+                    .iter()
+                    .find(|package| package.id == update.id)
+                    .ok_or_else(|| format!("{} is not installed any more", update.name))
+                    .and_then(|package| {
+                        self.platform
+                            .plan_own_update(&self.host, package, update)
+                            .map_err(|e| e.reason())
+                    });
+                match planned {
+                    Ok(mut own_plan) => {
+                        plan.updates.append(&mut own_plan.updates);
+                        plan.steps.append(&mut own_plan.steps);
+                        plan.installs.append(&mut own_plan.installs);
+                        plan.blockers.append(&mut own_plan.blockers);
+                        plan.cautions.append(&mut own_plan.cautions);
+                    }
+                    Err(reason) => {
+                        plan.updates.push(update.clone());
+                        plan.blockers.push(format!("{}: {reason}", update.name));
+                    }
+                }
+            }
+            if plan.updates.is_empty() {
+                continue;
+            }
             plan.blockers.extend(held_named);
             if let Some(simulation) = &plan.simulation {
                 let blockers = blockers(simulation, &installed);
@@ -502,6 +538,65 @@ mod tests {
         );
         assert_eq!(only.unmatched, ["nothing-here"]);
         assert_eq!(only.plans[0].plan.steps.len(), 1);
+    }
+
+    #[test]
+    fn housekeepers_own_release_is_planned_beside_the_tools_updates_as_one_plan_of_its_source() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![stub("apt", &["curl", "housekeeper"], true, None)],
+        );
+        // The source's own check offers housekeeper 2.0; the release (9.9) is not asked about it twice.
+        let check = hk.check_updates();
+        let origins: Vec<_> = check
+            .updates
+            .iter()
+            .map(|u| (u.name.as_str(), u.origin.as_deref()))
+            .collect();
+        assert_eq!(origins, [("curl", None), ("housekeeper", None)]);
+
+        let hk = housekeeper(
+            &fixture,
+            "/usr/bin",
+            vec![Stub {
+                id: "apt",
+                updates: Some(Checked {
+                    updates: vec![Update::of(&package("apt", "curl", None, &[]), "2.0")],
+                    ..Checked::default()
+                }),
+                packages: vec![
+                    package("apt", "curl", None, &[]),
+                    package("apt", "housekeeper", None, &[]),
+                ],
+                in_update_all: true,
+                ..Stub::default()
+            }],
+        );
+        let all = hk.plan_updates(&UpdateChoice::All);
+        assert_eq!(
+            planned(&all),
+            [("apt", vec!["curl", "housekeeper"])],
+            "one plan for the source"
+        );
+        let plan = &all.plans[0].plan;
+        assert_eq!(plan.installs.len(), 1);
+        assert_eq!(plan.installs[0].replacing, "housekeeper");
+        assert!(
+            plan.steps
+                .iter()
+                .any(|step| matches!(step.action, Action::Download { .. }))
+        );
+
+        let only = hk.plan_updates(&UpdateChoice::Only(&["housekeeper".to_string()]));
+        assert_eq!(planned(&only), [("apt", vec!["housekeeper"])]);
+        assert_eq!(
+            only.plans[0].plan.steps.len(),
+            1,
+            "only the download: the tool is not asked"
+        );
+        assert_eq!(hk.updates_still_as_reviewed(&only), Ok(()));
     }
 
     #[test]
