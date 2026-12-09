@@ -117,7 +117,7 @@ only when that entry is edited), each reviewed, backed up and undoable. Decided 
 
 ## Phase order
 Phase numbers are names, not the order: code comments and change records refer to them. Since change 0105 the order is
-**10, 12, then 9** (Phase 11, the tracked terminal, was dropped in change 0114): Discover reaches the network and needs a decision on how it should feel, so it comes last.
+**10, then 9** (Phase 11, the tracked terminal, was dropped in change 0114, and Phase 12, backup and other platforms, in change 0120): Discover reaches the network and needs a decision on how it should feel, so it comes last.
 
 ## Phase 10: Housekeeping ✅
 Goal: show where the disk goes and what Housekeeper can safely clean up, and take it out the way the rest of the app
@@ -136,11 +136,6 @@ Chunks 10.1 to 10.6 are the CLI and core; 10.7 shows them in the desktop app, an
 | 10.6 ✅ | Changing them: turn an autostart entry off or on (a copy of the user's `.desktop` file hiding it, never deleting the system's), set a default app; each change reviewed, backed up and undoable like the environment's (D63); `startup disable/enable`, `defaults set` (D72, change 0111) |
 | 10.7 ✅ | Desktop app: Storage, Cleanup (leftovers, caches and orphans, reviewed and carried out through Activity) and Startup and defaults views; undo from History (D73, change 0112) |
 | 10.8 ✅ | Unused apps: decided with the owner (D74): signs Housekeeper can read without watching the user, "last sign of use" (the latest write in an item's own folders, or the last time it opened a document), shown in `housekeeper storage` and `show` and in the desktop app's Storage view and item details, and nothing when there is no sign; never a reason to remove (D74, change 0113) |
-
-## Phase 12: Backup and other platforms ⬜
-Optional "Back up my apps" to a secret GitHub Gist, further platforms (macOS: Homebrew and `.app`; Windows: winget) as
-new platform crates. Managing other computers over SSH is not planned
-([decision D22](../architecture/README.md#decisions)).
 
 ## Phase 9: Discover ⬜ (last)
 Flathub API, snapd `/v2/find`, distro AppStream (`appstreamcli`). Fetched by the backend, cached, HTML turned into

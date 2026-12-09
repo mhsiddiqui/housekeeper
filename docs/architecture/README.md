@@ -16,7 +16,7 @@ flowchart TD
     platform[housekeeper-platform<br/>crates/platform: detect picks the OS crate] --> linux
     platform -.-> future
     linux[housekeeper-linux<br/>crates/platform/linux: LinuxPlatform + sources] --> core
-    future[housekeeper-macos / -windows<br/>later] -.-> core
+    future[another OS's crate<br/>if someone writes it] -.-> core
     core[housekeeper-core<br/>model, traits, Host, Inventory]
 ```
 
@@ -462,7 +462,7 @@ Each challenge raised during design review, and the decision taken.
 | D12 | Slow scans | Sources are scanned in parallel threads. Read files directly where the format is stable (pacman, pipx, cargo, npm) instead of spawning interpreters. Commands have timeouts. `Housekeeper::scan_with` hands each source's result to a callback as soon as that source finishes, so the desktop app can show progress per source. |
 | D13 | Async runtime | Core is synchronous and uses threads. The desktop app calls it on a blocking worker. No async runtime in core. |
 | D14 | A failing source must not break the scan | Each source reports its own status (`ok`, `unavailable`, `failed: reason`); the rest of the inventory still shows. |
-| D15 | Sign-in and telemetry | None in v1. Optional GitHub Gist backup later (Phase 12). |
+| D15 | Sign-in and telemetry | None. The optional GitHub Gist backup once planned for later was dropped (change 0120): it would upload a list of what is installed and need a sign-in, for what `housekeeper list --json` already gives. |
 | D16 | Distribution | Native packages built with [nfpm](https://nfpm.goreleaser.com) from one definition (`packaging/nfpm.yaml`): `.deb`, `.rpm`, Arch `.pkg.tar.zst`, plus a tarball and the desktop app's AppImage, for x86_64 and aarch64, attached to every GitHub release; one package holds the CLI, the root helper with its polkit action, and the desktop app (D53). Flatpak is not used: its sandbox cannot manage host packages. The AppImage runs in portable mode: without the root helper, which only the packages install. |
 | D17 | Name | "Housekeeper". "Linux" in a product name needs a Linux Foundation sublicence. |
 | D18 | One binary for every distribution | The CLI and the root helper are linked statically against musl, so the same files run on old and new distributions regardless of their glibc. All their dependencies are pure Rust, so this costs nothing. The desktop app cannot be: it links the system's WebKitGTK, so it is built on the oldest system it supports (D53). |
