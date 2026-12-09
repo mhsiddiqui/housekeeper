@@ -515,6 +515,12 @@ impl Remover for AppImageSource {
                 folders.push(folder);
             }
         }
+        // The folder named after the app is the one install makes, whatever its entry's icon is now: a changed icon
+        // (D56) points elsewhere, and the extracted one would stay behind and block installing the app again.
+        let own = icons.join(slug(&package.name));
+        if !folders.contains(&own) && host.exists(&own) {
+            folders.push(own);
+        }
         steps.extend(folders.iter().map(|folder| Step::trash(Actor::User, folder)));
         Ok(RemovalPlan::new(Tier::FormatConvention, steps))
     }
@@ -598,8 +604,13 @@ impl FileInstaller for AppImageSource {
         // Steps after the menu entry: a failing extractor then leaves a working app, only without its icon.
         let mut after_entry = Vec::new();
         let icon = if let Some((offset, member)) = inside.icon {
-            if is_taken(&icon_dir) {
-                blockers.push(taken(&icon_dir));
+            match icon_folder(host, &entry_path, is_taken(&icon_dir)) {
+                IconFolder::Free => {}
+                IconFolder::Stale => {
+                    steps.push(Step::trash(Actor::User, &icon_dir));
+                    cautions.push(stale_icon_caution(&icon_dir));
+                }
+                IconFolder::InUse => blockers.push(taken(&icon_dir)),
             }
             // unsquashfs makes its destination folder, but not the folders above it.
             let icons = host.data_home().join(ICONS);
@@ -624,8 +635,13 @@ impl FileInstaller for AppImageSource {
             ));
             icon_dir.join(member).to_string_lossy().into_owned()
         } else if let Some(why) = extract {
-            if is_taken(&icon_dir) {
-                blockers.push(taken(&icon_dir));
+            match icon_folder(host, &entry_path, is_taken(&icon_dir)) {
+                IconFolder::Free => {}
+                IconFolder::Stale => {
+                    steps.push(Step::trash(Actor::User, &icon_dir));
+                    cautions.push(stale_icon_caution(&icon_dir));
+                }
+                IconFolder::InUse => blockers.push(taken(&icon_dir)),
             }
             steps.push(Step::run(
                 Actor::User,
@@ -745,6 +761,33 @@ fn same_file_system(host: &Host, file: &Path, dir: &Path) -> bool {
         (Some(file), Some(folder)) => file == folder,
         _ => true,
     }
+}
+
+/// What is in the way of the app's icon folder.
+enum IconFolder {
+    /// Nothing, or it is freed by the plan.
+    Free,
+    /// Something nothing uses: the menu entry that named it is gone, so it is an earlier install's folder that
+    /// removing the app left behind.
+    Stale,
+    /// Something the app's menu entry is there for: another install's.
+    InUse,
+}
+
+fn icon_folder(host: &Host, entry_path: &Path, taken: bool) -> IconFolder {
+    match (taken, host.symlink_metadata(entry_path).is_some()) {
+        (false, _) => IconFolder::Free,
+        (true, false) => IconFolder::Stale,
+        (true, true) => IconFolder::InUse,
+    }
+}
+
+/// Why a stale icon folder goes to the Trash first.
+fn stale_icon_caution(icon_dir: &Path) -> String {
+    format!(
+        "{} was left behind by an earlier install and no menu entry uses it: it goes to the Trash first",
+        icon_dir.display()
+    )
 }
 
 /// A name for files made for an app: lowercase letters and digits, other runs of characters as one `-`.
@@ -1014,6 +1057,33 @@ mod tests {
     }
 
     #[test]
+    fn an_icon_folder_the_install_made_goes_too_when_the_entry_shows_another_icon_since() {
+        let fixture = Fixture::new();
+        let file = format!("{HOME}/Applications/Obsidian-1.6.7.AppImage");
+        let icons = format!("{HOME}/.local/share/icons/appimage");
+        fixture.executable(&file, TYPE2);
+        fixture.file(&format!("{icons}/obsidian/obsidian.png"), "png");
+        let host = fixture.host(FakeRunner::new());
+        let mut package = package(&host, Path::new(&file));
+        let entry = format!("{HOME}/.local/share/applications/appimage-obsidian.desktop");
+        let mut changed = launcher(&entry, &file);
+        // Changing its icon (D56) pointed the entry into a folder of its own.
+        changed.icon = Some(format!(
+            "{HOME}/.local/share/icons/housekeeper/appimage-obsidian/0123456789ab.png"
+        ));
+        package.launchers = vec![changed];
+        let plan = Remover::plan(&AppImageSource, &host, &package).unwrap();
+        assert_eq!(
+            plan.steps,
+            [
+                Step::trash(Actor::User, &file),
+                Step::trash(Actor::User, &entry),
+                Step::trash(Actor::User, format!("{icons}/obsidian")),
+            ]
+        );
+    }
+
+    #[test]
     fn opt_appimage_is_trashed_by_the_helper() {
         let fixture = Fixture::new();
         fixture.executable("/opt/Tool.AppImage", TYPE2);
@@ -1225,6 +1295,67 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 plan.cautions.iter().all(|caution| !caution.contains("stays installed")),
                 "the copy it replaces is no other copy: {:?}",
                 plan.cautions
+            );
+        }
+
+        /// The plan of [`a_downloaded_appimage_is_kept_in_applications_with_its_own_menu_entry_and_icon`] with `prepare`.
+        fn plan_with_listing(prepare: impl FnOnce(&Fixture)) -> InstallPlan {
+            plan(prepare, |root| {
+                let real = format!("{root}{HOME}/Downloads/{FILE}");
+                FakeRunner::new()
+                    .respond(&format!("unsquashfs -o {OFFSET} -lls {real}"), LISTING)
+                    .respond(
+                        &format!("unsquashfs -o {OFFSET} -cat {real} org.kde.krita.desktop"),
+                        ENTRY,
+                    )
+            })
+        }
+
+        #[test]
+        fn an_icon_folder_left_behind_goes_to_the_trash_first_but_one_a_menu_entry_uses_blocks() {
+            let folder = format!("{HOME}/.local/share/icons/appimage/krita");
+            // Removing an earlier install left its folder; no menu entry names it.
+            let plan = plan_with_listing(|fixture| {
+                fixture.file(&format!("{folder}/krita.png"), "old");
+            });
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            let trash = plan
+                .steps
+                .iter()
+                .position(|step| {
+                    step.action
+                        == (Action::Trash {
+                            path: folder.clone().into(),
+                        })
+                })
+                .expect("the folder is trashed");
+            let extract = plan
+                .steps
+                .iter()
+                .position(|step| matches!(&step.action, Action::Run { argv } if argv[0] == "unsquashfs"))
+                .expect("the icon is extracted");
+            assert!(trash < extract, "the folder is out of the way before the icon goes in");
+            assert!(
+                plan.cautions
+                    .iter()
+                    .any(|caution| caution.contains("left behind by an earlier install")),
+                "{:?}",
+                plan.cautions
+            );
+
+            // Another install of the same app: its menu entry is there.
+            let plan = plan_with_listing(|fixture| {
+                fixture.file(&format!("{folder}/krita.png"), "old");
+                fixture.file(
+                    &format!("{HOME}/.local/share/applications/appimage-krita.desktop"),
+                    "[Desktop Entry]\n",
+                );
+            });
+            assert!(
+                plan.blockers
+                    .contains(&format!("{folder} is there already; remove what is there first")),
+                "{:?}",
+                plan.blockers
             );
         }
 

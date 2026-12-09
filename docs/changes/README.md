@@ -143,3 +143,4 @@ links back.
 | [0127](0127-desktop-self-check.md) | The desktop app checks every read in its built window, and CI runs it | none | #117 |
 | [0128](0128-signed-releases.md) | Sign releases, and install Housekeeper's own updates only from signed ones | none | #118 |
 | [0129](0129-tidy-tables.md) | Tidier Startup and Environment tables, and a quieter update list | none | #119 |
+| [0130](0130-appimage-leftover-icons.md) | Removing an AppImage after changing its icon no longer blocks installing it again | none | #120 |

@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+- An AppImage removed after changing its icon left its extracted icon folder behind, and installing it again was blocked
+  ("…/icons/appimage/<name> is there already"). Removing now takes that folder too, and installing moves such a leftover to
+  the Trash instead of stopping.
+
 ### Changed
 - Desktop app: Updates lists the updates of apps and puts libraries and components behind "Show libraries and components",
   with "Security fixes only"; the Startup table has fewer columns and lists your entries first; Environment shows the
