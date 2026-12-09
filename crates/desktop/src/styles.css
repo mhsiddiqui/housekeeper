@@ -202,6 +202,7 @@ select.sel { background: var(--panel); border: 1px solid var(--control); border-
 .muted { color: var(--muted); }
 .dim { color: var(--dim); }
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; font-weight: 400; }
+.pill.accent { color: var(--accent-text); border-color: var(--accent-text); background: transparent; }
 .pill.warn { color: var(--warn-fg); border-color: var(--warn-line); background: var(--warn-bg); }
 .pill.info { color: var(--info-fg); border-color: var(--info-line); background: var(--info-bg); }
 .pill.ok { color: var(--ok); border-color: var(--ok-line); background: var(--ok-bg); }
@@ -237,12 +238,13 @@ select.sel { background: var(--panel); border: 1px solid var(--control); border-
 .callout.err { background: var(--err-bg); border-color: var(--err-line); color: var(--err-fg); }
 .callout.with-action { display: flex; align-items: center; gap: 10px; }
 .callout.with-action .grow { flex: 1; }
+.callout-actions { display: flex; gap: 8px; margin-top: 8px; }
 .callout ul { margin: 6px 0 0; padding-left: 18px; }
 .link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; }
 
 /* ---------- navigation, drawer footer ---------- */
 .nav-item .badge { margin-left: auto; font-size: 11px; background: var(--accent); color: var(--on-accent); font-weight: 700; border-radius: 10px; padding: 0 7px; }
-.drawer-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+.drawer-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---------- plans: removal review, file review, activity, history ---------- */
 .section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 18px 0 8px; }
@@ -428,3 +430,6 @@ input.text[readonly] { color: var(--muted); background: var(--panel-2); }
 .env-del, .env-add { padding: 2px 10px; white-space: pre-wrap; word-break: break-all; }
 .env-del { background: var(--err-bg); color: var(--err-fg); }
 .env-add { background: var(--ok-bg); color: var(--ok); }
+
+.update-search { flex: 0 1 320px; min-width: 160px; }
+.update-choose-all { margin: 0 0 10px; }

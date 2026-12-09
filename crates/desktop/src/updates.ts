@@ -8,10 +8,23 @@ export function updateKey(update: Pick<Update, "source" | "id">): string {
   return `${update.source}:${update.id}`;
 }
 
-/** The check's updates grouped by source, in the check's source order; sources with no update are left out. */
-export function updatesBySource(check: UpdateCheck): { report: CheckReport; updates: Update[] }[] {
+/** Whether `update` fits the words of `query`: each is in its name, ID, origin or source's name, without case. */
+export function matchesUpdate(update: Update, sourceLabel: string, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = [update.name, update.id, update.origin ?? "", sourceLabel].join("\n").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+/**
+ * The check's updates grouped by source, in the check's source order; sources with no update are left out. With a
+ * `query`, only the updates that fit it.
+ */
+export function updatesBySource(check: UpdateCheck, query = ""): { report: CheckReport; updates: Update[] }[] {
   return check.sources
-    .map((report) => ({ report, updates: check.updates.filter((update) => update.source === report.id) }))
+    .map((report) => ({
+      report,
+      updates: check.updates.filter((update) => update.source === report.id && matchesUpdate(update, report.label, query)),
+    }))
     .filter((group) => group.updates.length > 0);
 }
 

@@ -81,3 +81,28 @@ describe("update checks", () => {
     expect(leftOutOfAll(CHECK, updaters)).toBe(1);
   });
 });
+
+describe("searching updates", () => {
+  const check = {
+    schema: 1,
+    checked_at: 0,
+    sources: [
+      { id: "dpkg", label: "Debian packages", status: { state: "ok", updates: 2 }, elapsed_ms: 1 },
+      { id: "snap", label: "Snap", status: { state: "ok", updates: 1 }, elapsed_ms: 1 },
+    ],
+    updates: [
+      { source: "dpkg", id: "libcurl4", name: "libcurl4", installed: "8.5", version: "8.6" },
+      { source: "dpkg", id: "firefox", name: "Firefox", installed: "1", version: "2", origin: "Ubuntu security" },
+      { source: "snap", id: "firefox", name: "firefox", installed: "1", version: "2" },
+    ],
+  } as unknown as UpdateCheck;
+  const ids = (query: string) => updatesBySource(check, query).map(({ report, updates }) => `${report.id}:${updates.map((u) => u.id)}`);
+
+  it("keeps the updates whose name, ID, origin or source fits every word, without case", () => {
+    expect(ids("")).toEqual(["dpkg:libcurl4,firefox", "snap:firefox"]);
+    expect(ids("FIREFOX")).toEqual(["dpkg:firefox", "snap:firefox"]);
+    expect(ids("firefox security")).toEqual(["dpkg:firefox"]);
+    expect(ids("snap")).toEqual(["snap:firefox"]);
+    expect(ids("chromium")).toEqual([]);
+  });
+});

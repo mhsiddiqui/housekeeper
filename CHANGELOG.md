@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- Desktop app: the Updates view has a search box and a "Choose all" box; in Installed, an app with an update in the
+  last check is tagged "update available" (with an "Updates available" filter), and its details show the versions with
+  "Update…" and "What's new".
+
 ## 0.7.1 (2026-12-08)
 
 The desktop app's Housekeeping views, which did not work in 0.7.0.
