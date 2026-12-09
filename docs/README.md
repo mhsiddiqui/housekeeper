@@ -5,8 +5,7 @@ how these documents are kept up to date.
 
 | Section | Document | What it answers |
 |---|---|---|
-| **Product** | [product/spec.md](product/spec.md) | What Housekeeper does, for whom, and why; supported distributions; how uninstall works |
-| **Architecture** | [architecture/README.md](architecture/README.md) | Crates, traits and every design decision (D1–D66) |
+| **Architecture** | [architecture/README.md](architecture/README.md) | Crates, traits and every design decision (D1–D77) |
 | | [architecture/guide.html](architecture/guide.html) | Illustrated guide: composition, and how to add a distribution or operating system (open in a browser) |
 | **Development** | [CONTRIBUTING.md](../CONTRIBUTING.md) | Branch-per-task workflow, checks, testing on real distributions |
 | | [development/releasing.md](development/releasing.md) | How a release builds, tests and publishes packages |
@@ -20,6 +19,5 @@ how these documents are kept up to date.
 | Anything (every branch) | a new record in [changes/](changes/README.md) |
 | Something a user notices | [CHANGELOG.md](../CHANGELOG.md), under **Unreleased** |
 | How the code is organised, or made a design decision | [architecture/README.md](architecture/README.md), and the guide if a diagram or walkthrough changes |
-| What the product does or supports | [product/spec.md](product/spec.md) |
 | Install, usage or commands | [README.md](../README.md) |
 | Workflow, checks, release process or GitHub settings | [CONTRIBUTING.md](../CONTRIBUTING.md), [development/releasing.md](development/releasing.md), [development/repository-settings.md](development/repository-settings.md) |

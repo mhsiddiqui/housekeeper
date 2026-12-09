@@ -1,7 +1,7 @@
 # Contributing
 
 ## One branch per task
-Every chunk in the [build plan](docs/planning/plan.md) is done on its own branch and merged through a pull request, so each
+Every task is done on its own branch and merged through a pull request, so each
 change can be tracked and reviewed on its own.
 
 1. Start from an up-to-date `main`: `git switch main && git pull`.
@@ -13,7 +13,6 @@ change can be tracked and reviewed on its own.
 4. Update the documentation the change affects, in the same branch (the full table is in
    [docs/README.md](docs/README.md#which-document-to-update)):
    - [docs/changes/](docs/changes/README.md): a new change record. **Every branch has one.**
-   - [docs/planning/plan.md](docs/planning/plan.md): chunk status.
    - [CHANGELOG.md](CHANGELOG.md): an entry under **Unreleased** when users would notice.
    - [README.md](README.md): when usage or installation changes.
    - [docs/architecture/README.md](docs/architecture/README.md): when a design decision is made or changed.
@@ -28,6 +27,19 @@ AI coding agents follow the same rules, summarised in [AGENTS.md](AGENTS.md).
 ## Licence of contributions
 Housekeeper is licensed under [GPL-3.0-or-later](LICENSE). By submitting a contribution you agree that it is
 licensed under the same terms. Do not copy code from projects under licences that are incompatible with the GPL.
+
+## Build from source
+You need Rust 1.85 or newer (the minimum the workspace promises, `rust-version` in `Cargo.toml`).
+
+```sh
+git clone https://github.com/mhsiddiqui/housekeeper.git
+cd housekeeper
+cargo build --release -p housekeeper-cli
+./target/release/housekeeper list
+```
+
+`scripts/build-desktop.sh` then `scripts/package.sh` build the same packages and AppImage as a release; what they need
+is under "Packages on real distributions" below. The desktop app alone is under "The desktop app".
 
 ## Checks
 CI runs all of these on every pull request into `main` ([ci.yml](.github/workflows/ci.yml)). To run them locally:

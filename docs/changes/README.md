@@ -12,7 +12,11 @@ record: what changed, why, how it was verified, and what was left for later. Use
 Records are not rewritten after merging. If a later change undoes or fixes something, the new record says so and
 links back.
 
-| # | Change | Plan chunks | Branch / PR |
+The "Area" column holds chunk numbers of the build plan (`docs/planning/plan.md`), which change 0132 removed; older
+records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning/plan.md`; the same goes for
+`docs/product/spec.md` and `docs/design/mockup/`.
+
+| # | Change | Area | Branch / PR |
 |---|---|---|---|
 | [0001](0001-product-spec-and-plan.md) | Product spec, architecture, build plan and mockup | 0.1 | `main` |
 | [0002](0002-workspace-ci-and-core.md) | Workspace, CI and the OS-independent core crate | 0.1, 0.2, 1.1 | `main` |
@@ -145,3 +149,4 @@ links back.
 | [0129](0129-tidy-tables.md) | Tidier Startup and Environment tables, and a quieter update list | none | #119 |
 | [0130](0130-appimage-leftover-icons.md) | Removing an AppImage after changing its icon no longer blocks installing it again | none | #120 |
 | [0131](0131-release-0.8.0.md) | Prepare release 0.8.0 | 9.1, 9.2, 10 (review), 0128, 0129, 0130 | `chore/release-0.8.0`, #121 |
+| [0132](0132-docs-user-and-developer.md) | Split the documentation: a short user README; `docs/` for developers only | none | `docs/cleanup-user-dev-docs`, #122 |

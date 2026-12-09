@@ -2,7 +2,6 @@
 
 - **Date:** YYYY-MM-DD
 - **Branch / PR:** `type/short-description`, #N
-- **Plan chunks:** e.g. 2.1 (see [plan](../planning/plan.md))
 - **Commits:** short hashes, oldest first (fill in before merging)
 
 ## What changed

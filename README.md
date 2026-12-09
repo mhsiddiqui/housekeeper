@@ -1,10 +1,10 @@
 # Housekeeper
 
-[![CI](https://github.com/mhsiddiqui/housekeeper/actions/workflows/ci.yml/badge.svg)](https://github.com/mhsiddiqui/housekeeper/actions/workflows/ci.yml)
+[![CI](https://github.com/mhsiddiqui/housekeeper/actions/workflows/ci.yml/badge.svg)](https://github.com/mhsiddiqui/housekeeper/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/mhsiddiqui/housekeeper)](https://github.com/mhsiddiqui/housekeeper/releases/latest) [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
 **Every app, however it got here.** Housekeeper shows every installed app on your Linux machine — from your distro's package manager, Flatpak, Snap, Homebrew, AppImage, npm, pipx, cargo, uv, pip, or a script you ran once. It removes each one the way its own installer intended, and installs downloaded files the way their format intends.
 
-> **Status:** v0.8.0 — lists, removes, installs, updates, manages environment and startup, cleans up disk. See [releases](https://github.com/mhsiddiqui/housekeeper/releases).
+> Lists, removes, installs, updates and cleans up software, from the command line or a desktop app. No account, no telemetry.
 
 ---
 
@@ -46,7 +46,11 @@ Download from the [latest release](https://github.com/mhsiddiqui/housekeeper/rel
 | Arch Linux, EndeavourOS, Manjaro | `sudo pacman -U ./housekeeper-*-x86_64.pkg.tar.zst` + `sudo pacman -S webkit2gtk-4.1` for the desktop app |
 | Fedora Silverblue / others | AppImage (desktop) or tarball (CLI) — see below |
 
-**ARM64 (aarch64):** use files named `arm64` or `aarch64`. Verify downloads: `sha256sum -c SHA256SUMS --ignore-missing`
+**ARM64 (aarch64):** use files named `arm64` or `aarch64`.
+
+**Check your download.** Every release lists SHA-256 checksums and signs them with [minisign](https://jedisct1.github.io/minisign/): `minisign -Vm SHA256SUMS -p housekeeper-release.pub` (the key is `packaging/release/housekeeper-release.pub`), then `sha256sum -c SHA256SUMS --ignore-missing`. The packages themselves are not signed.
+
+**Desktop app needs WebKitGTK 4.1.** The `.deb` and `.rpm` packages pull it in. AlmaLinux/RHEL 9 and 10 have none, so there the package installs the command line only; use the AppImage on a desktop.
 
 ### Alternative formats
 
@@ -76,15 +80,15 @@ housekeeper history                    # what Housekeeper changed on this comput
 ```
 
 ### Desktop app
-Install the package for your distro (includes the desktop app) or run the AppImage. It opens on the same list as `housekeeper list` with search, filters, sorting, and details. "Remove…" and "Install from file" show the same reviewed plans as the CLI.
+Install the package (it includes the desktop app, in your menu as **Housekeeper**) or run the AppImage. Views: Home, Installed, Updates, Storage, Cleanup, Startup & defaults, Environment, History and Activity. Every change shows its plan first, like the CLI does.
 
 ---
 
 ## Safety & privacy
 
-- **Changes only what you approve.** `list`, `show`, `who`, `inspect`, `history`, `remove --dry-run` only read. Commands that change things show the plan first, ask, check again, then run.
+- **Changes only what you approve.** Everything that only reads (`list`, `show`, `who`, `inspect`, `which`, `history`, `updates`, `remove --dry-run`…) changes nothing. Anything that changes your system or files shows the plan first, asks, checks again just before acting, and is written to `housekeeper history`.
 - **Root only when needed.** You run Housekeeper as yourself. Steps needing root go through a helper started by `pkexec` (asks for admin password each time). The helper only removes/installs via the system's own package tool.
-- **Nothing is deleted.** Packages are removed by their own tool. Leftovers and AppImages go to the Trash. Housekeeper writes only its own state files (`~/.local/state/housekeeper`, `~/.cache/housekeeper`).
+- **Housekeeper deletes nothing itself.** Packages are removed by their own tool; leftover folders and AppImages go to the Trash, where you can restore them. Housekeeper writes only its own files (`~/.local/state/housekeeper`, `~/.cache/housekeeper`) and what a plan you reviewed says, and copies every startup file before changing it (`housekeeper undo` puts it back).
 - **No account, no telemetry.** Network only when you ask: update checks, reading release notes, downloading AppImage updates. All HTTPS, no cookies, cached locally.
 
 ---
@@ -112,7 +116,7 @@ Install the package for your distro (includes the desktop app) or run the AppIma
 | `path` | Show this session's PATH folder-by-folder beside the shell's computed PATH |
 | `path add\|move\|remove <DIR>` | Modify PATH (reviewed, backed up, undoable) |
 | `which <cmd>` | Aliases, the program that runs, copies behind it, who installed each |
-| `undo [N]` | Undo the latest (or Nth) environment change |
+| `undo [N]` | Undo the latest (or Nth) change to your environment, startup entries or default apps |
 | `history` | All changes Housekeeper made (numbered for `undo`) |
 | `storage` | Disk usage per source and item (`--limit`, `--all`, `--folders`, `--last`) |
 | `leftovers` | Folders from uninstalled apps (`--remove` to trash caches) |
@@ -123,7 +127,7 @@ Install the package for your distro (includes the desktop app) or run the AppIma
 | `startup disable\|enable <ID>` | Turn autostart entry off/on (reviewed, undoable) |
 | `defaults set <TYPE> <APP>` | Set default app for a MIME type (reviewed, undoable) |
 
-Add `--json` to any command for machine-readable output. Add `--help` to any command for its options.
+Most commands take `--json` for machine-readable output (all but `alias` and `update-source`), and `--help` shows every option and exit code. `remove`, `update`, `install`, `leftovers --remove`, `caches --clean` and `orphans --remove` ask first; `--yes` skips the question.
 
 ---
 

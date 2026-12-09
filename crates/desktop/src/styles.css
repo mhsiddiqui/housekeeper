@@ -1,4 +1,4 @@
-/* Ported from docs/design/mockup/index.html. Every colour lives in the two theme sets below; `data-theme` on <html>
+/* Every colour lives in the two theme sets below; `data-theme` on <html>
    picks one (settings.ts). Text colours meet WCAG AA (4.5:1) on every panel they sit on, `--control` and `--focus`
    3:1. */
 :root, :root[data-theme="dark"] {
