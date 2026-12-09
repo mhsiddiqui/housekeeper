@@ -355,6 +355,13 @@ Debian packages: 166 updates, against repository data from just now.
   file in the release, or the `.zsync` file's); one that does not match is removed. The new file's install plan is
   then shown, as `housekeeper install` shows it, and once you agree it takes the old copy's place: the old file, its
   menu entry and its icon go to the Trash.
+- **Housekeeper itself** is checked too (decision D76): when the installed Housekeeper is a package (`.deb`, `.rpm`,
+  Arch package) or an AppImage kept by Housekeeper, the project's latest GitHub release is asked about, and a newer
+  one is listed as an update of Housekeeper with the release's text as "what's new". `housekeeper update housekeeper`
+  downloads the release's file for how Housekeeper was installed into your download folder, checks it against the
+  checksum the release publishes, shows its install plan as `housekeeper install` does, and installs it in place of
+  the old one; the program you have open keeps running the old version until you start it again. A Housekeeper
+  installed any other way (the tarball, `cargo install`) is not checked: download the release by hand.
 - **Housekeeper's own lookups** use HTTPS only, trust the certificates your system trusts, follow `HTTPS_PROXY`, send
   no account or cookie, and keep each answer in `~/.cache/housekeeper/web` so an unchanged one is not sent again.
   GitHub answers 60 lookups an hour without an account; when that is used up, Housekeeper waits until it resets.
@@ -935,8 +942,8 @@ which keeps the groups it shows and their installs.
   your computer anywhere. Listing, showing, planning, removing and changing your environment need no network. It
   reaches the network only for what you ask: `housekeeper updates` and the desktop app's Updates view (the package
   tools it runs, such as apt, dnf and Flatpak, talk to their own repositories; for tools installed with pip, uv,
-  pipx, cargo or from a downloaded file, Housekeeper itself asks PyPI, the crates.io index, GitHub's releases or the
-  address an AppImage's update information names), reading what is new in an update, and updating (which may download
+  pipx, cargo or from a downloaded file, and for Housekeeper itself, Housekeeper asks PyPI, the crates.io index, GitHub's
+  releases or the address an AppImage's update information names), reading what is new in an update, and updating (which may download
   a new AppImage). Its own lookups are HTTPS GET requests that name no more than the project they ask about, and it
   identifies itself as `housekeeper` with its address in the request's user agent.
 
