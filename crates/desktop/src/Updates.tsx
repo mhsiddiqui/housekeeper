@@ -112,7 +112,7 @@ export function Updates({ check, checking, error, onCheck, updaters, onUpdate, o
         <div className="callout info with-action" role="status">
           <div className="grow">
             <b>Housekeeper {own.version} is available</b> (this is {own.installed ?? "an older version"}). It is
-            downloaded from Housekeeper's releases on GitHub, checked against the checksum the release publishes, and
+            downloaded from Housekeeper's releases on GitHub, checked against the checksums the release signs, and
             installed after you review it.
           </div>
           <button type="button" className="btn small" onClick={() => onNotes(own)}>

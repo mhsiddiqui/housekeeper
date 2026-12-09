@@ -10,12 +10,17 @@ the project uses [Semantic Versioning](https://semver.org/).
   the apps and tools the list shows and the libraries, runtimes and components they need; the sidebar, Home and
   Installed say "own files". The stored storage result is measured again once (its format gained a field).
 
+### Security
+- Releases are signed: `SHA256SUMS` carries a minisign signature (`SHA256SUMS.minisig`) by the release key in
+  `packaging/release/housekeeper-release.pub`, and Housekeeper installs a newer Housekeeper only from a release with a
+  valid one.
+
 ### Added
 - Desktop app: Home, the page it opens on: updates, what Cleanup could free, the biggest apps, what needs attention, what
   starts at login and the last changes, each from what Housekeeper has already read, with a search of the installed apps.
 - Housekeeper updates itself: a newer release on GitHub is offered as an update of the installed Housekeeper (a package or
   an AppImage kept by Housekeeper) in `housekeeper updates` and the Updates view, with what is new; `housekeeper update
-  housekeeper` or "Update Housekeeper…" downloads the release's file, checks its published checksum, and installs it after
+  housekeeper` or "Update Housekeeper…" downloads the release's file, checks it against the release's signed checksums, and installs it after
   you review it, as installing a file does.
 - Desktop app: the Updates view has a search box and a "Choose all" box; in Installed, an app with an update in the
   last check is tagged "update available" (with an "Updates available" filter), and its details show the versions with

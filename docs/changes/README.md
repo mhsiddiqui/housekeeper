@@ -141,3 +141,4 @@ links back.
 | [0125](0125-home.md) | Home, the page the desktop app opens on | 9.1 | #115 |
 | [0126](0126-disk-figures.md) | Say what each disk figure counts | none | #116 |
 | [0127](0127-desktop-self-check.md) | The desktop app checks every read in its built window, and CI runs it | none | #117 |
+| [0128](0128-signed-releases.md) | Sign releases, and install Housekeeper's own updates only from signed ones | none | #118 |
