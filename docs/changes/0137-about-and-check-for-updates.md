@@ -17,7 +17,12 @@ from there, as other applications do.
 
 ## How it was verified
 - `updates.test.ts`: `ownVersion` unchecked, available and none. `npx tsc --noEmit`, `npm test` (129 passed).
-- Release build under Xvfb: see the pull request for what was seen.
+- Release build under Xvfb (Help & about, screenshots): the card shows "Version 0.8.0" and "Not checked yet."; with a
+  stored check copied from a real one it shows "No newer version was found 10 minutes ago."; with a newer Housekeeper
+  added to that check it shows "Version 0.9.0 is available." and "Update Housekeeper…". Clicking "Check for updates"
+  shows "Checking for updates…" with the button disabled.
+- Not seen: a real check finishing. In this sandbox (no usable network for the package managers) it was still running
+  after 80 seconds. The 10px gap above the card's last paragraph (`about-note`) was added after the last screenshot.
 
 ## Known limits and follow-ups
 - "Check for updates" runs the same check as Updates ("Check now"): it asks every source, reaches the network and takes
