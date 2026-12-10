@@ -382,7 +382,7 @@ function ChangeReview({ review, home }: { review: EnvChangeReview; home: string 
       {review.steps.some(({ action }) =>
         ["replace-file", "edit-line", "append-text", "restore-file"].includes(action.kind),
       ) && (
-        <p className="note dim">Each step that changes a file keeps a copy of it first, so History can undo the change.</p>
+        <p className="note dim">Each step that changes a file keeps a copy of it first, so Activity can undo the change.</p>
       )}
     </>
   );

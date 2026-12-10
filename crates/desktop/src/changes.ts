@@ -394,6 +394,28 @@ export function newestEntriesFirst(entries: HistoryEntry[]): { entry: HistoryEnt
     .sort((a, b) => b.entry.at - a.entry.at);
 }
 
+/**
+ * The tasks Activity keeps above the saved history: those with no history entry of their own (queued, running,
+ * waiting, cancelled, refused, or one whose entry could not be written) and finished ones that still offer something to
+ * do (a download's install review, an update to try again). Every other finished task is its history entry, listed once
+ * below.
+ */
+export function tasksShownNow(tasks: Task[]): Task[] {
+  return tasks.filter(
+    (task) =>
+      task.entry === null ||
+      task.history_error !== null ||
+      downloadsToInstall(task, tasks).length > 0 ||
+      removalsToAllow(task, tasks) !== null,
+  );
+}
+
+/** The history's entries (as `newestEntriesFirst` gives them) without those a task in `shown` is showing already. */
+export function entriesNotInTasks<T extends { entry: HistoryEntry }>(rows: T[], shown: Task[]): T[] {
+  const keys = new Set(shown.flatMap((task) => (task.entry ? [`${task.entry.at}|${task.entry.item}`] : [])));
+  return rows.filter(({ entry }) => !keys.has(`${entry.at}|${entry.item}`));
+}
+
 /** The local date and time, `YYYY-MM-DD HH:MM`. */
 export function formatDateTime(unixSeconds: number): string {
   const date = new Date(unixSeconds * 1000);

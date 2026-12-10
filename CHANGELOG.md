@@ -5,17 +5,22 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app: Activity and History are one view, Activity. It lists what is running or waiting for you first, then every
+  past change with its steps and Undo, so a change no longer shows up in two places.
+
 ### Added
 - Desktop app: Help & about starts with an About Housekeeper card: the version, a Check for updates button, and an
   "Update Housekeeper…" button when a newer version is found.
-
-### Added
 - Housekeeper is offered under "Open with" for installers in your file manager: `.deb`, `.rpm`, `.flatpak`, `.flatpakref`,
   `.snap` and AppImages. Choosing it opens the desktop app on Install from file with that file reviewed, exactly as if
   you had dropped it; nothing is installed until you choose Install. It is only listed, never made the default. Arch's
   `.pkg.tar.zst` is not offered: it has no file type of its own.
 - The desktop app opens one window at a time: starting it again (an "Open with" while it is open) shows the file in the
   window that is open, and brings that window forward.
+
+### Fixed
+- Desktop app, Storage: the notes under the tables no longer touch the table above them.
 
 ## 0.8.0 (2026-12-09)
 

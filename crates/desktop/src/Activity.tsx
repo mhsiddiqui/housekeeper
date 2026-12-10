@@ -9,7 +9,9 @@ import {
   newestTasksFirst,
   removalsToAllow,
   taskStateText,
+  tasksShownNow,
 } from "./changes";
+import { PastChanges } from "./History";
 import type { DownloadTarget } from "./Install";
 import { StepList } from "./Plan";
 import type { UpdateTarget } from "./UpdateModal";
@@ -43,11 +45,19 @@ interface Props {
   onInstallDownload: (target: DownloadTarget) => void;
   /** Opens the review of an update again, allowing the removals the root helper named when it refused it. */
   onUpdateAgain: (target: UpdateTarget) => void;
+  /** Changes when a task ends, to read the history again. */
+  historyVersion: number;
+  /** Opens the review of undoing change `number` of the history (1 the oldest). */
+  onUndo: (number: number, title: string) => void;
 }
 
-/** Every change since the app started, newest first. */
+/**
+ * What Housekeeper is changing now (and what needs you), then every change it has made, newest first. A finished
+ * change is its history entry, listed once, below.
+ */
 export function Activity(props: Props) {
   const { tasks, onCancel, onInstallDownload, onUpdateAgain } = props;
+  const now = tasksShownNow(tasks);
   const [cancelling, setCancelling] = useState<Set<number>>(new Set());
   const [errors, setErrors] = useState<Map<number, string>>(new Map());
 
@@ -74,21 +84,17 @@ export function Activity(props: Props) {
   return (
     <>
       <h1>Activity</h1>
-      <p className="sub">The changes you started, one at a time, newest first.</p>
+      <p className="sub">What Housekeeper is changing now, and every change it has made, newest first.</p>
       {props.error && (
         <div className="callout err" role="alert">
           <b>Changes made earlier in this session could not be listed.</b> {props.error}
         </div>
       )}
-      {tasks.length === 0 ? (
-        <div className="list">
-          <div className="empty">
-            Nothing yet. Removals, installs, updates, holds and changes to the environment you start appear here.
-          </div>
-        </div>
-      ) : (
-        <div className="list" role="list" aria-label="Changes">
-          {newestTasksFirst(tasks).map((task) => {
+      {now.length > 0 && (
+        <>
+          <h2 className="act-section">Now</h2>
+          <div className="list" role="list" aria-label="Changes in progress or waiting for you">
+          {newestTasksFirst(now).map((task) => {
             const { glyph, tone } = mark(task.state);
             const error = errors.get(task.id);
             const retry = removalsToAllow(task, tasks);
@@ -163,8 +169,15 @@ export function Activity(props: Props) {
               </div>
             );
           })}
-        </div>
+          </div>
+        </>
       )}
+      <PastChanges
+        version={props.historyVersion}
+        onUndo={props.onUndo}
+        shown={now}
+        anythingAbove={now.length > 0}
+      />
     </>
   );
 }
