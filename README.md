@@ -46,7 +46,7 @@ Download from the [latest release](https://github.com/mhsiddiqui/housekeeper/rel
 | Arch Linux, EndeavourOS, Manjaro | `sudo pacman -U ./housekeeper-*-x86_64.pkg.tar.zst` + `sudo pacman -S webkit2gtk-4.1` for the desktop app |
 | Fedora Silverblue / others | AppImage (desktop) or tarball (CLI) — see below |
 
-**ARM64 (aarch64):** use files named `arm64` or `aarch64`.
+**ARM64 (aarch64):** use files named `arm64` or `aarch64`. Arch users can also build from `packaging/aur/PKGBUILD` with `makepkg` (not on the AUR yet).
 
 **Check your download.** Every release lists SHA-256 checksums and signs them with [minisign](https://jedisct1.github.io/minisign/): `minisign -Vm SHA256SUMS -p housekeeper-release.pub` (the key is `packaging/release/housekeeper-release.pub`), then `sha256sum -c SHA256SUMS --ignore-missing`. The packages themselves are not signed.
 
@@ -141,6 +141,10 @@ Tested on every release: **Debian** (stable/oldstable), **Ubuntu** (22.04, 24.04
 
 - [GitHub Issues](https://github.com/mhsiddiqui/housekeeper/issues) — bug reports, questions
 - [Releases](https://github.com/mhsiddiqui/housekeeper/releases) — downloads and changelog
+- [CONTRIBUTING.md](CONTRIBUTING.md) — build from source, run the checks, send a pull request
+- [SECURITY.md](SECURITY.md) — report a vulnerability privately
+
+When something is listed wrongly, missing or shown twice, include the output of `housekeeper sources` and your `/etc/os-release`.
 
 ---
 
