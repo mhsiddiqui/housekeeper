@@ -15,7 +15,6 @@ export type View =
   | "environment"
   | "install"
   | "activity"
-  | "history"
   | "settings"
   | "help";
 
@@ -133,10 +132,6 @@ export function Sidebar(props: Props) {
           badge={activeTasks > 0 ? activeTasks : undefined}
         >
           <path d="M3 12h4l3-8 4 16 3-8h4" />
-        </NavItem>
-        <NavItem label="History" current={view === "history"} onClick={() => onView("history")}>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 7v5l3 2" />
         </NavItem>
         <NavItem label="Settings" current={view === "settings"} onClick={() => onView("settings")}>
           <circle cx="12" cy="12" r="3" />

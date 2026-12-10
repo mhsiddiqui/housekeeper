@@ -249,6 +249,7 @@ select.sel { background: var(--panel); border: 1px solid var(--control); border-
 /* ---------- plans: removal review, file review, activity, history ---------- */
 .section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 18px 0 8px; }
 .note { font-size: 12.5px; margin: -2px 0 6px; }
+.act-section { margin: 18px 0 8px; font-size: 15px; font-weight: 650; }
 .method { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
 .steps { list-style: none; padding: 0; margin: 10px 0; }
 .steps li { display: flex; gap: 10px; padding: 5px 0; font-size: 13.5px; }

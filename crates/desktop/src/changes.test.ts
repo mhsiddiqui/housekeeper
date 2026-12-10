@@ -3,6 +3,7 @@ import {
   activeCount,
   describeStep,
   downloadsToInstall,
+  entriesNotInTasks,
   leftoverSize,
   lineText,
   mergeTask,
@@ -10,6 +11,7 @@ import {
   removalsToAllow,
   sentence,
   taskStateText,
+  tasksShownNow,
   undoStates,
 } from "./changes";
 import type { HistoryEntry, Leftover, Step, Task, TaskState } from "./types";
@@ -316,5 +318,55 @@ describe("a clause core words to follow a label", () => {
     expect(
       describeStep({ by: "helper", action: { kind: "clean-package-cache", tool: "apt", argv: ["apt-get", "clean"] } }),
     ).toMatchObject({ text: "Empty the cache of apt", command: "apt-get clean" });
+  });
+});
+
+describe("Activity: what is shown now and what is left to the history", () => {
+  const done: TaskState = { state: "finished", outcome: "done" };
+  const entry = (item: string, at: number): HistoryEntry => ({
+    at,
+    change: "remove",
+    item,
+    title: item,
+    steps: [],
+    outcome: "done",
+  });
+  const finished = (id: number, state: TaskState = done): Task => ({
+    ...task(id, state),
+    entry: entry(`dpkg:app${id}`, 1_700_000_000 + id),
+  });
+
+  it("keeps a change that has not ended, did not run or has no entry, and lets a finished one stand as its history entry", () => {
+    const tasks = [
+      finished(1),
+      task(2, { state: "running" }),
+      task(3, { state: "queued" }),
+      task(4, { state: "cancelled" }),
+      task(5, { state: "refused", reason: "it changed" }),
+      { ...finished(6), history_error: "disk full" },
+      finished(7, { state: "finished", outcome: "failed" }),
+    ];
+    expect(tasksShownNow(tasks).map((t) => t.id)).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  it("keeps a finished update while it still offers to install its download", () => {
+    const update: Task = {
+      ...finished(1),
+      change: "update",
+      item: "appimage",
+      installs: [{ file: "/d/A.AppImage", replacing: "/a/A-1.AppImage" }],
+    };
+    expect(tasksShownNow([update]).map((t) => t.id)).toEqual([1]);
+    const install: Task = { ...task(2, done), change: "install", item: "/d/A.AppImage" };
+    expect(tasksShownNow([update, install]).map((t) => t.id)).toEqual([2]);
+  });
+
+  it("drops the history entries of the tasks it shows, and no others", () => {
+    const rows = [
+      { entry: entry("dpkg:app1", 1_700_000_001), number: 1 },
+      { entry: entry("dpkg:app2", 1_700_000_002), number: 2 },
+    ];
+    expect(entriesNotInTasks(rows, [finished(1)]).map((row) => row.number)).toEqual([2]);
+    expect(entriesNotInTasks(rows, [task(9, { state: "running" })]).map((row) => row.number)).toEqual([1, 2]);
   });
 });

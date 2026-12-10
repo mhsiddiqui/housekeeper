@@ -89,7 +89,7 @@ export function StartupView({ version, onReview }: Props) {
       <h1>Startup & defaults</h1>
       <p className="sub">
         What starts when you log in, and which app opens each kind of file and link. Every change is reviewed first,
-        copies the file before it changes it, and can be undone from History.
+        copies the file before it changes it, and can be undone from Activity.
       </p>
       <LoginSection section={login} onReview={onReview} />
       <DefaultsSection section={apps} onReview={onReview} />

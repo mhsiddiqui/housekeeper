@@ -115,4 +115,4 @@ export function defaultHowText(now: DefaultApp | null): string[] {
 }
 
 /** Said of every change. */
-export const SAFETY_TEXT = "The file is copied first; History can undo this.";
+export const SAFETY_TEXT = "The file is copied first; Activity can undo this.";

@@ -130,7 +130,7 @@ export function Settings({ settings, onChange, about, aboutError, onRetryAbout }
                 </label>
               ))}
               <p className="dim note">
-                Hidden sources are still scanned, and their changes still show in Activity and History.
+                Hidden sources are still scanned, and their changes still show in Activity.
               </p>
             </fieldset>
           )}
