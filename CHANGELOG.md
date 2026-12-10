@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.9.0 (2026-12-10)
+
+Open installers with Housekeeper from your file manager, one Activity view, and an About card with a check for updates.
+
 ### Changed
 - Desktop app: Activity and History are one view, Activity. It lists what is running or waiting for you first, then every
   past change with its steps and Undo, so a change no longer shows up in two places.

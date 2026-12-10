@@ -1,7 +1,7 @@
 [package]
 name = "housekeeper-desktop"
 description = "Desktop app of Housekeeper (Tauri 2)"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 # Higher than the rest of Housekeeper (1.85): Tauri releases that build with older Rust depend on crates with open
 # security advisories (decision D50).
