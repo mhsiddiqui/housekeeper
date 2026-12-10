@@ -3,8 +3,8 @@
 Instructions for AI coding agents (and humans) working on Housekeeper. The source of truth is the documentation
 section, [docs/](docs/README.md); this file says how to use it and how to keep it current.
 
-Housekeeper shows every app installed on a Linux machine, whatever installed it, and (in later phases) removes each one
-the way its own installer intended. Rust workspace: `crates/core` (no OS knowledge), `crates/platform` (picks the OS
+Housekeeper shows every app installed on a Linux machine, whatever installed it, and removes, installs and updates each
+one the way its own installer intended. Rust workspace: `crates/core` (no OS knowledge), `crates/platform` (picks the OS
 crate for front ends) with one crate per operating system inside it, today `crates/platform/linux` (one `Source` per
 way software gets installed), `crates/cli` (the `housekeeper` command) and `crates/helper` (the root helper, the only
 part that runs as root). The desktop app, `crates/desktop` (a React page built by Vite, and its Tauri crate in
@@ -12,11 +12,10 @@ part that runs as root). The desktop app, `crates/desktop` (a React page built b
 
 ## Before you start
 1. Read [docs/README.md](docs/README.md), then:
-   - [docs/architecture/README.md](docs/architecture/README.md): crates, traits and decisions D1–D66. Do not contradict
+   - [docs/architecture/README.md](docs/architecture/README.md): crates, traits and decisions D1–D77. Do not contradict
      a decision; if one must change, change it there in the same branch and say why.
-   - [docs/planning/plan.md](docs/planning/plan.md): find the chunk you are working on and its status.
    - The latest records in [docs/changes/](docs/changes/README.md): what was done last and what was left open.
-2. Pick one chunk (or one fix). One task = one branch = one pull request = one change record.
+2. Pick one task. One task = one branch = one pull request = one change record.
 
 ## Workflow
 1. Branch from an up-to-date `main`: `<type>/<short-description>` (`feat/desktop-entries`, `fix/snap-timeout`,
@@ -37,7 +36,6 @@ A branch is ready for review only when all of these hold:
 - [ ] **A new change record** in `docs/changes/NNNN-short-title.md` from [TEMPLATE.md](docs/changes/TEMPLATE.md), with
       its row added to [docs/changes/README.md](docs/changes/README.md) and commit hashes filled in. Report only what
       was actually run and observed under "How it was verified".
-- [ ] [docs/planning/plan.md](docs/planning/plan.md): chunk status updated (⬜ → 🚧 → ✅).
 - [ ] [CHANGELOG.md](CHANGELOG.md): entry under **Unreleased** if users would notice the change.
 - [ ] [docs/architecture/README.md](docs/architecture/README.md) (and [guide.html](docs/architecture/guide.html) if a
       diagram or walkthrough changes): any design decision added or changed.
