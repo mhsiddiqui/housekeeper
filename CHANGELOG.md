@@ -17,6 +17,9 @@ the project uses [Semantic Versioning](https://semver.org/).
 - The desktop app opens one window at a time: starting it again (an "Open with" while it is open) shows the file in the
   window that is open, and brings that window forward.
 
+### Fixed
+- Desktop app, Storage: the notes under the tables no longer touch the table above them.
+
 ## 0.8.0 (2026-12-09)
 
 Home, self-update, signed releases, tidier desktop tables, and the AppImage icon fix.
