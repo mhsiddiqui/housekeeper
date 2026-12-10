@@ -264,6 +264,16 @@ export function changeDefault(review: number): Promise<Task> {
   return invoke<Task>("change_default", { review });
 }
 
+/** The installer the desktop asked the app to open ("Open with" on a file), once; `null` when there is none. */
+export function takeOpenedFile(): Promise<string | null> {
+  return invoke<string | null>("take_opened_file");
+}
+
+/** Calls `cb` each time the app is asked to open another installer while it runs: then `takeOpenedFile` has it. */
+export function onOpenFile(cb: () => void): Promise<UnlistenFn> {
+  return listen("open-file", () => cb());
+}
+
 /** Housekeeper's version, this computer, its sources, the root helper and Housekeeper's own files. Quick. */
 export function about(): Promise<About> {
   return invoke<About>("about");

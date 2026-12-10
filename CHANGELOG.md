@@ -5,6 +5,14 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- Housekeeper is offered under "Open with" for installers in your file manager: `.deb`, `.rpm`, `.flatpak`, `.flatpakref`,
+  `.snap` and AppImages. Choosing it opens the desktop app on Install from file with that file reviewed, exactly as if
+  you had dropped it; nothing is installed until you choose Install. It is only listed, never made the default. Arch's
+  `.pkg.tar.zst` is not offered: it has no file type of its own.
+- The desktop app opens one window at a time: starting it again (an "Open with" while it is open) shows the file in the
+  window that is open, and brings that window forward.
+
 ## 0.8.0 (2026-12-09)
 
 Home, self-update, signed releases, tidier desktop tables, and the AppImage icon fix.

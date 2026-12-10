@@ -11,9 +11,11 @@ import {
   errorMessage,
   lastScan,
   lastUpdateCheck,
+  onOpenFile,
   onScanProgress,
   onTask,
   scan as runFreshScan,
+  takeOpenedFile,
   tasks as listTasks,
 } from "./api";
 import { activeCount, CHANGE_DOING_TEXT, isActive, mergeTask, taskStateText } from "./changes";
@@ -71,6 +73,7 @@ export default function App() {
   const [announcement, setAnnouncement] = useState("");
 
   const [view, setView] = useState<View>("home");
+  const [opened, setOpened] = useState<{ path: string } | null>(null);
   const [scan, setScan] = useState<Scan | null>(null);
   const [stale, setStale] = useState<Stale | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -278,6 +281,29 @@ export default function App() {
     },
     [rescan, loadUpdateCheck, showToast, openActivity],
   );
+
+  // An installer the desktop asked the app to open ("Open with" on a file): it came with the start, or arrives later
+  // while the app runs. Install from file reviews it like a dropped one.
+  useEffect(() => {
+    let current = true;
+    let unlisten: UnlistenFn | undefined;
+    const takeOpened = async () => {
+      const path = await takeOpenedFile();
+      if (!current || path === null) return;
+      setOpened({ path });
+      setView("install");
+    };
+    void (async () => {
+      const stop = await onOpenFile(() => void takeOpened());
+      if (!current) return stop();
+      unlisten = stop;
+      await takeOpened();
+    })();
+    return () => {
+      current = false;
+      unlisten?.();
+    };
+  }, []);
 
   // Listen first, then fetch, so no change is missed between the two.
   useEffect(() => {
@@ -680,7 +706,7 @@ export default function App() {
                 }}
               />
             ) : view === "install" ? (
-              <Install onQueued={queued} />
+              <Install onQueued={queued} opened={opened} onOpenedTaken={() => setOpened(null)} />
             ) : view === "activity" ? (
               <Activity
                 tasks={tasks}
