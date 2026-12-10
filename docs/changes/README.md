@@ -154,3 +154,4 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0134](0134-open-with-housekeeper.md) | Offer Housekeeper under "Open with" for installer files, one window at a time | none | `feat/open-installers-with-housekeeper` |
 | [0135](0135-storage-note-spacing.md) | Space the Storage notes from the tables above them | none | `fix/storage-note-spacing` |
 | [0136](0136-merge-activity-and-history.md) | One Activity view instead of Activity and History | none | `feat/merge-activity-and-history` |
+| [0137](0137-about-and-check-for-updates.md) | Show the version, and check for updates, in Help & about | none | `feat/about-and-check-for-updates` |

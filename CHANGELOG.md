@@ -10,6 +10,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   past change with its steps and Undo, so a change no longer shows up in two places.
 
 ### Added
+- Desktop app: Help & about starts with an About Housekeeper card: the version, a Check for updates button, and an
+  "Update Housekeeper…" button when a newer version is found.
 - Housekeeper is offered under "Open with" for installers in your file manager: `.deb`, `.rpm`, `.flatpak`, `.flatpakref`,
   `.snap` and AppImages. Choosing it opens the desktop app on Install from file with that file reviewed, exactly as if
   you had dropped it; nothing is installed until you choose Install. It is only listed, never made the default. Arch's

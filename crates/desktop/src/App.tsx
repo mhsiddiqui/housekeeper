@@ -730,6 +730,11 @@ export default function App() {
                 aboutError={aboutError}
                 onRetryAbout={() => void loadAbout()}
                 onSetup={() => setDialog("setup")}
+                check={updateCheck}
+                checking={checkingUpdates}
+                checkError={updateError}
+                onCheck={() => void runUpdateCheck()}
+                onUpdate={(items) => setUpdating({ items, allowRemovals: [] })}
               />
             ) : scan ? (
               <Library

@@ -3,6 +3,7 @@ import {
   housekeeperUpdate,
   leftOutOfAll,
   OWN_ORIGIN,
+  ownVersion,
   repeatedNames,
   reportText,
   stillOffered,
@@ -136,5 +137,14 @@ describe("the update filter", () => {
     expect(keep(false, false)).toEqual(["firefox", "vim", "libssl3"]);
     expect(keep(true, true)).toEqual(["firefox"]);
     expect(keep(false, true)).toEqual(["firefox", "libssl3"]);
+  });
+});
+
+describe("what the last check says about Housekeeper itself", () => {
+  it("is unchecked before any check, available when its own release is newer, and none when it found none", () => {
+    expect(ownVersion(null)).toEqual({ kind: "unchecked" });
+    const own = { source: "dpkg", id: "housekeeper", name: "housekeeper", version: "0.9.0", origin: OWN_ORIGIN } as Update;
+    expect(ownVersion({ ...CHECK, updates: [update("dpkg", "vim"), own] })).toEqual({ kind: "available", update: own });
+    expect(ownVersion({ ...CHECK, updates: [update("dpkg", "vim")] })).toEqual({ kind: "none", checkedAt: NOW });
   });
 });

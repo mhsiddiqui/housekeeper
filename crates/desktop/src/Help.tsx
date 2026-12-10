@@ -2,9 +2,11 @@
 // Housekeeper keeps you safe, the files it keeps, and its version.
 
 import { SHORTCUTS, ShortcutList } from "./Dialogs";
+import { relativeTime } from "./library";
 import { Busy, SourceDot } from "./parts";
 import { RootHelperStatus } from "./Settings";
-import type { About } from "./types";
+import type { About, UpdateCheck } from "./types";
+import { ownVersion, updateKey } from "./updates";
 
 /** The CLI's commands, as `housekeeper --help` lists them, with what each is for. */
 const COMMANDS: [string, string][] = [
@@ -24,9 +26,17 @@ interface Props {
   aboutError: string | null;
   onRetryAbout: () => void;
   onSetup: () => void;
+  /** The last update check, if there is one. */
+  check: UpdateCheck | null;
+  checking: boolean;
+  checkError: string | null;
+  onCheck: () => void;
+  /** Opens the review of updating `items` (`source:id` keys). */
+  onUpdate: (items: string[]) => void;
 }
 
-export function Help({ about, aboutError, onRetryAbout, onSetup }: Props) {
+export function Help({ about, aboutError, onRetryAbout, onSetup, check, checking, checkError, onCheck, onUpdate }: Props) {
+  const own = ownVersion(check);
   return (
     <>
       <h1>Help &amp; about</h1>
@@ -46,24 +56,58 @@ export function Help({ about, aboutError, onRetryAbout, onSetup }: Props) {
           short card. */}
       <div className="set-cols">
         <div className="set-col">
+          <section className="card" aria-labelledby="help-about">
+            <h2 id="help-about">About Housekeeper</h2>
+            <p className="fact-line">
+              <b>Version {about ? about.version : "…"}</b>
+            </p>
+            <p className="dim note">Every app, however it got here. Free software under the GPL-3.0-or-later.</p>
+            <p className="fact-line" role="status">
+              {checking ? (
+                <span className="muted">Checking for updates…</span>
+              ) : own.kind === "available" ? (
+                <span>
+                  <b>Version {own.update.version} is available.</b>
+                </span>
+              ) : own.kind === "none" ? (
+                <span className="muted">
+                  No newer version was found {relativeTime(own.checkedAt, Math.floor(Date.now() / 1000))}.
+                </span>
+              ) : (
+                <span className="muted">Not checked yet.</span>
+              )}
+            </p>
+            {checkError && (
+              <div className="callout err" role="alert">
+                <b>The check failed.</b> {checkError}
+              </div>
+            )}
+            <div className="chk-row">
+              <button type="button" className="btn small" onClick={onCheck} disabled={checking}>
+                Check for updates
+              </button>
+              {own.kind === "available" && !checking && (
+                <button type="button" className="btn small primary" onClick={() => onUpdate([updateKey(own.update)])}>
+                  Update Housekeeper…
+                </button>
+              )}
+              <button type="button" className="btn small" onClick={onSetup}>
+                Show the welcome again
+              </button>
+            </div>
+            <p className="dim note about-note">
+              The check asks every source on this computer for updates, as Updates does, and needs the network.
+              Housekeeper looks for its own new versions when it was installed as a package or as an AppImage it keeps;
+              any other way, see github.com/mhsiddiqui/housekeeper/releases.
+            </p>
+          </section>
+
           <section className="card" aria-labelledby="help-keys">
             <h2 id="help-keys">Keyboard shortcuts</h2>
             <ShortcutList shortcuts={SHORTCUTS} />
             <p className="dim note">Every control can also be reached with Tab.</p>
           </section>
 
-          <section className="card" aria-labelledby="help-start">
-            <h2 id="help-start">Getting started</h2>
-            <p className="fact-line">
-              The welcome from the first start says what Housekeeper does and what it found on this computer.
-            </p>
-            <div className="chk-row">
-              <button type="button" className="btn small" onClick={onSetup}>
-                Show the welcome again
-              </button>
-            </div>
-            {about && <p className="dim note">Housekeeper {about.version}</p>}
-          </section>
         </div>
 
         <div className="set-col">
