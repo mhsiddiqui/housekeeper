@@ -152,3 +152,4 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0132](0132-docs-user-and-developer.md) | Split the documentation: a short user README; `docs/` for developers only | none | `docs/cleanup-user-dev-docs`, #122 |
 | [0133](0133-docs-final-cleanup.md) | Finish the documentation split: stale phase references, security policy | none | `docs/remove-stale-phase-refs` |
 | [0134](0134-open-with-housekeeper.md) | Offer Housekeeper under "Open with" for installer files, one window at a time | none | `feat/open-installers-with-housekeeper` |
+| [0137](0137-about-and-check-for-updates.md) | Show the version, and check for updates, in Help & about | none | `feat/about-and-check-for-updates` |

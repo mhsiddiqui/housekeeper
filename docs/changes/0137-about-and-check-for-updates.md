@@ -1,0 +1,27 @@
+# 0137: Show the version, and check for updates, in Help & about
+
+- **Date:** 2026-12-10
+- **Branch / PR:** `feat/about-and-check-for-updates`
+- **Commits:** see the pull request
+
+## What changed
+- Desktop app, Help & about: the "Getting started" card is now **About Housekeeper**, the first card. It shows the
+  version, what the last update check found about Housekeeper itself (none checked yet, a newer version, or none found
+  and when), a **Check for updates** button, **Update Housekeeper…** when a newer version is found (the same review as
+  in Updates), and "Show the welcome again", the one thing the old card had.
+- `ownVersion` (`updates.ts`) reads the last check for Housekeeper's own release (`OWN_ORIGIN`, D76).
+
+## Why
+The version was a dim line at the bottom of a card named "Getting started", and nothing offered a check for updates
+from there, as other applications do.
+
+## How it was verified
+- `updates.test.ts`: `ownVersion` unchecked, available and none. `npx tsc --noEmit`, `npm test` (129 passed).
+- Release build under Xvfb: see the pull request for what was seen.
+
+## Known limits and follow-ups
+- "Check for updates" runs the same check as Updates ("Check now"): it asks every source, reaches the network and takes
+  as long. A check of Housekeeper's release alone would need a core change; the card says what it does.
+- Housekeeper only looks for its own new versions when it is installed as a package or an AppImage it keeps (D76), so
+  "no newer version was found" is not "up to date" for a tarball or `cargo install`; the card says so and names the
+  releases page.

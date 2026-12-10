@@ -11,6 +11,22 @@ export function housekeeperUpdate(check: UpdateCheck | null): Update | undefined
   return check?.updates.find((update) => update.origin === OWN_ORIGIN);
 }
 
+/** What the last update check says about Housekeeper itself. */
+export type OwnVersion =
+  | { kind: "unchecked" }
+  | { kind: "available"; update: Update }
+  | { kind: "none"; checkedAt: number };
+
+/**
+ * Whether a newer Housekeeper was found: it is only looked for when Housekeeper was installed as a package or an
+ * AppImage it keeps (D76), so "none" means none was found, not that none exists.
+ */
+export function ownVersion(check: UpdateCheck | null): OwnVersion {
+  if (check === null) return { kind: "unchecked" };
+  const update = housekeeperUpdate(check);
+  return update ? { kind: "available", update } : { kind: "none", checkedAt: check.checked_at };
+}
+
 /** `source:id`, as the backend names an update's item. */
 export function updateKey(update: Pick<Update, "source" | "id">): string {
   return `${update.source}:${update.id}`;
