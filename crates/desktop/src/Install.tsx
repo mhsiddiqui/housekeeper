@@ -11,7 +11,16 @@ type Phase =
   | { kind: "review"; review: FileReview };
 
 /** Install from file: drop an installer or choose one from anywhere, read its review, and queue the install. */
-export function Install({ onQueued }: { onQueued: (task: Task) => void }) {
+export function Install({
+  onQueued,
+  opened,
+  onOpenedTaken,
+}: {
+  onQueued: (task: Task) => void;
+  /** An installer the desktop asked the app to open; it is reviewed once, then `onOpenedTaken` says it was. */
+  opened: { path: string } | null;
+  onOpenedTaken: () => void;
+}) {
   const [phase, setPhase] = useState<Phase>({ kind: "choose" });
   const [inspectError, setInspectError] = useState<{ path: string; error: string } | null>(null);
   const [chooseError, setChooseError] = useState<string | null>(null);
@@ -51,6 +60,13 @@ export function Install({ onQueued }: { onQueued: (task: Task) => void }) {
       setChoosing(false);
     }
   };
+
+  // A file the desktop opened with Housekeeper ("Open with") is read like a dropped one.
+  useEffect(() => {
+    if (opened === null) return;
+    onOpenedTaken();
+    void inspect(opened.path);
+  }, [opened, onOpenedTaken, inspect]);
 
   // A file dropped anywhere on the window while this view shows; only the first of several is read.
   useEffect(() => {

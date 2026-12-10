@@ -3,10 +3,13 @@ Type=Application
 Name=Housekeeper
 GenericName=App Manager
 Comment=See every installed app, however it got here, and remove or install it the way its installer intended
-Exec=housekeeper-desktop
+Exec=housekeeper-desktop %F
 Icon=io.github.mhsiddiqui.housekeeper
 Terminal=false
 Categories=System;PackageManager;
+# The installer formats `housekeeper inspect` and `install` know, so "Open with" offers Housekeeper for them (listing it does not
+# make it the default). No MIME type exists for Arch's `.pkg.tar.zst`: it is a plain zstd tarball.
+MimeType=application/vnd.debian.binary-package;application/x-rpm;application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.snap;application/x-iso9660-appimage;
 Keywords=apps;packages;uninstall;install;flatpak;snap;appimage;npm;pipx;cargo;apt;dnf;pacman;
 StartupNotify=true
 StartupWMClass=housekeeper-desktop

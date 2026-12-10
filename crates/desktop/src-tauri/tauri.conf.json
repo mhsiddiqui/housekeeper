@@ -43,6 +43,14 @@
     "category": "Utility",
     "shortDescription": "Every installed app, however it got here",
     "longDescription": "See every app installed on this computer, whatever installed it, and remove or install it the way its installer intended.",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"]
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.png"],
+    "fileAssociations": [
+      { "ext": ["deb"], "name": "Debian package", "mimeType": "application/vnd.debian.binary-package", "role": "Viewer" },
+      { "ext": ["rpm"], "name": "RPM package", "mimeType": "application/x-rpm", "role": "Viewer" },
+      { "ext": ["flatpak"], "name": "Flatpak bundle", "mimeType": "application/vnd.flatpak", "role": "Viewer" },
+      { "ext": ["flatpakref"], "name": "Flatpak reference", "mimeType": "application/vnd.flatpak.ref", "role": "Viewer" },
+      { "ext": ["snap"], "name": "Snap package", "mimeType": "application/vnd.snap", "role": "Viewer" },
+      { "ext": ["AppImage"], "name": "AppImage", "mimeType": "application/x-iso9660-appimage", "role": "Viewer" }
+    ]
   }
 }

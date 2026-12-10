@@ -5,7 +5,7 @@ how these documents are kept up to date.
 
 | Section | Document | What it answers |
 |---|---|---|
-| **Architecture** | [architecture/README.md](architecture/README.md) | Crates, traits and every design decision (D1–D77) |
+| **Architecture** | [architecture/README.md](architecture/README.md) | Crates, traits and every design decision (D1–D78) |
 | | [architecture/guide.html](architecture/guide.html) | Illustrated guide: composition, and how to add a distribution or operating system (open in a browser) |
 | **Development** | [CONTRIBUTING.md](../CONTRIBUTING.md) | Branch-per-task workflow, checks, testing on real distributions |
 | | [development/releasing.md](development/releasing.md) | How a release builds, tests and publishes packages |

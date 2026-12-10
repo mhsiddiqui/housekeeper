@@ -3,6 +3,8 @@
 //! the backend a plan to carry out: it names a review the backend made and kept (D51).
 
 mod changes;
+mod instance;
+mod opened;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -41,6 +43,8 @@ struct Backend {
     changes: Changes,
     /// The user's home folder, which the page shows paths from as `~`.
     home: String,
+    /// The installer the desktop asked the app to open ("Open with"), until the page takes it.
+    opened: Mutex<Option<String>>,
 }
 
 type Handle = Arc<Backend>;
@@ -52,6 +56,14 @@ impl Backend {
 
     fn reviews(&self) -> MutexGuard<'_, Reviews> {
         self.reviews.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the first of `files` for the page, which reads it with `take_opened_file`. Only one is read, as when
+    /// several files are dropped on the window.
+    fn open(&self, files: &[PathBuf]) -> bool {
+        let Some(first) = files.first() else { return false };
+        *self.opened.lock().unwrap_or_else(PoisonError::into_inner) = Some(first.to_string_lossy().into_owned());
+        true
     }
 }
 
@@ -294,6 +306,13 @@ struct FileReview {
     refusal: Option<String>,
     /// Why a step that needs root would fail here (the root helper cannot be reached).
     root_helper: Option<String>,
+}
+
+/// The installer the desktop asked the app to open, once: the page reviews it like a dropped file. It asks when it
+/// starts and again on the `open-file` event, which says another one arrived while it runs.
+#[tauri::command]
+fn take_opened_file(backend: State<'_, Handle>) -> Option<String> {
+    backend.opened.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
 /// Inspects the file at `path` (absolute) and keeps its install plan for `install`.
@@ -1154,11 +1173,21 @@ fn main() -> Result<(), tauri::Error> {
         reviews: Mutex::new(Reviews::default()),
         changes,
         home,
+        opened: Mutex::new(None),
     });
+    if let Ok(cwd) = std::env::current_dir() {
+        backend.open(&opened::files_from(std::env::args().skip(1), &cwd));
+    }
+    // Another window may be open already: it then takes this process's files, and this one ends before showing anything.
+    let _instance = match instance::claim(&backend) {
+        instance::Claim::HandedOver(status) => std::process::exit(status),
+        instance::Claim::First(app) => app,
+    };
     tauri::Builder::default()
         .manage(Arc::clone(&backend))
         .setup(move |app| {
             let app = app.handle().clone();
+            instance::window_ready(&app);
             let worker = std::thread::Builder::new().name("changes".into());
             worker.spawn(move || {
                 if let Ok(housekeeper) = backend.housekeeper() {
@@ -1177,6 +1206,7 @@ fn main() -> Result<(), tauri::Error> {
             remove,
             choose_file,
             inspect_file,
+            take_opened_file,
             install,
             plan_icon,
             change_icon,

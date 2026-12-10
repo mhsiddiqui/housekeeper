@@ -53,7 +53,12 @@ for file in /usr/bin/housekeeper-desktop /usr/share/applications/$id.desktop /us
   /usr/share/icons/hicolor/symbolic/apps/$id-symbolic.svg; do
   [ -f "$file" ] || fail "the package did not install $file"
 done
-grep -qx 'Exec=housekeeper-desktop' /usr/share/applications/$id.desktop || fail "the menu entry does not start the app"
+grep -qx 'Exec=housekeeper-desktop %F' /usr/share/applications/$id.desktop || fail "the menu entry does not start the app with the files it is given"
+# "Open with" offers the app for the installer formats it knows.
+for type in application/vnd.debian.binary-package application/x-rpm application/vnd.flatpak application/vnd.flatpak.ref \
+  application/vnd.snap application/x-iso9660-appimage; do
+  grep -q "^MimeType=.*$type;" /usr/share/applications/$id.desktop || fail "the menu entry does not offer the app for $type"
+done
 
 if [ "$offers" = yes ]; then
   # Every library resolves, and this system's glibc has every symbol version the app was built against.

@@ -151,4 +151,5 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0131](0131-release-0.8.0.md) | Prepare release 0.8.0 | 9.1, 9.2, 10 (review), 0128, 0129, 0130 | `chore/release-0.8.0`, #121 |
 | [0132](0132-docs-user-and-developer.md) | Split the documentation: a short user README; `docs/` for developers only | none | `docs/cleanup-user-dev-docs`, #122 |
 | [0133](0133-docs-final-cleanup.md) | Finish the documentation split: stale phase references, security policy | none | `docs/remove-stale-phase-refs` |
+| [0134](0134-open-with-housekeeper.md) | Offer Housekeeper under "Open with" for installer files, one window at a time | none | `feat/open-installers-with-housekeeper` |
 | [0135](0135-storage-note-spacing.md) | Space the Storage notes from the tables above them | none | `fix/storage-note-spacing` |
