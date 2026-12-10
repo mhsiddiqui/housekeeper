@@ -303,7 +303,7 @@ export function Dashboard(props: Props) {
           </Reading>
         </Card>
 
-        <Card title="Recent changes" action="Open History" onAction={() => onView("history")}>
+        <Card title="Recent changes" action="Open Activity" onAction={() => onView("activity")}>
           <Reading slot={data.history} what="the history">
             {(entries) => {
               const recent = recentChanges(entries, 5);

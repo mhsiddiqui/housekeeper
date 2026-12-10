@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, history } from "./api";
-import { CHANGE_DONE_TEXT, formatDateTime, newestEntriesFirst, OUTCOME_TEXT } from "./changes";
+import { CHANGE_DONE_TEXT, entriesNotInTasks, formatDateTime, newestEntriesFirst, OUTCOME_TEXT } from "./changes";
 import { StepList } from "./Plan";
 import { changeText } from "./updates";
-import type { ChangeOutcome, HistoryEntry } from "./types";
+import type { ChangeOutcome, HistoryEntry, Task } from "./types";
 
 const OUTCOME_TONE: Record<ChangeOutcome, string> = { done: "ok", failed: "err", "not-done": "" };
 
@@ -12,10 +12,14 @@ interface Props {
   version: number;
   /** Opens the review of undoing change `number` (1 the oldest). */
   onUndo: (number: number, title: string) => void;
+  /** The tasks listed above this: their entries are left out, so no change shows twice. */
+  shown: Task[];
+  /** Whether anything is listed above, which changes what an empty history says. */
+  anythingAbove: boolean;
 }
 
 /** What Housekeeper changed on this computer, newest first; a change to the environment can be undone (D63). */
-export function History({ version, onUndo }: Props) {
+export function PastChanges({ version, onUndo, shown, anythingAbove }: Props) {
   // Oldest first, as the history keeps them: an entry's place is its number.
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,12 +37,14 @@ export function History({ version, onUndo }: Props) {
     void load();
   }, [load, version]);
 
-  const newestFirst = useMemo(() => (entries ? newestEntriesFirst(entries) : null), [entries]);
+  const newestFirst = useMemo(
+    () => (entries ? entriesNotInTasks(newestEntriesFirst(entries), shown) : null),
+    [entries, shown],
+  );
 
   return (
     <>
-      <h1>History</h1>
-      <p className="sub">What Housekeeper changed on this computer, newest first.</p>
+      <h2 className="act-section">Past changes</h2>
       {error && (
         <div className="callout err with-action" role="alert">
           <span className="grow">
@@ -53,7 +59,11 @@ export function History({ version, onUndo }: Props) {
         !error && <p className="muted">Reading the history…</p>
       ) : newestFirst.length === 0 ? (
         <div className="list">
-          <div className="empty">Housekeeper has not changed anything on this computer yet.</div>
+          <div className="empty">
+            {anythingAbove
+              ? "Nothing else has been changed on this computer yet."
+              : "Nothing yet. Removals, installs, updates, holds and changes to the environment you start appear here."}
+          </div>
         </div>
       ) : (
         <div className="list" role="list" aria-label="Changes made">

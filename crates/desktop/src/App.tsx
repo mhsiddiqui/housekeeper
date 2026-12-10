@@ -23,7 +23,6 @@ import { SetupDialog, ShortcutsDialog } from "./Dialogs";
 import { Drawer } from "./Drawer";
 import { Environment } from "./Environment";
 import { EnvModal, type EnvTarget } from "./EnvModal";
-import { History } from "./History";
 import { HoldModal, type HoldTarget } from "./HoldModal";
 import { IconModal, type IconTarget } from "./IconModal";
 import { DownloadModal, Install, type DownloadTarget } from "./Install";
@@ -714,9 +713,9 @@ export default function App() {
                 onCancel={cancel}
                 onInstallDownload={setDownloadTarget}
                 onUpdateAgain={setUpdating}
+                historyVersion={historyVersion}
+                onUndo={(number, title) => setEnvTarget({ kind: "undo", number, title })}
               />
-            ) : view === "history" ? (
-              <History version={historyVersion} onUndo={(number, title) => setEnvTarget({ kind: "undo", number, title })} />
             ) : view === "settings" ? (
               <Settings
                 settings={settings}

@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app: Activity and History are one view, Activity. It lists what is running or waiting for you first, then every
+  past change with its steps and Undo, so a change no longer shows up in two places.
+
 ### Added
 - Housekeeper is offered under "Open with" for installers in your file manager: `.deb`, `.rpm`, `.flatpak`, `.flatpakref`,
   `.snap` and AppImages. Choosing it opens the desktop app on Install from file with that file reviewed, exactly as if

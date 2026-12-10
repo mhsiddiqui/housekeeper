@@ -104,7 +104,7 @@ export function Environment({ version, home, onReview }: Props) {
       <p className="sub">
         Variables, PATH and aliases your shells and the apps started from the menu get from their startup files, read
         without running them. Every change is reviewed first, copies each file before it changes it, and can be undone
-        from History.
+        from Activity.
       </p>
       <div className="toolbar">
         <div className="segmented" role="radiogroup" aria-label="Show">

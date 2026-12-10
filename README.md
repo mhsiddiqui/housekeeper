@@ -80,7 +80,7 @@ housekeeper history                    # what Housekeeper changed on this comput
 ```
 
 ### Desktop app
-Install the package (it includes the desktop app, in your menu as **Housekeeper**) or run the AppImage. Views: Home, Installed, Updates, Storage, Cleanup, Startup & defaults, Environment, History and Activity. Every change shows its plan first, like the CLI does. Right-click a downloaded `.deb`, `.rpm`, `.flatpak`, `.flatpakref`, `.snap` or AppImage and choose **Open with → Housekeeper** to review it before installing (Arch's `.pkg.tar.zst` has no file type to offer; use *Choose a file…*).
+Install the package (it includes the desktop app, in your menu as **Housekeeper**) or run the AppImage. Views: Home, Installed, Updates, Storage, Cleanup, Startup & defaults, Environment and Activity (what is running, and every past change with Undo). Every change shows its plan first, like the CLI does. Right-click a downloaded `.deb`, `.rpm`, `.flatpak`, `.flatpakref`, `.snap` or AppImage and choose **Open with → Housekeeper** to review it before installing (Arch's `.pkg.tar.zst` has no file type to offer; use *Choose a file…*).
 
 ---
 
