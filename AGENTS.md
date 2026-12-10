@@ -108,4 +108,4 @@ If `cc` on your `PATH` is not the system C compiler (a wrapper script, for examp
 ## Don't
 - Don't rewrite merged change records; add a new one that links back.
 - Don't commit build output (`target/`, `dist/`).
-- Don't mark a chunk done, or write "verified", without having run the check.
+- Don't mark a task done, or write "verified", without having run the check.

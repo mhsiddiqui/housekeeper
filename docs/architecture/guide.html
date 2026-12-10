@@ -112,7 +112,7 @@ part. Nothing that already works has to change.</p>
   <text class="tiny" x="356" y="59">own workspace (D50) · last scan, then scan_with</text>
   <rect class="box future" x="700" y="16" width="270" height="56" rx="8"/>
   <text class="head" x="716" y="39">housekeeper-helper (root)</text>
-  <text class="tiny" x="716" y="59">Phase 4 · pkexec · tool steps only (D25)</text>
+  <text class="tiny" x="716" y="59">pkexec · tool steps only (D25)</text>
 
   <!-- platform choice -->
   <rect class="box platform" x="40" y="102" width="560" height="56" rx="8"/>
@@ -120,7 +120,7 @@ part. Nothing that already works has to change.</p>
   <text class="tiny" x="56" y="145">detect(&amp;host) → Box&lt;dyn Platform&gt; or Unsupported · the only crate that names OS crates (D27)</text>
   <rect class="box future" x="700" y="102" width="270" height="56" rx="8"/>
   <text class="head" x="716" y="125">housekeeper-macos / -windows</text>
-  <text class="tiny" x="716" y="145">Phase 12 · implement Platform</text>
+  <text class="tiny" x="716" y="145">another OS · implement Platform</text>
 
   <!-- linux crate -->
   <rect class="box linux" x="40" y="186" width="930" height="306" rx="10"/>
@@ -211,7 +211,7 @@ part. Nothing that already works has to change.</p>
   <!-- the machine -->
   <rect class="box" x="40" y="716" width="930" height="40" rx="8"/>
   <text class="head" x="56" y="741">This machine</text>
-  <text class="tiny" x="170" y="741">files under / · installed programs · /run/snapd.socket · read-only until Phase 4 (D4)</text>
+  <text class="tiny" x="170" y="741">files under / · installed programs · /run/snapd.socket · read-only; changes go through the root helper (D4)</text>
 
   <!-- arrows -->
   <path class="arrow" d="M170 72 V100"/>
@@ -447,7 +447,7 @@ finishes, so the desktop app can show progress per source.</figcaption>
 
 <!-- ======================================================================= -->
 <h2 id="capabilities">7. Adding abilities later without touching existing sources</h2>
-<p>Sources read, and since Phase 3 they also plan removals; nothing changes the system before Phase 4. Abilities are
+<p>Sources only read and plan; changes are carried out by the root helper or as the user, after review. Abilities are
 added as <strong>separate traits</strong> that a source offers as an optional component:</p>
 <pre><code><span class="k">trait</span> <span class="t">Source</span> {
     <span class="c">// … info, probe, inventory as today …</span>
@@ -609,7 +609,7 @@ there must be valid Rust identifiers; the build stops with a clear message other
 <p>Other deliberate limits:</p>
 <ul>
   <li><strong>Sources are compiled in, not loaded as plugins.</strong> A new source means a new release. This keeps
-  the privileged parts (Phase 4) auditable. Script-installed tools are described by <em>recipes</em>
+  the privileged parts auditable. Script-installed tools are described by <em>recipes</em>
   (<code>crates/platform/linux/recipes/*.toml</code>, D26, D34): data files compiled in the same way, so adding one is a
   reviewed TOML file and no Rust, but still a release.</li>
   <li><strong>One native source per system</strong> (decision D2). A stray <code>rpm</code> on Ubuntu is ignored on
@@ -641,7 +641,7 @@ there must be valid Rust identifiers; the build stops with a clear message other
   <tr><td><code>crates/platform/src/lib.rs</code></td><td><code>detect</code>: the platform for the OS Housekeeper was built for; each OS crate sits beside it in <code>crates/platform/&lt;os&gt;/</code> (D35)</td></tr>
   <tr><td><code>crates/cli/src/main.rs</code></td><td>The command line</td></tr>
   <tr><td><code>crates/helper/src/main.rs</code>, <code>crates/core/src/helper.rs</code></td><td>The root helper that <code>pkexec</code> starts: one checked request in, one reply out (D40, D47)</td></tr>
-  <tr><td><code>docs/architecture/README.md</code></td><td>The same architecture in short, plus every design decision (D1–D49)</td></tr>
+  <tr><td><code>docs/architecture/README.md</code></td><td>The same architecture in short, plus every design decision (D1–D77)</td></tr>
   <tr><td><code>docs/README.md</code></td><td>Index of all documentation; <code>docs/changes/</code> holds one record per change</td></tr>
 </table>
 
