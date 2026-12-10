@@ -210,7 +210,7 @@ export function Storage({ sourceOf, onOpenItem }: Props) {
               </table>
             </div>
           )}
-          {left && <p className="note">{left}</p>}
+          {left && <p className="note st-note">{left}</p>}
 
           <h2 className="st-section">Items</h2>
           <div className="st-filter">
@@ -287,7 +287,7 @@ export function Storage({ sourceOf, onOpenItem }: Props) {
               )}
             </div>
           )}
-          <p className="note">
+          <p className="note st-note">
             A folder shared by several items is in the total of each of them, and once in the totals above.
           </p>
         </>
