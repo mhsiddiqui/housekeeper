@@ -50,7 +50,7 @@ Download from the [latest release](https://github.com/mhsiddiqui/housekeeper/rel
 
 **Check your download.** Every release lists SHA-256 checksums and signs them with [minisign](https://jedisct1.github.io/minisign/): `minisign -Vm SHA256SUMS -p housekeeper-release.pub` (the key is `packaging/release/housekeeper-release.pub`), then `sha256sum -c SHA256SUMS --ignore-missing`. The packages themselves are not signed.
 
-**Desktop app needs WebKitGTK 4.1.** The `.deb` and `.rpm` packages pull it in. AlmaLinux/RHEL 9 and 10 have none, so there the package installs the command line only; use the AppImage on a desktop.
+**Desktop app needs WebKitGTK 4.1.** The `.deb` and `.rpm` packages pull it in. AlmaLinux/RHEL 9 and 10 have none, so there the package installs the command line only; use the AppImage on a desktop. On Ubuntu 26.04 and other systems with apt 3.2, run `sudo apt update && sudo apt upgrade` first: apt does not upgrade installed libraries to pull WebKitGTK in, so on a system that is not up to date the app can install without it and fail to start; `sudo apt install libwebkit2gtk-4.1-0` adds it.
 
 ### Alternative formats
 
