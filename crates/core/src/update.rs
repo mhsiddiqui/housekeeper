@@ -265,13 +265,20 @@ impl Housekeeper {
     /// Takes `done` (updates just installed) out of the stored last check, so it no longer offers them. Nothing
     /// happens without a stored check; one that cannot be written again stays as it was.
     pub(crate) fn forget_updates(&self, done: &[Update]) {
+        self.forget_where(|update| done.iter().any(|d| d.source == update.source && d.id == update.id));
+    }
+
+    /// Takes the update of `package` out of the stored last check: a newer file of it was installed.
+    pub(crate) fn forget_replaced(&self, package: &Package) {
+        self.forget_where(|update| update.source == package.source && update.id == package.id);
+    }
+
+    fn forget_where(&self, gone: impl Fn(&Update) -> bool) {
         let Some(mut check) = self.last_update_check() else {
             return;
         };
         let before = check.updates.len();
-        check
-            .updates
-            .retain(|update| !done.iter().any(|d| d.source == update.source && d.id == update.id));
+        check.updates.retain(|update| !gone(update));
         if check.updates.len() == before {
             return;
         }
