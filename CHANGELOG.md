@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+- Updating Housekeeper (or an AppImage) from the app only downloaded the new file: installing it was a second step in
+  Activity, and closing the app before that step lost it, leaving the old version and no update offered. The update now
+  stays offered until the new file is installed, and the install review opens as soon as the download is done.
+
 ## 0.9.0 (2026-12-10)
 
 Open installers with Housekeeper from your file manager, one Activity view, and an About card with a check for updates.

@@ -27,6 +27,7 @@ use crate::source::SourceError;
 use crate::startup::StartupReview;
 use crate::trash::{TrashError, trash};
 use crate::undo::UndoReview;
+use crate::update::Update;
 use crate::update_plan::{SourcePlan, UpdatePlan, VersionChange};
 
 /// Why a system without a root helper cannot carry out steps that need root.
@@ -256,7 +257,14 @@ impl Housekeeper {
             steps: Vec::new(),
             outcome: ChangeOutcome::NotDone,
         };
-        self.carry(entry, job, reviewed.refusal(), cancel, events)
+        let recorded = self.carry(entry, job, reviewed.refusal(), cancel, events);
+        if recorded.entry.outcome == ChangeOutcome::Done {
+            // The newer file of an installed package an update offered: nothing is left to offer for it.
+            if let Some(replaced) = &reviewed.replacing {
+                self.forget_replaced(replaced);
+            }
+        }
+        recorded
     }
 
     /// Carries out `reviewed`'s icon change and records the outcome in the history (D56). Steps run in order, as the
@@ -293,8 +301,9 @@ impl Housekeeper {
     /// version before and the one it was reviewed to get. Steps run in order and stop at the first that fails; the
     /// root helper's steps carry what the plan's simulation showed, so the helper refuses an update that now takes
     /// more. The change waits in the operation queue while its backend's lock is held; `cancel` stops it before it
-    /// starts. A blocked or empty plan is not carried out. Once it is done, its updates leave the stored last check
-    /// (the files it downloads are installed through their own review, `UpdatePlan::installs`).
+    /// starts. A blocked or empty plan is not carried out. Once it is done, its updates leave the stored last check,
+    /// except those that only downloaded a file (`UpdatePlan::installs`): they stay until that file is installed
+    /// through its own review, so closing the app between the two does not lose the update.
     pub fn update(&self, planned: &SourcePlan, cancel: &Cancel, events: &(dyn Fn(Event) + Sync)) -> Recorded {
         let plan = &planned.plan;
         let refusal = if !plan.blockers.is_empty() {
@@ -335,7 +344,7 @@ impl Housekeeper {
         };
         let recorded = self.carry(entry, job, refusal, cancel, events);
         if recorded.entry.outcome == ChangeOutcome::Done {
-            self.forget_updates(&plan.updates);
+            self.forget_updates(&installed_by_the_steps(plan));
         }
         recorded
     }
@@ -1135,6 +1144,16 @@ fn failure(code: Option<i32>, stderr: &str) -> String {
     }
 }
 
+/// The updates of `plan` that its steps installed: all but those whose new file is only downloaded and still waits for
+/// its install review (`UpdatePlan::installs`).
+fn installed_by_the_steps(plan: &UpdatePlan) -> Vec<Update> {
+    plan.updates
+        .iter()
+        .filter(|update| !plan.installs.iter().any(|after| after.replacing == update.id))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1554,6 +1573,71 @@ mod tests {
             hk.last_update_check().unwrap().updates.len() == 1,
             "a failed update is still offered"
         );
+    }
+
+    #[test]
+    fn an_update_that_only_downloaded_its_file_is_not_done_until_the_file_is_installed() {
+        use crate::update_plan::InstallAfter;
+        let tool = package("stub", "tool", None, &[]);
+        let own = package("stub", "housekeeper", None, &[]);
+        let mut plan = UpdatePlan::new(&[Update::of(&tool, "2.0"), Update::of(&own, "9.9")], Vec::new());
+        assert_eq!(
+            installed_by_the_steps(&plan)
+                .iter()
+                .map(|u| u.id.as_str())
+                .collect::<Vec<_>>(),
+            ["tool", "housekeeper"]
+        );
+        plan.installs.push(InstallAfter {
+            file: home("Downloads/housekeeper-9.9.pkg").into(),
+            replacing: own.id.clone(),
+        });
+        assert_eq!(
+            installed_by_the_steps(&plan)
+                .iter()
+                .map(|u| u.id.as_str())
+                .collect::<Vec<_>>(),
+            ["tool"],
+            "what only downloaded stays offered, so closing the app before the install review loses nothing"
+        );
+    }
+
+    #[test]
+    fn installing_the_file_of_an_offered_update_stops_offering_it() {
+        let fixture = Fixture::new();
+        fixture.file(&home("Downloads/app.pkg"), "PKG app 2.0");
+        let app = package("stub", "app", None, &[]);
+        let other = package("stub", "other", None, &[]);
+        let mut source = installer();
+        source.packages = vec![app.clone(), other.clone()];
+        source.updates = Some(crate::update::Checked {
+            updates: vec![
+                crate::update::Update::of(&app, "2.0"),
+                crate::update::Update::of(&other, "2.0"),
+            ],
+            ..crate::update::Checked::default()
+        });
+        let (hk, _) = housekeeper_removing(&fixture, vec![source], FakeRunner::new(), done());
+        let offered = |hk: &Housekeeper| {
+            hk.last_update_check()
+                .unwrap()
+                .updates
+                .iter()
+                .map(|u| u.id.clone())
+                .collect::<Vec<_>>()
+        };
+        hk.check_updates();
+        assert_eq!(offered(&hk), ["app", "other"]);
+
+        let inspection = hk
+            .inspect_replacing(Path::new(&home("Downloads/app.pkg")), &app)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            hk.install(&inspection, &Cancel::default(), &|_| {}).entry.outcome,
+            ChangeOutcome::Done
+        );
+        assert_eq!(offered(&hk), ["other"], "only the package the file replaced");
     }
 
     #[test]
