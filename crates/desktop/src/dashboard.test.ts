@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attentionItems, biggestApps, freeable, loginSummary, orphanTotals, recentChanges, securityUpdates } from "./dashboard";
+import { attentionItems, biggestApps, freeable, loginSummary, orphanTotals, recentChanges, securityUpdates, slotOf } from "./dashboard";
 import type {
   Cache,
   CachesView,
@@ -113,5 +113,14 @@ describe("recent changes", () => {
   it("lists the newest first, at most as many as asked", () => {
     const entry = (at: number, title: string) => ({ at, title, change: "remove", item: `dpkg:${title}`, steps: [], outcome: "done" }) as HistoryEntry;
     expect(recentChanges([entry(1, "a"), entry(3, "c"), entry(2, "b")], 2).map((e) => e.title)).toEqual(["c", "b"]);
+  });
+});
+
+describe("what a kept result is for Home", () => {
+  it("is ready with its data, even an older one while it is read again, failed when only an error is known, else loading", () => {
+    expect(slotOf({ data: 5, error: null })).toEqual({ state: "ready", data: 5 });
+    expect(slotOf({ data: 5, error: "later read failed" })).toEqual({ state: "ready", data: 5 });
+    expect(slotOf({ data: null, error: "boom" })).toEqual({ state: "failed", error: "boom" });
+    expect(slotOf({ data: null, error: null })).toEqual({ state: "loading" });
   });
 });

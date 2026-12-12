@@ -156,3 +156,4 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0136](0136-merge-activity-and-history.md) | One Activity view instead of Activity and History | none | `feat/merge-activity-and-history` |
 | [0137](0137-about-and-check-for-updates.md) | Show the version, and check for updates, in Help & about | none | `feat/about-and-check-for-updates` |
 | [0138](0138-release-0.9.0.md) | Prepare release 0.9.0 | 0132–0137 | `chore/release-0.9.0` |
+| [0140](0140-keep-storage-and-cleanup.md) | Keep the results of Storage and Cleanup between visits | none | `feat/keep-storage-and-cleanup-results` |

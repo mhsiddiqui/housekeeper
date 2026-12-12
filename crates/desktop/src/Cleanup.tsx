@@ -1,5 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { cachesFound, errorMessage, leftoversFound, orphansFound } from "./api";
+import { useState, type ReactNode } from "react";
 import {
   allTicks,
   cacheHow,
@@ -27,6 +26,7 @@ import "./cleanup.css";
 import { useTilde } from "./home";
 import { relativeTime } from "./library";
 import { Busy, CodeSpans, ListCallout } from "./parts";
+import type { Kept } from "./useKept";
 import type { Cache, CachesView, LeftoversView, OrphanSet, OrphansView, RemovedItem } from "./types";
 
 /** What the user chose to clean in the Cleanup view, for the review before it is queued. */
@@ -36,45 +36,12 @@ export type CleanupTarget =
   | { kind: "orphans"; review: number; set: OrphanSet; rootHelper: string | null };
 
 interface Props {
-  /** Changes when a change ends, to list again. */
-  version: number;
+  /** The three listings, kept by the app while other views are open (read again after a change, ten minutes, Refresh). */
+  leftovers: Kept<LeftoversView>;
+  caches: Kept<CachesView>;
+  orphans: Kept<OrphansView>;
   /** Opens the review of `target`. */
   onReview: (target: CleanupTarget) => void;
-}
-
-interface Load<T> {
-  data: T | null;
-  loading: boolean;
-  error: string | null;
-  reload: () => void;
-}
-
-/** Loads on mount, when `version` changes and on `reload`; a result that arrives after either is ignored. */
-function useLoad<T>(load: () => Promise<T>, version: number): Load<T> {
-  const [state, setState] = useState<{ data: T | null; loading: boolean; error: string | null }>({
-    data: null,
-    loading: true,
-    error: null,
-  });
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    let current = true;
-    setState((previous) => ({ ...previous, loading: true, error: null }));
-    load().then(
-      (data) => {
-        if (current) setState({ data, loading: false, error: null });
-      },
-      (error: unknown) => {
-        if (current) setState((previous) => ({ ...previous, loading: false, error: errorMessage(error) }));
-      },
-    );
-    return () => {
-      current = false;
-    };
-    // `load` is one of the api functions, which never change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version, again]);
-  return { ...state, reload: () => setAgain((n) => n + 1) };
 }
 
 interface SectionProps<T> {
@@ -82,18 +49,21 @@ interface SectionProps<T> {
   title: string;
   /** What the section is, said once. */
   intro: ReactNode;
-  load: Load<T>;
+  load: Kept<T>;
   what: string;
   children: (data: T) => ReactNode;
 }
 
 /** One kind of cleanable thing: its heading, Refresh, and either a wait, an error or its content. */
 function Section<T>({ id, title, intro, load, what, children }: SectionProps<T>) {
-  const { data, loading, error, reload } = load;
+  const { data, loading, error, reload, at } = load;
   return (
     <section className="cu-section" aria-labelledby={`${id}-title`}>
       <div className="cu-head">
         <h2 id={`${id}-title`}>{title}</h2>
+        {data && at !== null && !loading && (
+          <span className="dim cu-age">Checked {relativeTime(at, Math.floor(Date.now() / 1000))}</span>
+        )}
         <button type="button" className="btn small" onClick={reload} disabled={loading}>
           {loading && data ? "Refreshing…" : "Refresh"}
         </button>
@@ -120,10 +90,7 @@ function Section<T>({ id, title, intro, load, what, children }: SectionProps<T>)
 }
 
 /** What can be cleaned up: leftovers of apps that are gone, caches and orphaned dependencies (D68–D70). */
-export function Cleanup({ version, onReview }: Props) {
-  const leftovers = useLoad(leftoversFound, version);
-  const caches = useLoad(cachesFound, version);
-  const orphans = useLoad(orphansFound, version);
+export function Cleanup({ leftovers, caches, orphans, onReview }: Props) {
   const now = Math.floor(Date.now() / 1000);
 
   return (
