@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode, type SubmitEvent } from "react";
 import {
-  cachesFound,
   environment as readEnvironment,
   errorMessage,
   history as readHistory,
-  leftoversFound,
-  orphansFound,
   startup as readStartup,
   storage as readStorage,
 } from "./api";
@@ -52,29 +49,28 @@ export interface HomeData {
   history: Slot<HistoryEntry[]>;
 }
 
-const LOADING: HomeData = {
+/** What Home reads on its own: the quick reads. Leftovers, caches and orphans are kept by the app (`useKept`). */
+export type HomeReads = Omit<HomeData, "leftovers" | "caches" | "orphans">;
+
+const LOADING: HomeReads = {
   storage: { state: "loading" },
-  leftovers: { state: "loading" },
-  caches: { state: "loading" },
-  orphans: { state: "loading" },
   startup: { state: "loading" },
   environment: { state: "loading" },
   history: { state: "loading" },
 };
 
 /**
- * Reads what Home shows. The stored results and small files (storage, history, startup, environment) are read each
- * time Home is shown, since another view may have changed them; the listings that scan (leftovers, caches, orphans)
- * are read once Home is first shown, and again when `version` changes (a change ended) or on `reload`. Every read only
- * looks at files and stored results; nothing is fetched. All are kept while another view is open.
+ * Reads what Home shows besides the listings the app keeps: the stored results and small files (storage, history,
+ * startup, environment), each time Home is shown, since another view may have changed them, and again when `version`
+ * changes (a change ended) or on `reload`. Every read only looks at files and stored results; nothing is fetched. All
+ * are kept while another view is open.
  */
-export function useHomeData(active: boolean, version: number): { data: HomeData; reload: () => void } {
-  const [data, setData] = useState<HomeData>(LOADING);
+export function useHomeData(active: boolean, version: number): { data: HomeReads; reload: () => void } {
+  const [data, setData] = useState<HomeReads>(LOADING);
   const [again, setAgain] = useState(0);
-  const [started, setStarted] = useState(false);
 
   const reading = useCallback(
-    (reads: { [K in keyof HomeData]?: () => Promise<unknown> }, isCurrent: () => boolean) => {
+    (reads: { [K in keyof HomeReads]?: () => Promise<unknown> }, isCurrent: () => boolean) => {
       for (const [key, load] of Object.entries(reads)) {
         load().then(
           (value) => {
@@ -91,10 +87,6 @@ export function useHomeData(active: boolean, version: number): { data: HomeData;
   );
 
   useEffect(() => {
-    if (active) setStarted(true);
-  }, [active]);
-
-  useEffect(() => {
     if (!active) return;
     let current = true;
     reading(
@@ -105,15 +97,6 @@ export function useHomeData(active: boolean, version: number): { data: HomeData;
       current = false;
     };
   }, [active, version, again, reading]);
-
-  useEffect(() => {
-    if (!started) return;
-    let current = true;
-    reading({ leftovers: leftoversFound, caches: cachesFound, orphans: orphansFound }, () => current);
-    return () => {
-      current = false;
-    };
-  }, [started, version, again, reading]);
 
   return { data, reload: () => setAgain((n) => n + 1) };
 }

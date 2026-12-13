@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app: Storage and Cleanup no longer start loading every time you open them. They keep their last result while
+  you use other views, show it at once, and read it again only after a change, when you press Refresh or Measure again,
+  or when it is older than ten minutes. Cleanup says how old each list is.
+
 ## 0.9.1 (2026-12-13)
 
 Updating Housekeeper from the app no longer loses the update when you close the app before installing it.
