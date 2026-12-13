@@ -1,7 +1,7 @@
 // How update checks read, without React.
 
 import { relativeTime } from "./library";
-import type { CheckReport, Update, UpdateCheck, UpdaterInfo, VersionChange } from "./types";
+import type { CheckReport, OwnCheck, Update, UpdateCheck, UpdaterInfo, VersionChange } from "./types";
 
 /** The `origin` of the update that is Housekeeper itself, offered from its own releases (D76). */
 export const OWN_ORIGIN = "github.com/mhsiddiqui/housekeeper";
@@ -11,17 +11,24 @@ export function housekeeperUpdate(check: UpdateCheck | null): Update | undefined
   return check?.updates.find((update) => update.origin === OWN_ORIGIN);
 }
 
-/** What the last update check says about Housekeeper itself. */
+/** What is known about Housekeeper's own newer release. */
 export type OwnVersion =
   | { kind: "unchecked" }
   | { kind: "available"; update: Update }
-  | { kind: "none"; checkedAt: number };
+  | { kind: "none"; checkedAt: number }
+  /** Not installed as a package or an AppImage Housekeeper keeps: no release can be compared with it. */
+  | { kind: "unknown"; checkedAt: number };
 
 /**
- * Whether a newer Housekeeper was found: it is only looked for when Housekeeper was installed as a package or an
- * AppImage it keeps (D76), so "none" means none was found, not that none exists.
+ * What the last check of Housekeeper alone (`own`, this session's) says, else what the last full check says. A release is
+ * only looked for when Housekeeper was installed as a package or an AppImage it keeps (D76), so "none" means none was
+ * found there, and "unknown" that this copy is neither.
  */
-export function ownVersion(check: UpdateCheck | null): OwnVersion {
+export function ownVersion(check: UpdateCheck | null, own: OwnCheck | null = null): OwnVersion {
+  if (own !== null && own.error === undefined && (check === null || own.checked_at >= check.checked_at)) {
+    if (!own.found) return { kind: "unknown", checkedAt: own.checked_at };
+    return own.update ? { kind: "available", update: own.update } : { kind: "none", checkedAt: own.checked_at };
+  }
   if (check === null) return { kind: "unchecked" };
   const update = housekeeperUpdate(check);
   return update ? { kind: "available", update } : { kind: "none", checkedAt: check.checked_at };

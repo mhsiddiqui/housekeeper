@@ -5,7 +5,7 @@ import { SHORTCUTS, ShortcutList } from "./Dialogs";
 import { relativeTime } from "./library";
 import { Busy, SourceDot } from "./parts";
 import { RootHelperStatus } from "./Settings";
-import type { About, UpdateCheck } from "./types";
+import type { About, OwnCheck, UpdateCheck } from "./types";
 import { ownVersion, updateKey } from "./updates";
 
 /** The CLI's commands, as `housekeeper --help` lists them, with what each is for. */
@@ -26,8 +26,9 @@ interface Props {
   aboutError: string | null;
   onRetryAbout: () => void;
   onSetup: () => void;
-  /** The last update check, if there is one. */
+  /** The last update check, if there is one, and the last check of Housekeeper alone of this session. */
   check: UpdateCheck | null;
+  own: OwnCheck | null;
   checking: boolean;
   checkError: string | null;
   onCheck: () => void;
@@ -35,8 +36,19 @@ interface Props {
   onUpdate: (items: string[]) => void;
 }
 
-export function Help({ about, aboutError, onRetryAbout, onSetup, check, checking, checkError, onCheck, onUpdate }: Props) {
-  const own = ownVersion(check);
+export function Help({
+  about,
+  aboutError,
+  onRetryAbout,
+  onSetup,
+  check,
+  own,
+  checking,
+  checkError,
+  onCheck,
+  onUpdate,
+}: Props) {
+  const version = ownVersion(check, own);
   return (
     <>
       <h1>Help &amp; about</h1>
@@ -64,14 +76,20 @@ export function Help({ about, aboutError, onRetryAbout, onSetup, check, checking
             <p className="dim note">Every app, however it got here. Free software under the GPL-3.0-or-later.</p>
             <p className="fact-line" role="status">
               {checking ? (
-                <span className="muted">Checking for updates…</span>
-              ) : own.kind === "available" ? (
+                <span className="muted">Checking Housekeeper's releases…</span>
+              ) : version.kind === "available" ? (
                 <span>
-                  <b>Version {own.update.version} is available.</b>
+                  <b>Version {version.update.version} is available.</b>
                 </span>
-              ) : own.kind === "none" ? (
+              ) : version.kind === "none" ? (
                 <span className="muted">
-                  No newer version was found {relativeTime(own.checkedAt, Math.floor(Date.now() / 1000))}.
+                  No newer version was found {relativeTime(version.checkedAt, Math.floor(Date.now() / 1000))}.
+                </span>
+              ) : version.kind === "unknown" ? (
+                <span className="muted">
+                  This copy was not installed as a package or an AppImage Housekeeper keeps, so it cannot tell whether
+                  a newer version exists. See{" "}
+                  <span className="mono selectable">github.com/mhsiddiqui/housekeeper/releases</span>.
                 </span>
               ) : (
                 <span className="muted">Not checked yet.</span>
@@ -86,8 +104,8 @@ export function Help({ about, aboutError, onRetryAbout, onSetup, check, checking
               <button type="button" className="btn small" onClick={onCheck} disabled={checking}>
                 Check for updates
               </button>
-              {own.kind === "available" && !checking && (
-                <button type="button" className="btn small primary" onClick={() => onUpdate([updateKey(own.update)])}>
+              {version.kind === "available" && !checking && (
+                <button type="button" className="btn small primary" onClick={() => onUpdate([updateKey(version.update)])}>
                   Update Housekeeper…
                 </button>
               )}
@@ -96,9 +114,8 @@ export function Help({ about, aboutError, onRetryAbout, onSetup, check, checking
               </button>
             </div>
             <p className="dim note about-note">
-              The check asks every source on this computer for updates, as Updates does, and needs the network.
-              Housekeeper looks for its own new versions when it was installed as a package or as an AppImage it keeps;
-              any other way, see github.com/mhsiddiqui/housekeeper/releases.
+              Looks only at Housekeeper's own releases on GitHub (it needs the network). Your other software is checked
+              in Updates.
             </p>
           </section>
 

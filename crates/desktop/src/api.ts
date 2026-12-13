@@ -14,6 +14,7 @@ import type {
   FileReview,
   HistoryEntry,
   HoldChangeReview,
+  OwnCheck,
   IconChangeReview,
   LastSign,
   LeftoversView,
@@ -124,6 +125,11 @@ export function lastUpdateCheck(): Promise<UpdateCheck | null> {
 /** Asks every source for its updates, which the backend stores as the last check. Slow: it reaches the network. */
 export function checkUpdates(): Promise<UpdateCheck> {
   return invoke<UpdateCheck>("check_updates");
+}
+
+/** Checks only Housekeeper's own releases: no package manager is asked. Reaches the network (GitHub). */
+export function checkOwnUpdate(): Promise<OwnCheck> {
+  return invoke<OwnCheck>("check_own_update");
 }
 
 /**

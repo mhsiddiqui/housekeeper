@@ -159,3 +159,4 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0139](0139-self-update-survives-closing.md) | An update that only downloaded its file stays offered until the file is installed | none | `fix/self-update-lost-on-close` |
 | [0141](0141-ci-update-image-before-desktop-test.md) | Bring the apt image up to date before the desktop test | none | `fix/ci-update-image-before-desktop-test` |
 | [0142](0142-release-0.9.1.md) | Prepare release 0.9.1 | 0139, 0141 | `chore/release-0.9.1` |
+| [0143](0143-check-own-update-only.md) | Check for Housekeeper's own update without checking everything | none | `feat/check-own-update-only` |

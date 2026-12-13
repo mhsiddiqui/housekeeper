@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "icons",
         "last_update_check",
         "check_updates",
+        "check_own_update",
         "plan_updates",
         "update",
         "release_notes",

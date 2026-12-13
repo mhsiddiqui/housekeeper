@@ -12,7 +12,7 @@ import {
   updatesBySource,
   versionText,
 } from "./updates";
-import type { CheckReport, Update, UpdateCheck } from "./types";
+import type { CheckReport, OwnCheck, Update, UpdateCheck } from "./types";
 
 const NOW = 1_700_000_000;
 
@@ -146,5 +146,23 @@ describe("what the last check says about Housekeeper itself", () => {
     const own = { source: "dpkg", id: "housekeeper", name: "housekeeper", version: "0.9.0", origin: OWN_ORIGIN } as Update;
     expect(ownVersion({ ...CHECK, updates: [update("dpkg", "vim"), own] })).toEqual({ kind: "available", update: own });
     expect(ownVersion({ ...CHECK, updates: [update("dpkg", "vim")] })).toEqual({ kind: "none", checkedAt: NOW });
+  });
+});
+
+describe("what a check of Housekeeper alone says", () => {
+  const own = { source: "dpkg", id: "housekeeper", name: "housekeeper", version: "0.9.0", origin: OWN_ORIGIN } as Update;
+  const found = (extra: Partial<OwnCheck> = {}): OwnCheck => ({ checked_at: NOW + 100, found: true, installed: "0.8.0", ...extra });
+
+  it("is available with its update, none when the release is not newer, and unknown when this copy is no package or AppImage", () => {
+    expect(ownVersion(null, found({ update: own }))).toEqual({ kind: "available", update: own });
+    expect(ownVersion(null, found())).toEqual({ kind: "none", checkedAt: NOW + 100 });
+    expect(ownVersion(null, found({ found: false, installed: undefined }))).toEqual({ kind: "unknown", checkedAt: NOW + 100 });
+  });
+
+  it("is the last full check's word when it failed or the full check is newer", () => {
+    const full = { ...CHECK, updates: [own] };
+    expect(ownVersion(full, found({ error: "could not reach GitHub" }))).toEqual({ kind: "available", update: own });
+    expect(ownVersion(full, found({ checked_at: NOW - 5 }))).toEqual({ kind: "available", update: own });
+    expect(ownVersion({ ...CHECK, updates: [] }, found({ update: own }))).toEqual({ kind: "available", update: own });
   });
 });

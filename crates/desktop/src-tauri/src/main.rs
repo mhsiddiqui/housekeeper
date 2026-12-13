@@ -16,8 +16,8 @@ use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
     Actor, Availability, Caches, Clean, DefaultReview, Defaults, EnvChange, EnvReview, Environment, FilesFrom,
     HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, LastSign, Leftovers, Lookup, MEASURE_BUDGET,
-    NotesLookup, Orphans, Package, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId, SourceInfo,
-    Startup, StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice,
+    NotesLookup, Orphans, OwnCheck, Package, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId,
+    SourceInfo, Startup, StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice,
     UpdateReview, UpdaterInfo, Which,
 };
 use serde::{Deserialize, Serialize};
@@ -427,6 +427,19 @@ async fn check_updates(backend: State<'_, Handle>) -> Result<UpdateCheck, String
         let housekeeper = backend.housekeeper()?;
         let _one_at_a_time = backend.checking.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(housekeeper.check_updates())
+    })
+    .await
+}
+
+/// Checks only Housekeeper's own releases (D76, D80): no package manager is asked about anything. When a last check is
+/// stored, Housekeeper's entry in it is brought up to date.
+#[tauri::command]
+async fn check_own_update(backend: State<'_, Handle>) -> Result<OwnCheck, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || {
+        let housekeeper = backend.housekeeper()?;
+        let _one_at_a_time = backend.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(housekeeper.check_own_update())
     })
     .await
 }
@@ -1219,6 +1232,7 @@ fn main() -> Result<(), tauri::Error> {
             icons,
             last_update_check,
             check_updates,
+            check_own_update,
             plan_updates,
             update,
             release_notes,

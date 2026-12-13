@@ -5,6 +5,12 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app: "Check for updates" in Help & about now looks only at Housekeeper's own releases, so it takes about a
+  second instead of asking every package manager, and says so. "Update Housekeeper…" no longer checks everything else
+  first. When Housekeeper was not installed as a package or an AppImage it keeps (a tarball, `cargo install`), the card
+  says it cannot tell instead of "no newer version".
+
 ## 0.9.1 (2026-12-13)
 
 Updating Housekeeper from the app no longer loses the update when you close the app before installing it.
