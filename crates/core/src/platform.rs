@@ -192,7 +192,7 @@ pub trait Platform: Send + Sync {
     }
 
     /// The ids of the sources that can hold Housekeeper in a way that lets its own releases be compared with it (a
-    /// package manager's package, an AppImage it keeps): the only ones [`Housekeeper::check_own_update`] reads.
+    /// package manager's package, an AppImage it keeps): the only ones [`crate::Housekeeper::check_own_update`] reads.
     fn own_sources(&self) -> &'static [&'static str] {
         &[]
     }
