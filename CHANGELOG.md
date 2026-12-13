@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.9.1 (2026-12-13)
+
+Updating Housekeeper from the app no longer loses the update when you close the app before installing it.
+
 ### Fixed
 - Updating Housekeeper (or an AppImage) from the app only downloaded the new file: installing it was a second step in
   Activity, and closing the app before that step lost it, leaving the old version and no update offered. The update now
