@@ -292,9 +292,13 @@ export default function App() {
       if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
       // A done update leaves the stored check; its downloads wait in Activity for their install review.
       void loadUpdateCheck();
-      if (task.installs.length > 0)
+      // The download is not the update: the file still has to be installed. One file (Housekeeper's own update) opens
+      // its install review at once; several wait in Activity, where "Review install…" is offered for each.
+      if (task.installs.length === 1)
+        setDownloadTarget({ task: task.id, index: 0, file: task.installs[0].file });
+      else if (task.installs.length > 1)
         showToast({
-          text: `${task.title}: downloaded — review the install in Activity`,
+          text: `${task.title}: downloaded — review the installs in Activity`,
           action: { label: "Open Activity", onClick: openActivity },
         });
     },

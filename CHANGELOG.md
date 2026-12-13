@@ -10,6 +10,15 @@ the project uses [Semantic Versioning](https://semver.org/).
   you use other views, show it at once, and read it again only after a change, when you press Refresh or Measure again,
   or when it is older than ten minutes. Cleanup says how old each list is.
 
+## 0.9.1 (2026-12-13)
+
+Updating Housekeeper from the app no longer loses the update when you close the app before installing it.
+
+### Fixed
+- Updating Housekeeper (or an AppImage) from the app only downloaded the new file: installing it was a second step in
+  Activity, and closing the app before that step lost it, leaving the old version and no update offered. The update now
+  stays offered until the new file is installed, and the install review opens as soon as the download is done.
+
 ## 0.9.0 (2026-12-10)
 
 Open installers with Housekeeper from your file manager, one Activity view, and an About card with a check for updates.

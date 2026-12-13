@@ -22,6 +22,10 @@ echo "== desktop app on $PRETTY_NAME ($(uname -m))"
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
+  # A container image is older than the archive it installs from, and a person's system is not. apt 3.2 (Ubuntu 26.04)
+  # does not upgrade an installed package to satisfy a Recommends, and WebKitGTK needs newer libraries (libgcc-s1,
+  # libstdc++6) than an old image has: the package would install without the desktop's libraries. So bring it up to date.
+  apt-get upgrade -y -qq >/dev/null
   offers=$(apt-cache show libwebkit2gtk-4.1-0 >/dev/null 2>&1 && echo yes || echo no)
   apt-get install -y -qq "$(one "$dist/*.deb")" >/dev/null
   remove() { apt-get remove -y -qq housekeeper >/dev/null; }
