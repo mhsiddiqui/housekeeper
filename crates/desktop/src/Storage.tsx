@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { errorMessage, storage } from "./api";
+import { useMemo, useState, type CSSProperties } from "react";
 import { formatDate, formatSize, relativeTime, sourceColour } from "./library";
 import { useTilde } from "./home";
 import { Breakable, Busy, ListCallout, SourceDot } from "./parts";
@@ -18,57 +17,23 @@ import {
   unmeasuredText,
 } from "./storage";
 import { signText, type SourceInfo, type Storage as StorageResult, type StorageItem } from "./types";
+import type { Kept } from "./useKept";
 import "./storage.css";
 
 interface Props {
+  /** The last measurement, kept by the app while other views are open, and whether it is measured again. */
+  kept: Kept<StorageResult>;
   sourceOf: (id: string) => SourceInfo;
   /** Opens the item `source:id` in the Library's drawer. */
   onOpenItem: (key: string) => void;
 }
 
 /** Where the disk goes: what each source and item takes, in its own files and in its folders (D67). */
-export function Storage({ sourceOf, onOpenItem }: Props) {
-  // `undefined` until the stored result is read; `null` when there is none yet.
-  const [data, setData] = useState<StorageResult | null | undefined>(undefined);
-  const [measuring, setMeasuring] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function Storage({ kept, sourceOf, onOpenItem }: Props) {
+  const { data, error, loading: measuring, reload: measure } = kept;
   const [query, setQuery] = useState("");
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const mounted = useRef(false);
-
-  const measure = useCallback(async () => {
-    setMeasuring(true);
-    setError(null);
-    try {
-      const fresh = await storage(true);
-      if (mounted.current && fresh) setData(fresh);
-    } catch (failure) {
-      if (mounted.current) setError(errorMessage(failure));
-    } finally {
-      if (mounted.current) setMeasuring(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    mounted.current = true;
-    void (async () => {
-      try {
-        const stored = await storage(false);
-        if (!mounted.current) return;
-        setData(stored);
-      } catch (failure) {
-        if (!mounted.current) return;
-        setData(null);
-        setError(errorMessage(failure));
-        return;
-      }
-      await measure();
-    })();
-    return () => {
-      mounted.current = false;
-    };
-  }, [measure]);
 
   const items = data?.items;
   const matching = useMemo(() => (items ? filterItems(items, query) : []), [items, query]);
@@ -102,7 +67,7 @@ export function Storage({ sourceOf, onOpenItem }: Props) {
             Measuring…
           </span>
         )}
-        <button type="button" className="btn" onClick={() => void measure()} disabled={measuring}>
+        <button type="button" className="btn" onClick={measure} disabled={measuring}>
           {measuring ? "Measuring…" : "Measure again"}
         </button>
       </div>
@@ -112,19 +77,22 @@ export function Storage({ sourceOf, onOpenItem }: Props) {
           <span className="grow">
             <b>The disk use could not be measured.</b> {error}
           </span>
-          <button type="button" className="btn small" onClick={() => void measure()} disabled={measuring}>
+          <button type="button" className="btn small" onClick={measure} disabled={measuring}>
             Try again
           </button>
         </div>
       )}
 
       {!data ? (
-        !error && (
+        !error &&
+        (measuring ? (
           <Busy
-            title={data === undefined ? "Reading the last measurement…" : "Measuring what takes space…"}
+            title="Measuring what takes space…"
             detail="It scans the folders of every installed item, which can take a while."
           />
-        )
+        ) : (
+          <p className="muted">Nothing was measured.</p>
+        ))
       ) : (
         <>
           {data.warnings && data.warnings.length > 0 && (

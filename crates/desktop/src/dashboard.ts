@@ -19,6 +19,12 @@ import { leftoverPreselected } from "./types";
 /** One thing Home asks for: still being read, read, or not readable. */
 export type Slot<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "failed"; error: string };
 
+/** What a kept result is for Home's slots: ready with its data (an older one stays while it is read again), failed, or loading. */
+export function slotOf<T>(kept: { data: T | null; error: string | null }): Slot<T> {
+  if (kept.data !== null) return { state: "ready", data: kept.data };
+  return kept.error !== null ? { state: "failed", error: kept.error } : { state: "loading" };
+}
+
 /** The largest apps by what they take with the folders named after them, among the `shown` ones (`source:id`). */
 export function biggestApps(storage: Storage, shown: ReadonlySet<string>, count: number): StorageItem[] {
   return storage.items

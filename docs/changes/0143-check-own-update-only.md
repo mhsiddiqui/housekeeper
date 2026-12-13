@@ -36,4 +36,4 @@ package manager, minutes) to learn about one package; and clicking "Update House
 - The re-check before carrying out an update of only Housekeeper now uses the own check; no test can tell it from the
   full re-check (neither stores its result), so that part is not covered.
 - Updates' own "Check now" still checks everything; Home's "Check again" too.
-- Decision number D79 and record 0140 belong to open pull request #130; this PR's D80 and 0143 leave them free.
+- D79 and record 0140 are #130's (Storage and Cleanup keep their results), merged before this one; this PR is D80 and 0143.

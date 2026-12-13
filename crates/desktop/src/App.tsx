@@ -8,14 +8,18 @@ import {
   cancelTask,
   checkOwnUpdate,
   checkUpdates,
+  cachesFound,
   chooseFile,
   errorMessage,
   lastScan,
+  leftoversFound,
   lastUpdateCheck,
   onOpenFile,
   onScanProgress,
   onTask,
+  orphansFound,
   scan as runFreshScan,
+  storage as readStorage,
   takeOpenedFile,
   tasks as listTasks,
 } from "./api";
@@ -53,7 +57,9 @@ import { Help } from "./Help";
 import { HomeContext } from "./home";
 import { Sidebar, type View } from "./Sidebar";
 import { Toasts, type Toast } from "./Toasts";
-import { Dashboard, useHomeData } from "./Dashboard";
+import { Dashboard, useHomeData, type HomeData } from "./Dashboard";
+import { slotOf } from "./dashboard";
+import { useKept } from "./useKept";
 import { NotesModal, Updates } from "./Updates";
 import { updateKey } from "./updates";
 import { UpdateModal, type UpdateTarget } from "./UpdateModal";
@@ -125,6 +131,20 @@ export default function App() {
   // Changes when a change that may touch what Cleanup, Startup & defaults and Storage list ends.
   const [housekeepingVersion, setHousekeepingVersion] = useState(0);
   const home = useHomeData(view === "home", housekeepingVersion);
+  // What the slow views keep while another is open: read when first shown and again after a change, a refresh or ten
+  // minutes (D79), not every time the view is opened. Home and Cleanup share the three listings.
+  const listing = view === "home" || view === "cleanup";
+  const leftovers = useKept(leftoversFound, listing, housekeepingVersion);
+  const caches = useKept(cachesFound, listing, housekeepingVersion);
+  const orphans = useKept(orphansFound, listing, housekeepingVersion);
+  const measured = useKept(() => readStorage(true), view === "storage", housekeepingVersion, {
+    first: () => readStorage(false),
+    madeAt: (result) => result.measured_at,
+  });
+  const homeData = useMemo<HomeData>(
+    () => ({ ...home.data, leftovers: slotOf(leftovers), caches: slotOf(caches), orphans: slotOf(orphans) }),
+    [home.data, leftovers, caches, orphans],
+  );
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
@@ -689,8 +709,13 @@ export default function App() {
                 checking={checkingUpdates}
                 onCheck={() => void runUpdateCheck()}
                 activeTasks={activeCount(tasks)}
-                data={home.data}
-                onReload={home.reload}
+                data={homeData}
+                onReload={() => {
+                  home.reload();
+                  leftovers.reload();
+                  caches.reload();
+                  orphans.reload();
+                }}
                 onView={setView}
                 onSearch={(text) => {
                   setQuery(text);
@@ -700,10 +725,12 @@ export default function App() {
                 }}
               />
             ) : view === "storage" ? (
-              <Storage sourceOf={sourceOf} onOpenItem={openStorageItem} />
+              <Storage kept={measured} sourceOf={sourceOf} onOpenItem={openStorageItem} />
             ) : view === "cleanup" ? (
               <Cleanup
-                version={housekeepingVersion}
+                leftovers={leftovers}
+                caches={caches}
+                orphans={orphans}
                 onReview={(target) => {
                   modalReturnFocus.current = document.activeElement as HTMLElement | null;
                   setCleanupTarget(target);
