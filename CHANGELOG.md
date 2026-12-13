@@ -5,6 +5,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.9.2 (2026-12-14)
+
+A faster Check for updates in Help & about, and Storage and Cleanup that no longer reload every time.
+
 ### Changed
 - Desktop app: "Check for updates" in Help & about now looks only at Housekeeper's own releases, so it takes about a
   second instead of asking every package manager, and says so. "Update Housekeeper…" no longer checks everything else
