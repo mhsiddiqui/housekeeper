@@ -6,6 +6,7 @@ import { CleanupModal } from "./CleanupModal";
 import {
   about as fetchAbout,
   cancelTask,
+  checkOwnUpdate,
   checkUpdates,
   cachesFound,
   chooseFile,
@@ -62,7 +63,7 @@ import { useKept } from "./useKept";
 import { NotesModal, Updates } from "./Updates";
 import { updateKey } from "./updates";
 import { UpdateModal, type UpdateTarget } from "./UpdateModal";
-import type { About, Launcher, Package, Scan, SourceInfo, SourceReport, Task, Update, UpdateCheck } from "./types";
+import type { About, Launcher, OwnCheck, Package, Scan, SourceInfo, SourceReport, Task, Update, UpdateCheck } from "./types";
 
 const store = browserStore();
 
@@ -116,6 +117,9 @@ export default function App() {
     startupTarget !== null;
 
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
+  const [ownCheck, setOwnCheck] = useState<OwnCheck | null>(null);
+  const [checkingOwn, setCheckingOwn] = useState(false);
+  const [ownError, setOwnError] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
 
@@ -236,6 +240,28 @@ export default function App() {
 
   useEffect(() => {
     void loadUpdateCheck();
+  }, [loadUpdateCheck]);
+
+  // A check of Housekeeper alone, from About: no package manager is asked. The stored check it brings up to date is read
+  // again, so Updates and Home show the same.
+  const runOwnCheck = useCallback(async () => {
+    setCheckingOwn(true);
+    setOwnError(null);
+    setAnnouncement("Checking for a new version of Housekeeper…");
+    try {
+      const result = await checkOwnUpdate();
+      setOwnCheck(result);
+      if (result.error !== undefined) setOwnError(result.error);
+      else {
+        void loadUpdateCheck();
+        setAnnouncement(result.update ? `Housekeeper ${result.update.version} is available.` : "No newer Housekeeper was found.");
+      }
+    } catch (failure) {
+      setOwnError(errorMessage(failure));
+      setAnnouncement("The check for a new Housekeeper failed.");
+    } finally {
+      setCheckingOwn(false);
+    }
   }, [loadUpdateCheck]);
 
   const runUpdateCheck = useCallback(async () => {
@@ -762,9 +788,10 @@ export default function App() {
                 onRetryAbout={() => void loadAbout()}
                 onSetup={() => setDialog("setup")}
                 check={updateCheck}
-                checking={checkingUpdates}
-                checkError={updateError}
-                onCheck={() => void runUpdateCheck()}
+                own={ownCheck}
+                checking={checkingOwn}
+                checkError={ownError}
+                onCheck={() => void runOwnCheck()}
                 onUpdate={(items) => setUpdating({ items, allowRemovals: [] })}
               />
             ) : scan ? (

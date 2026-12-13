@@ -428,6 +428,17 @@ export interface CheckReport extends SourceInfo {
   elapsed_ms: number;
 }
 
+/** What a check of Housekeeper's own releases found, without asking any package manager (D76, D80). */
+export interface OwnCheck {
+  checked_at: number;
+  /** Installed as a package or an AppImage Housekeeper keeps: only then can a release be compared. */
+  found: boolean;
+  installed?: string;
+  update?: Update;
+  /** Why it could not be checked. */
+  error?: string;
+}
+
 export interface UpdateCheck {
   schema: number;
   /** Unix seconds. */

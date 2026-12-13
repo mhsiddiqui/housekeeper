@@ -6,6 +6,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 ## Unreleased
 
 ### Changed
+- Desktop app: "Check for updates" in Help & about now looks only at Housekeeper's own releases, so it takes about a
+  second instead of asking every package manager, and says so. "Update Housekeeper…" no longer checks everything else
+  first. When Housekeeper was not installed as a package or an AppImage it keeps (a tarball, `cargo install`), the card
+  says it cannot tell instead of "no newer version".
 - Desktop app: Storage and Cleanup no longer start loading every time you open them. They keep their last result while
   you use other views, show it at once, and read it again only after a change, when you press Refresh or Measure again,
   or when it is older than ten minutes. Cleanup says how old each list is.

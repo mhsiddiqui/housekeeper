@@ -191,6 +191,12 @@ pub trait Platform: Send + Sync {
         None
     }
 
+    /// The ids of the sources that can hold Housekeeper in a way that lets its own releases be compared with it (a
+    /// package manager's package, an AppImage it keeps): the only ones [`crate::Housekeeper::check_own_update`] reads.
+    fn own_sources(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Housekeeper's own newer release, when `package` (an installed one, from a source) is Housekeeper and a release
     /// newer than its version is published (D76): an update whose `origin` is [`crate::update::OWN_ORIGIN`]. `Ok(None)`
     /// when `package` is not Housekeeper, or is the newest. May ask the web.

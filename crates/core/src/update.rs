@@ -24,9 +24,32 @@ use crate::update_plan::UpdatePlan;
 /// Version of the JSON document produced from an [`UpdateCheck`]. Bumped on incompatible changes.
 pub const UPDATES_SCHEMA: u32 = 1;
 
+/// The name of Housekeeper's package in the sources that hold it.
+const OWN_NAME: &str = "housekeeper";
+
 /// The `origin` of an update that is Housekeeper itself, offered from its own releases (D76), whichever source installed
 /// it: its plan downloads the release's file instead of asking the package manager.
 pub const OWN_ORIGIN: &str = "github.com/mhsiddiqui/housekeeper";
+
+/// What a check of Housekeeper's own releases found (D76). It reads only the packages that can hold Housekeeper and asks
+/// its releases on GitHub, so it does not wait for any package manager's update check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnCheck {
+    /// When it was made, Unix seconds.
+    pub checked_at: i64,
+    /// Housekeeper was found installed as a package or an AppImage it keeps. `false` for a tarball or `cargo install`:
+    /// no release can be compared with it, so none is offered, and "no update" does not mean it is up to date.
+    pub found: bool,
+    /// The version installed there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<String>,
+    /// A newer release, with `origin` [`OWN_ORIGIN`], planned like any other update (`source:id` names it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<Update>,
+    /// Why it could not be checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
 
 /// How long fetching repository data for one check may take: the first download of a distribution's metadata can be
 /// a hundred megabytes (Fedora's), on a slow line too. It only stops a tool that hangs.
@@ -203,6 +226,74 @@ impl Housekeeper {
         check
     }
 
+    /// Checks only Housekeeper's own releases ([`OwnCheck`]): the packages of the sources that can hold Housekeeper
+    /// (`Platform::own_sources`) are read, and the release newer than the installed one, if any, is looked up on the
+    /// web. No package manager is asked for updates. When a check is stored (the last one), Housekeeper's entry in it
+    /// is brought up to date and the rest of it is left as it was; without one nothing is stored, since a check of one
+    /// package would say that everything else is up to date.
+    pub fn check_own_update(&self) -> OwnCheck {
+        let all = self.platform.sources();
+        let mut own = OwnCheck {
+            checked_at: unix_now(),
+            found: false,
+            installed: None,
+            update: None,
+            error: None,
+        };
+        let holders = self.platform.own_sources();
+        for source in all.iter().filter(|source| holders.contains(&source.info().id.as_str())) {
+            if !matches!(source.probe(&self.host), Availability::Available { .. }) {
+                continue;
+            }
+            let context = ScanContext::new(all);
+            let installed = match source.inventory(&self.host, &context) {
+                Ok(installed) => installed,
+                Err(error) => {
+                    own.error
+                        .get_or_insert(format!("could not read {}: {error}", source.info().label));
+                    continue;
+                }
+            };
+            for package in installed
+                .iter()
+                .filter(|package| package.name.eq_ignore_ascii_case(OWN_NAME))
+            {
+                own.found = true;
+                own.installed.clone_from(&package.version);
+                match self.platform.own_update(&self.host, package) {
+                    Ok(update) => own.update = update,
+                    Err(error) => own.error = Some(error.reason()),
+                }
+            }
+        }
+        self.store_own(&own);
+        own
+    }
+
+    /// Puts what `own` found in place of Housekeeper's entry in the stored last check, if there is one. A check that
+    /// found nothing out (Housekeeper not installed that way, or a failure) changes nothing.
+    fn store_own(&self, own: &OwnCheck) {
+        if !own.found || own.error.is_some() {
+            return;
+        }
+        let Some(mut check) = self.last_update_check() else {
+            return;
+        };
+        check
+            .updates
+            .retain(|update| update.origin.as_deref() != Some(OWN_ORIGIN));
+        if let Some(update) = &own.update {
+            let at = check
+                .updates
+                .iter()
+                .rposition(|other| other.source == update.source)
+                .map_or(check.updates.len(), |last| last + 1);
+            check.updates.insert(at, update.clone());
+        }
+        recount(&mut check);
+        let _ = self.store_check(&check);
+    }
+
     /// Checks the available sources `wanted` picks, as [`check_updates`](Self::check_updates) does, without storing
     /// the result.
     pub(crate) fn check_sources(&self, wanted: impl Fn(&SourceInfo) -> bool) -> UpdateCheck {
@@ -247,7 +338,7 @@ impl Housekeeper {
         check
     }
 
-    fn store_check(&self, check: &UpdateCheck) -> Result<(), SourceError> {
+    pub(crate) fn store_check(&self, check: &UpdateCheck) -> Result<(), SourceError> {
         // Serializing cannot fail: every field is plain data with string keys.
         let bytes = serde_json::to_vec(check).unwrap_or_default();
         self.host.write_atomic(file(&self.host), &bytes)
@@ -282,11 +373,7 @@ impl Housekeeper {
         if check.updates.len() == before {
             return;
         }
-        for report in &mut check.sources {
-            if let CheckStatus::Ok { updates, .. } = &mut report.status {
-                *updates = check.updates.iter().filter(|u| u.source == report.info.id).count();
-            }
-        }
+        recount(&mut check);
         let _ = self.store_check(&check);
     }
 
@@ -305,6 +392,15 @@ impl Housekeeper {
                 })
             })
             .collect()
+    }
+}
+
+/// Sets each source's update count in `check` to the updates it lists.
+fn recount(check: &mut UpdateCheck) {
+    for report in &mut check.sources {
+        if let CheckStatus::Ok { updates, .. } = &mut report.status {
+            *updates = check.updates.iter().filter(|u| u.source == report.info.id).count();
+        }
     }
 }
 

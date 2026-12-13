@@ -23,10 +23,12 @@ const SIGNATURE: &str = "SHA256SUMS.minisig";
 /// key can be replaced without cutting off the updates of the versions that know the old one.
 const RELEASE_KEYS: &[&str] = &["RWS/2Hyd6wU1yHBqnLwtdnvgdEQVrewRhCUMKpJMLEppozCHCzStMsz4"];
 
+/// The sources that can hold Housekeeper: the package managers that install files, and AppImages.
+pub(crate) const HOUSEKEEPER_SOURCES: &[&str] = &["dpkg", "rpm", "pacman", "appimage"];
+
 /// Whether `package` is Housekeeper: the package of that name of a source that installs files, or the AppImage.
 pub(crate) fn is_housekeeper(package: &Package) -> bool {
-    matches!(package.source.as_str(), "dpkg" | "rpm" | "pacman" | "appimage")
-        && package.name.eq_ignore_ascii_case("housekeeper")
+    HOUSEKEEPER_SOURCES.contains(&package.source.as_str()) && package.name.eq_ignore_ascii_case("housekeeper")
 }
 
 /// The name of the release's file for a package of `source` on a processor named `arch` (as Rust names it): the

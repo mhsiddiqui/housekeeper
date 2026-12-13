@@ -287,6 +287,10 @@ impl Platform for LinuxPlatform {
         Some(desktop::icon_plan(host, launcher, choice))
     }
 
+    fn own_sources(&self) -> &'static [&'static str] {
+        own::HOUSEKEEPER_SOURCES
+    }
+
     fn own_update(&self, host: &Host, package: &Package) -> Result<Option<Update>, SourceError> {
         own::own_update(host, package)
     }

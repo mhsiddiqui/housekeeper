@@ -211,7 +211,32 @@ impl Housekeeper {
     /// `removals` names (`Package::id`s), which the helper reported when it refused the update before (D59). Removing
     /// a protected package still blocks a plan.
     pub fn plan_updates_allowing(&self, choice: &UpdateChoice<'_>, removals: &[String]) -> UpdateReview {
-        self.plan_from(self.check_updates(), choice, removals)
+        let check = match choice {
+            UpdateChoice::Only(queries) if self.are_only_own_updates(queries) => self.own_check_in_last(),
+            _ => None,
+        };
+        self.plan_from(check.unwrap_or_else(|| self.check_updates()), choice, removals)
+    }
+
+    /// Whether every one of `queries` names Housekeeper's own update in the stored last check (and there is one): then
+    /// checking Housekeeper's releases is enough, and no package manager needs to be asked (D76).
+    fn are_only_own_updates(&self, queries: &[String]) -> bool {
+        let Some(check) = self.last_update_check() else {
+            return false;
+        };
+        !queries.is_empty()
+            && queries.iter().all(|query| {
+                check
+                    .updates
+                    .iter()
+                    .any(|update| names(update, query) && update.origin.as_deref() == Some(OWN_ORIGIN))
+            })
+    }
+
+    /// Checks Housekeeper's own releases and gives the stored last check with that result in it.
+    fn own_check_in_last(&self) -> Option<UpdateCheck> {
+        self.check_own_update();
+        self.last_update_check()
     }
 
     /// [`plan_updates_allowing`](Self::plan_updates_allowing) from `check`.
@@ -410,7 +435,15 @@ impl Housekeeper {
                 allowed.push(removal.clone());
             }
         }
-        let check = self.check_sources(|info| reviewed.plans.iter().any(|planned| planned.info.id == info.id));
+        let only_own = !keys.is_empty()
+            && reviewed
+                .plans
+                .iter()
+                .flat_map(|planned| &planned.plan.updates)
+                .all(|update| update.origin.as_deref() == Some(OWN_ORIGIN));
+        let check = only_own.then(|| self.own_check_in_last()).flatten().unwrap_or_else(|| {
+            self.check_sources(|info| reviewed.plans.iter().any(|planned| planned.info.id == info.id))
+        });
         let now = self.plan_from(check, &UpdateChoice::Only(&keys), &allowed);
         if let Some(gone) = now.unmatched.first() {
             return Err(format!("{gone} has no update any more"));
@@ -597,6 +630,115 @@ mod tests {
             "only the download: the tool is not asked"
         );
         assert_eq!(hk.updates_still_as_reviewed(&only), Ok(()));
+    }
+
+    /// A source holding `curl` (with an update from its tool) and `housekeeper` (with a release newer than it).
+    fn holding_housekeeper() -> Stub {
+        Stub {
+            id: "apt",
+            updates: Some(Checked {
+                updates: vec![Update::of(&package("apt", "curl", None, &[]), "2.0")],
+                ..Checked::default()
+            }),
+            packages: vec![package("apt", "curl", None, &[]), {
+                let mut own = package("apt", "housekeeper", None, &[]);
+                own.version = Some("1.0".into());
+                own
+            }],
+            in_update_all: true,
+            ..Stub::default()
+        }
+    }
+
+    #[test]
+    fn checking_housekeeper_alone_finds_its_release_and_changes_nothing_else_in_the_last_check() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(&fixture, "/usr/bin", vec![holding_housekeeper()]);
+
+        let alone = hk.check_own_update();
+        assert!(alone.found, "{alone:?}");
+        assert_eq!(alone.installed.as_deref(), Some("1.0"));
+        assert_eq!(alone.update.as_ref().map(|u| u.version.as_str()), Some("9.9"));
+        assert_eq!(alone.error, None);
+        assert_eq!(
+            hk.last_update_check(),
+            None,
+            "a check of one package says nothing about the rest"
+        );
+
+        // A stored full check that lists another update the sources would not offer now, and an older Housekeeper entry.
+        let mut stored = hk.check_updates();
+        stored
+            .updates
+            .push(Update::of(&package("apt", "zzz-not-offered-now", None, &[]), "3.0"));
+        for update in &mut stored.updates {
+            if update.origin.as_deref() == Some(OWN_ORIGIN) {
+                update.version = "8.0".into();
+            }
+        }
+        hk.store_check(&stored).unwrap();
+        hk.check_own_update();
+        let after = hk.last_update_check().unwrap();
+        let versions: Vec<_> = after
+            .updates
+            .iter()
+            .map(|u| (u.name.as_str(), u.version.as_str()))
+            .collect();
+        assert!(
+            versions.contains(&("zzz-not-offered-now", "3.0")),
+            "the others are left as they were: {versions:?}"
+        );
+        assert!(
+            versions.contains(&("housekeeper", "9.9")),
+            "its own entry is brought up to date: {versions:?}"
+        );
+        assert!(!versions.contains(&("housekeeper", "8.0")), "{versions:?}");
+        assert_eq!(after.checked_at, stored.checked_at, "the full check keeps its time");
+    }
+
+    #[test]
+    fn a_housekeeper_that_is_in_no_source_that_holds_it_cannot_be_compared() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(&fixture, "/usr/bin", vec![stub("apt", &["curl"], true, None)]);
+        let alone = hk.check_own_update();
+        assert!(!alone.found, "{alone:?}");
+        assert_eq!((alone.installed, alone.update, alone.error), (None, None, None));
+    }
+
+    #[test]
+    fn updating_housekeeper_checks_its_release_without_asking_the_package_managers() {
+        let fixture = Fixture::new();
+        let hk = housekeeper(&fixture, "/usr/bin", vec![holding_housekeeper()]);
+        let mut stored = hk.check_updates();
+        // Something a full check would drop (the source's tool offers no update for it), so that a full check is seen.
+        stored
+            .updates
+            .push(Update::of(&package("apt", "zzz-not-offered-now", None, &[]), "3.0"));
+        hk.store_check(&stored).unwrap();
+
+        let only = hk.plan_updates(&UpdateChoice::Only(&["housekeeper".to_string()]));
+        assert_eq!(planned(&only), [("apt", vec!["housekeeper"])]);
+        assert!(
+            hk.last_update_check()
+                .unwrap()
+                .updates
+                .iter()
+                .any(|u| u.name == "zzz-not-offered-now"),
+            "no full check was made"
+        );
+        assert_eq!(hk.updates_still_as_reviewed(&only), Ok(()));
+
+        // Something else named with it needs the tools: that is a full check.
+        let both = hk.plan_updates(&UpdateChoice::Only(&["housekeeper".to_string(), "curl".to_string()]));
+        assert_eq!(planned(&both), [("apt", vec!["curl", "housekeeper"])]);
+        assert!(
+            !hk.last_update_check()
+                .unwrap()
+                .updates
+                .iter()
+                .any(|u| u.name == "zzz-not-offered-now"),
+            "a full check replaced the stored one"
+        );
     }
 
     #[test]

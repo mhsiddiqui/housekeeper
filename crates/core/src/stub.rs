@@ -369,6 +369,9 @@ impl Platform for TestPlatform {
     fn launchers(&self, _: &Host, _: &ScanContext<'_>) -> Vec<Launcher> {
         self.launchers.clone()
     }
+    fn own_sources(&self) -> &'static [&'static str] {
+        &["stub", "apt"]
+    }
     /// A package named `housekeeper` has Housekeeper 9.9 to update to, a file it downloads and installs in its place.
     fn own_update(&self, _: &Host, package: &Package) -> Result<Option<Update>, SourceError> {
         Ok((package.name == "housekeeper").then(|| {
