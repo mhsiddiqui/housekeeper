@@ -5,6 +5,19 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.10.0 (2026-12-14)
+
+Profiles of the environment, an update that installs and restarts by itself, and Startup & defaults removed.
+
+### Added
+- Profiles of the environment. Make a profile (Work, a client, a project), put variables, aliases and PATH folders in it,
+  and use it when you need them: while it is in use its values replace the default's, and when you stop, the default
+  comes back. Nothing in your files changes until you use the profile; each switch is reviewed like every other
+  change to the environment and can be undone from Activity. Secrets in a profile go into the keyring. In the desktop
+  app, Environment has a Profiles section with a card for the default and each profile and an editor for the one
+  you open; on the command line, `housekeeper profile` and the `--profile` option of `env set`, `env unset`,
+  `alias set`, `alias unset`, `path add` and `path remove`.
+
 ### Removed
 - Startup & defaults is gone: the desktop view, the "Starts at login" card on Home and the `housekeeper startup` and
   `housekeeper defaults` commands (turning an autostart entry off, choosing the app that opens a type). Earlier changes
@@ -19,15 +32,6 @@ the project uses [Semantic Versioning](https://semver.org/).
   other changes that are running). It used to ask you to close and open Housekeeper by hand.
 - Files an update downloads (Housekeeper's own and an AppImage's) now go to a folder of Housekeeper's own in the cache
   instead of `~/Downloads`, and are removed once installed.
-
-### Added
-- Profiles of the environment. Make a profile (Work, a client, a project), put variables, aliases and PATH folders in it,
-  and use it when you need them: while it is in use its values replace the default's, and when you stop, the default
-  comes back. Nothing in your files changes until you use the profile; each switch is reviewed like every other
-  change to the environment and can be undone from Activity. Secrets in a profile go into the keyring. In the desktop
-  app, Environment has a Profiles section with a card for the default and each profile and an editor for the one
-  you open; on the command line, `housekeeper profile` and the `--profile` option of `env set`, `env unset`,
-  `alias set`, `alias unset`, `path add` and `path remove`.
 
 ## 0.9.2 (2026-12-14)
 
