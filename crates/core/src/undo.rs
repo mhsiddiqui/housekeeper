@@ -1,4 +1,4 @@
-//! Undoing a change (decisions D63, D72): putting back the copies of the files its steps changed, as a plan the user
+//! Undoing a change (decision D63): putting back the copies of the files its steps changed, as a plan the user
 //! reviews. A change can be undone when its steps kept copies: a change to the environment, to what starts at login or
 //! to the app that opens a type, and undoing one.
 
@@ -128,12 +128,9 @@ impl Housekeeper {
 }
 
 /// Whether the change kept copies of the files it changed, which only changes of files Housekeeper makes as the user
-/// do: the environment, what starts at login, the app that opens a type, and undoing one of them.
+/// do: the environment and undoing one.
 fn undoable(entry: &HistoryEntry) -> bool {
-    matches!(
-        entry.change,
-        Change::Environment | Change::Startup | Change::Defaults | Change::Undo
-    ) && kept_copies(entry)
+    matches!(entry.change, Change::Environment | Change::Undo) && kept_copies(entry)
 }
 
 /// Whether a step of the change kept a copy of a file it changed.

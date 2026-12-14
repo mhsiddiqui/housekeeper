@@ -52,8 +52,6 @@ import { RemoveModal } from "./RemoveModal";
 import { browserStore, followTheme, readSettings, writeSetting, type Settings as SettingsValues } from "./settings";
 import { Settings } from "./Settings";
 import { Storage } from "./Storage";
-import { StartupModal } from "./StartupModal";
-import { StartupView, type StartupTarget } from "./StartupView";
 import { Help } from "./Help";
 import { HomeContext } from "./home";
 import { Sidebar, type View } from "./Sidebar";
@@ -103,9 +101,8 @@ export default function App() {
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null);
   const [envTarget, setEnvTarget] = useState<EnvTarget | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(null);
-  const [startupTarget, setStartupTarget] = useState<StartupTarget | null>(null);
   // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download,
-  // a change to the environment, a cleaning, a change to what starts at login or to a default app.
+  // a change to the environment, a cleaning.
   const reviewing =
     removeKey !== null ||
     iconTarget !== null ||
@@ -114,8 +111,7 @@ export default function App() {
     notesOf !== null ||
     downloadTarget !== null ||
     envTarget !== null ||
-    cleanupTarget !== null ||
-    startupTarget !== null;
+    cleanupTarget !== null;
 
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [ownCheck, setOwnCheck] = useState<OwnCheck | null>(null);
@@ -129,7 +125,7 @@ export default function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   // Changes when a change that may touch the startup files ends, so the Environment view reads them again.
   const [envVersion, setEnvVersion] = useState(0);
-  // Changes when a change that may touch what Cleanup, Startup & defaults and Storage list ends.
+  // Changes when a change that may touch what Cleanup and Storage list ends.
   const [housekeepingVersion, setHousekeepingVersion] = useState(0);
   const home = useHomeData(view === "home", housekeepingVersion);
   // What the slow views keep while another is open: read when first shown and again after a change, a refresh or ten
@@ -571,14 +567,6 @@ export default function App() {
     [queuedAll],
   );
 
-  const startupQueued = useCallback(
-    (task: Task) => {
-      setStartupTarget(null);
-      queued(task);
-    },
-    [queued],
-  );
-
   // Back to where the drawer was opened from, once the window is no longer inert.
   useEffect(() => {
     if (openKey !== null) return;
@@ -745,14 +733,6 @@ export default function App() {
                   setCleanupTarget(target);
                 }}
               />
-            ) : view === "startup" ? (
-              <StartupView
-                version={housekeepingVersion}
-                onReview={(target) => {
-                  modalReturnFocus.current = document.activeElement as HTMLElement | null;
-                  setStartupTarget(target);
-                }}
-              />
             ) : view === "environment" ? (
               <Environment kept={environment} home={about?.home ?? ""} onReview={setEnvTarget} />
             ) : view === "updates" ? (
@@ -901,9 +881,6 @@ export default function App() {
       )}
       {cleanupTarget !== null && (
         <CleanupModal target={cleanupTarget} onCancel={() => setCleanupTarget(null)} onQueued={cleanupQueued} />
-      )}
-      {startupTarget !== null && (
-        <StartupModal target={startupTarget} onCancel={() => setStartupTarget(null)} onQueued={startupQueued} />
       )}
       {dialog === "setup" && (
         <SetupDialog
