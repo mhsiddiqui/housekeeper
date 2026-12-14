@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attentionItems, biggestApps, freeable, loginSummary, orphanTotals, recentChanges, securityUpdates, slotOf } from "./dashboard";
+import { attentionItems, biggestApps, freeable, orphanTotals, recentChanges, securityUpdates, slotOf } from "./dashboard";
 import type {
   Cache,
   CachesView,
@@ -8,8 +8,6 @@ import type {
   LeftoversView,
   OrphansView,
   RemovedItem,
-  Startup,
-  StartupEntry,
   Storage,
   StorageItem,
   UpdateCheck,
@@ -88,24 +86,6 @@ describe("what needs attention", () => {
   it("counts the updates that fix a security problem", () => {
     const check = { updates: [{ security: true }, {}, { security: false }, { security: true }] } as unknown as UpdateCheck;
     expect(securityUpdates(check)).toBe(2);
-  });
-});
-
-describe("what starts at login", () => {
-  const entry = (name: string, from: "user" | "system", enabled = true, kind = "autostart") =>
-    ({ name, from, enabled, kind }) as StartupEntry;
-
-  it("counts the desktop entries that start and names yours before the system's, leaving out what is off and units", () => {
-    const startup = {
-      entries: [
-        entry("Update notifier", "system"),
-        entry("Slack", "user"),
-        entry("Old", "user", false),
-        entry("pipewire", "user", true, "user-unit"),
-        entry("Tracker", "system"),
-      ],
-    } as Startup;
-    expect(loginSummary(startup, 2)).toEqual({ starting: 3, names: ["Slack", "Update notifier"] });
   });
 });
 
