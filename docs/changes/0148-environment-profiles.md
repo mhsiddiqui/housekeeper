@@ -23,7 +23,7 @@
   tables and is changed in the profile. New `profile` command for the page (`profiles`, also in the self-test), forms
   for a profile's name and note, contextual button labels in the review. Helpers in `profiles.ts` (hue, summary,
   name check, what the default holds, who wrote a line) are tested.
-- **Docs:** D81, the README's command table, CHANGELOG. D80 is in change 0147; this branch does not have it yet.
+- **Docs:** D82, the README's command table, CHANGELOG. D81 is in change 0147.
 
 ## Why
 Asked for: several profiles in Environment; when one is active only then are its variables used, otherwise the
@@ -52,7 +52,7 @@ undoable change (D63) instead of hand edits.
   (as for every change, D63).
 - A line of the user's that comes after the one loading Housekeeper's file in a startup file still wins over the
   profile; using a profile names the variables such lines set.
-- The desktop reads the profiles each time Environment opens and after a change; they are one small file, so they are
-  not kept as Storage and Cleanup are (D79). Change 0146 keeps the environment itself; the two merge cleanly.
+- The profiles are kept by the app like the environment itself (`useKept`, D79): read when Environment opens and again after
+  a change to the environment.
 - Per-terminal profiles (`eval "$(housekeeper profile …)"`) and several profiles at once are not made.
 - Profiles are not shown on Home or in the sidebar yet.

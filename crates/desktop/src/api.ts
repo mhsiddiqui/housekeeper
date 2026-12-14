@@ -6,8 +6,6 @@ import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import type {
   About,
   CachesView,
-  DefaultChangeReview,
-  Defaults,
   EnvChange,
   EnvChangeReview,
   EnvironmentView,
@@ -24,8 +22,6 @@ import type {
   RemovalReview,
   Scan,
   SourceReport,
-  Startup,
-  StartupChangeReview,
   StoredScan,
   Storage,
   Task,
@@ -161,6 +157,11 @@ export function hold(review: number): Promise<Task> {
   return invoke<Task>("hold", { review });
 }
 
+/** Starts the app again from what the finished install `task` put in place; this process ends. */
+export function restartApp(task: number): Promise<void> {
+  return invoke<void>("restart_app", { task });
+}
+
 /** Reads the `index`th file the finished update `task` downloaded and plans installing it in place of the old copy. */
 export function inspectDownload(task: number, index: number): Promise<FileReview> {
   return invoke<FileReview>("inspect_download", { task, index });
@@ -176,7 +177,7 @@ export function which(command: string): Promise<Which> {
   return invoke<Which>("which", { command });
 }
 
-/** The profiles and which is active (D81). Reads one small file. */
+/** The profiles and which is active (D82). Reads one small file. */
 export function profiles(): Promise<Profiles> {
   return invoke<Profiles>("profiles");
 }
@@ -244,36 +245,6 @@ export function orphansFound(): Promise<OrphansView> {
 /** Queues removing the orphans of `source` listed in `review`. */
 export function removeOrphans(review: number, source: string): Promise<Task> {
   return invoke<Task>("remove_orphans", { review, source });
-}
-
-/** What starts at login, and what owns each. */
-export function startup(): Promise<Startup> {
-  return invoke<Startup>("startup");
-}
-
-/** Which app opens each kind of file and link. */
-export function defaults(): Promise<Defaults> {
-  return invoke<Defaults>("defaults");
-}
-
-/** Plans turning the entry `id` that starts at login on (`enable`) or off. */
-export function planStartup(id: string, enable: boolean): Promise<StartupChangeReview> {
-  return invoke<StartupChangeReview>("plan_startup", { id, enable });
-}
-
-/** Queues the reviewed change to what starts at login. */
-export function changeStartup(review: number): Promise<Task> {
-  return invoke<Task>("change_startup", { review });
-}
-
-/** Plans making `app` (a desktop entry ID) the app that opens `mime`. */
-export function planDefault(mime: string, app: string): Promise<DefaultChangeReview> {
-  return invoke<DefaultChangeReview>("plan_default", { mime, app });
-}
-
-/** Queues the reviewed choice of app. */
-export function changeDefault(review: number): Promise<Task> {
-  return invoke<Task>("change_default", { review });
 }
 
 /** The installer the desktop asked the app to open ("Open with" on a file), once; `null` when there is none. */

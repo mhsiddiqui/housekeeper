@@ -21,7 +21,7 @@ interface Props {
 const hueOf = (name: string): CSSProperties => ({ ["--pf-hue" as string]: profileHue(name) });
 
 /**
- * Profiles of the environment (D81): a card for the default and one for each profile, with the one in use marked, and
+ * Profiles of the environment (D82): a card for the default and one for each profile, with the one in use marked, and
  * under them the profile being edited. Using a profile, going back and every edit are reviewed changes like all others.
  */
 export function ProfilesPanel({ kept, environment, onReview }: Props) {

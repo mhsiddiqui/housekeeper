@@ -154,7 +154,7 @@ function PlanSection({ planned }: { planned: SourcePlan }) {
       {(plan.installs ?? []).map((after) => (
         <div className="callout info" key={after.file}>
           Then <span className="mono">{after.file}</span> is installed in place of{" "}
-          <span className="mono">{after.replacing}</span>: Activity shows its install plan once the download is done.
+          <span className="mono">{after.replacing}</span>: its install plan is shown once the download is done, and the file is removed once it is installed.
         </div>
       ))}
       {simulation && (

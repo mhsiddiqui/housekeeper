@@ -80,7 +80,7 @@ housekeeper history                    # what Housekeeper changed on this comput
 ```
 
 ### Desktop app
-Install the package (it includes the desktop app, in your menu as **Housekeeper**) or run the AppImage. Views: Home, Installed, Updates, Storage, Cleanup, Startup & defaults, Environment and Activity (what is running, and every past change with Undo). Every change shows its plan first, like the CLI does. Right-click a downloaded `.deb`, `.rpm`, `.flatpak`, `.flatpakref`, `.snap` or AppImage and choose **Open with → Housekeeper** to review it before installing (Arch's `.pkg.tar.zst` has no file type to offer; use *Choose a file…*).
+Install the package (it includes the desktop app, in your menu as **Housekeeper**) or run the AppImage. Views: Home, Installed, Updates, Storage, Cleanup, Environment and Activity (what is running, and every past change with Undo). Every change shows its plan first, like the CLI does. Right-click a downloaded `.deb`, `.rpm`, `.flatpak`, `.flatpakref`, `.snap` or AppImage and choose **Open with → Housekeeper** to review it before installing (Arch's `.pkg.tar.zst` has no file type to offer; use *Choose a file…*).
 
 ---
 
@@ -117,16 +117,12 @@ Install the package (it includes the desktop app, in your menu as **Housekeeper*
 | `path add\|move\|remove <DIR>` | Modify PATH (reviewed, backed up, undoable) |
 | `profile` | Profiles of the environment: sets of variables, aliases and PATH folders used only while the profile is active (`profile new\|rename\|delete\|use`; fill one with `env set`, `alias set`, `path add` and `--profile`) |
 | `which <cmd>` | Aliases, the program that runs, copies behind it, who installed each |
-| `undo [N]` | Undo the latest (or Nth) change to your environment, startup entries or default apps |
+| `undo [N]` | Undo the latest (or Nth) change to your environment |
 | `history` | All changes Housekeeper made (numbered for `undo`) |
 | `storage` | Disk usage per source and item (`--limit`, `--all`, `--folders`, `--last`) |
 | `leftovers` | Folders from uninstalled apps (`--remove` to trash caches) |
 | `caches` | Package manager caches + unused `~/.cache` folders (`--clean` to empty) |
 | `orphans` | Packages nothing needs (`--remove` to remove them) |
-| `startup` | What starts at login (autostart entries + systemd user units) |
-| `defaults` | Which app opens each file/link type |
-| `startup disable\|enable <ID>` | Turn autostart entry off/on (reviewed, undoable) |
-| `defaults set <TYPE> <APP>` | Set default app for a MIME type (reviewed, undoable) |
 
 Most commands take `--json` for machine-readable output (all but `alias` and `update-source`), and `--help` shows every option and exit code. `remove`, `update`, `install`, `leftovers --remove`, `caches --clean` and `orphans --remove` ask first; `--yes` skips the question.
 

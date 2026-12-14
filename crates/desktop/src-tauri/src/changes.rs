@@ -3,14 +3,15 @@
 //! were asked for, on one worker thread; each is checked against the live system again just before it starts (D37).
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
 use housekeeper_core::{
-    Cache, Caches, Cancel, Clean, DefaultReview, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview,
-    Inspection, InstallAfter, Leftovers, LockHolder, OrphanSet, Orphans, Removed, RemovedItem, StartupReview,
-    UndoReview, UpdateReview,
+    Action, Cache, Caches, Cancel, Clean, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview, Inspection,
+    InstallAfter, Leftovers, LockHolder, OWN_ORIGIN, OrphanSet, Orphans, Removed, RemovedItem, UndoReview,
+    UpdateReview,
 };
 use serde::Serialize;
 
@@ -35,10 +36,6 @@ pub enum Reviewed {
     Caches(Vec<Cache>),
     /// One source's orphaned dependencies and the plan that removes them (D70).
     Orphans(Box<OrphanSet>),
-    /// Turning something that starts at login on or off (D72).
-    Startup(Box<StartupReview>),
-    /// Choosing the app that opens a type (D72).
-    Defaults(Box<DefaultReview>),
     /// What the leftovers view listed; not a change, kept so a change can name an item of it by number.
     LeftoversListed(Removed),
     /// What the caches view listed.
@@ -124,6 +121,8 @@ pub struct Task {
     /// The updates an update task carries out (`source:id`) and the removals it allowed, to plan them again.
     pub updates: Vec<String>,
     pub allowed_removals: Vec<String>,
+    /// An update task that updates Housekeeper itself: the page installs its file and starts the new version.
+    pub own: bool,
 }
 
 /// A task's work, for the worker.
@@ -227,30 +226,12 @@ impl Changes {
                 format!("Orphaned dependencies of {}", set.label),
                 Vec::new(),
             ),
-            Reviewed::Startup(review) => (
-                Change::Startup,
-                review.entry.id.clone(),
-                format!(
-                    "{} {} at login",
-                    if review.enable { "Start" } else { "Do not start" },
-                    review.entry.name
-                ),
-                Vec::new(),
-            ),
-            Reviewed::Defaults(review) => (
-                Change::Defaults,
-                format!("defaults:{}", review.mime),
-                format!(
-                    "Open {} with {}",
-                    review.mime,
-                    review.app_name.as_deref().unwrap_or(&review.app)
-                ),
-                Vec::new(),
-            ),
             Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => {
                 return Err("a listing is not a change".into());
             }
         };
+        let own = matches!(&reviewed, Reviewed::Update(review)
+            if review.plans.iter().flat_map(|planned| &planned.plan.updates).any(|update| update.origin.as_deref() == Some(OWN_ORIGIN)));
         let (updates, allowed_removals) = match &reviewed {
             Reviewed::Update(review) => (
                 review
@@ -282,6 +263,7 @@ impl Changes {
                 installs,
                 updates,
                 allowed_removals,
+                own,
             };
             tasks.push((task.clone(), cancel.clone()));
             task
@@ -351,6 +333,34 @@ impl Changes {
     }
 }
 
+impl Changes {
+    /// Where a finished install of task `id` put an AppImage: the target of its step that moved a file whose name ends
+    /// in `.AppImage`. `None` for any other install. Err when `id` is no install that was done.
+    pub fn installed_appimage(&self, id: u64) -> Result<Option<PathBuf>, String> {
+        let tasks = self.tasks();
+        let (task, _) = tasks
+            .iter()
+            .find(|(task, _)| task.id == id)
+            .ok_or_else(|| format!("there is no change numbered {id}"))?;
+        let done = TaskState::Finished {
+            outcome: ChangeOutcome::Done,
+        };
+        if task.change != Change::Install || task.state != done {
+            return Err(format!("{} is not an install that was done", task.title));
+        }
+        Ok(task
+            .entry
+            .iter()
+            .flat_map(|entry| &entry.steps)
+            .find_map(|record| match &record.step.action {
+                Action::Move { to, .. } if to.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("appimage")) => {
+                    Some(to.clone())
+                }
+                _ => None,
+            }))
+    }
+}
+
 /// Carries out the work on the line, one task at a time, until the line closes. `told` hears every task's new state.
 pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, told: impl Fn(&Task) + Sync) {
     let tell = |id: u64, change: &dyn Fn(&mut Task)| {
@@ -375,8 +385,6 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             // Each folder is checked again, from a fresh scan, just before it goes (D37).
             Reviewed::Leftovers(_) | Reviewed::Caches(_) => Ok(()),
             Reviewed::Orphans(set) => housekeeper.orphans_still_as_reviewed(set),
-            Reviewed::Startup(review) => housekeeper.startup_still_as_reviewed(review),
-            Reviewed::Defaults(review) => housekeeper.default_still_as_reviewed(review),
             Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => {
                 Err("a listing is not a change".into())
             }
@@ -437,8 +445,6 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
                 }
             },
             Reviewed::Orphans(set) => housekeeper.remove_orphans(set, &work.cancel, &events),
-            Reviewed::Startup(review) => housekeeper.change_startup(review, &work.cancel, &events),
-            Reviewed::Defaults(review) => housekeeper.change_default(review, &work.cancel, &events),
             Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => continue,
         };
         tell(work.id, &|task| {
@@ -550,5 +556,53 @@ mod tests {
         assert_eq!(source, "appimage");
         assert_eq!(after.file, PathBuf::from("/home/user/Downloads/App-2.AppImage"));
         assert!(changes.downloaded(task.id, 1).is_err());
+    }
+
+    #[test]
+    fn the_appimage_an_install_put_in_place_is_read_from_its_record() {
+        use housekeeper_core::history::{StepOutcome, StepRecord};
+        use housekeeper_core::{Actor, Step};
+        let (changes, _line) = Changes::new();
+        let task = changes.queue(file("app.deb"), Leftovers::default()).unwrap();
+        let record = |step| StepRecord {
+            step,
+            outcome: StepOutcome::Done,
+            would_remove: Vec::new(),
+            backup: None,
+        };
+        changes.update(task.id, |task| {
+            task.entry = Some(HistoryEntry {
+                at: 1,
+                change: Change::Install,
+                item: "appimage:app".into(),
+                title: "App".into(),
+                file: None,
+                versions: Vec::new(),
+                undoes: None,
+                steps: vec![
+                    record(Step::move_file(
+                        Actor::User,
+                        "/cache/App-2.AppImage",
+                        "/home/u/Applications/App-2.AppImage",
+                    )),
+                    record(Step::write_file(
+                        Actor::User,
+                        "/home/u/.local/share/applications/app.desktop",
+                        "",
+                    )),
+                ],
+                outcome: ChangeOutcome::Done,
+            });
+        });
+        assert!(changes.installed_appimage(task.id).is_err(), "not before it was done");
+        changes.update(task.id, |task| {
+            task.state = TaskState::Finished {
+                outcome: ChangeOutcome::Done,
+            }
+        });
+        assert_eq!(
+            changes.installed_appimage(task.id).unwrap(),
+            Some(PathBuf::from("/home/u/Applications/App-2.AppImage"))
+        );
     }
 }

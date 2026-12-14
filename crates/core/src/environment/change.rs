@@ -99,7 +99,7 @@ pub enum EnvChange {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<Reach>,
         /// Sets it in this profile instead: only Housekeeper's own entry of the profile, which is written to the files
-        /// while the profile is the active one (D81).
+        /// while the profile is the active one (D82).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<String>,
     },
@@ -162,7 +162,7 @@ pub enum EnvChange {
         name: String,
     },
     /// Makes a profile: a named set of variables, aliases and `PATH` folders that Housekeeper writes to the files
-    /// only while it is the active one (D81). `from` starts it with a copy of another profile's entries, secrets
+    /// only while it is the active one (D82). `from` starts it with a copy of another profile's entries, secrets
     /// left out.
     CreateProfile {
         name: String,
@@ -348,7 +348,7 @@ enum Entry {
         reach: Reach,
     },
     /// A variable whose value the keyring keeps (D65), for the shells. The keyring files it under `key` when that is
-    /// given (a profile's secret, D81), else under `name`.
+    /// given (a profile's secret, D82), else under `name`.
     Secret {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -376,7 +376,7 @@ struct Record {
     /// Each file written from them, with its SHA-256 checksum as written.
     #[serde(default)]
     written: BTreeMap<PathBuf, String>,
-    /// The profiles (D81); only the active one's entries are written to the files.
+    /// The profiles (D82); only the active one's entries are written to the files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     profiles: Vec<Profile>,
     /// The name of the active profile; `None`: the default alone.
@@ -384,7 +384,7 @@ struct Record {
     active: Option<String>,
 }
 
-/// A named set of entries, written to the files while it is the active profile (D81).
+/// A named set of entries, written to the files while it is the active profile (D82).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Profile {
     /// What the keyring files its secrets under, so renaming the profile loses none: `profile-<id>:<NAME>`.
@@ -519,7 +519,7 @@ struct Planner<'a> {
     login: Vec<PathBuf>,
     environment: Environment,
     entries: Vec<Entry>,
-    /// The profiles and the name of the active one (D81).
+    /// The profiles and the name of the active one (D82).
     profiles: Vec<Profile>,
     active: Option<String>,
     edits: Vec<Edit>,

@@ -1,4 +1,4 @@
-// Profiles of the environment (D81), without React: how a profile is summed up, coloured and checked.
+// Profiles of the environment (D82), without React: how a profile is summed up, coloured and checked.
 
 import type { ProfileView, Setting } from "./types";
 

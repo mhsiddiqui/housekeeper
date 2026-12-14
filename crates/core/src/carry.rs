@@ -7,7 +7,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::command::Cmd;
-use crate::defaults::DefaultReview;
 use crate::environment::EnvReview;
 use crate::helper::{HELPER_PROTOCOL, HelperOperation, HelperReply, HelperRequest, STEP_TIMEOUT};
 use crate::history::{
@@ -24,7 +23,6 @@ use crate::remove::{Action, Actor, DigestAlgorithm, FileDigest, RemovalPlan, Ste
 use crate::removed::RemovedItem;
 use crate::show::{Details, Lookup};
 use crate::source::SourceError;
-use crate::startup::StartupReview;
 use crate::trash::{TrashError, trash};
 use crate::undo::UndoReview;
 use crate::update::Update;
@@ -263,6 +261,8 @@ impl Housekeeper {
             if let Some(replaced) = &reviewed.replacing {
                 self.forget_replaced(replaced);
             }
+            // A file an update downloaded has done its job; one the user chose stays where it is.
+            self.discard_download(&reviewed.path);
         }
         recorded
     }
@@ -393,71 +393,6 @@ impl Housekeeper {
             change: Change::Environment,
             item: reviewed.change.item(),
             title: reviewed.change.title(),
-            file: None,
-            versions: Vec::new(),
-            undoes: None,
-            steps: Vec::new(),
-            outcome: ChangeOutcome::NotDone,
-        };
-        self.carry(
-            entry,
-            self.user_job(&reviewed.steps),
-            reviewed.refusal(),
-            cancel,
-            events,
-        )
-    }
-
-    /// Carries out `reviewed`'s change to what starts at login (D72) and records it in the history with the copies of
-    /// the files its steps kept. Steps run in order, as the user, and stop at the first that fails. A blocked or empty
-    /// plan is not carried out.
-    pub fn change_startup(
-        &self,
-        reviewed: &StartupReview,
-        cancel: &Cancel,
-        events: &(dyn Fn(Event) + Sync),
-    ) -> Recorded {
-        let entry = HistoryEntry {
-            at: 0,
-            change: Change::Startup,
-            item: reviewed.entry.id.clone(),
-            title: format!(
-                "{} {} at login",
-                if reviewed.enable { "Start" } else { "Do not start" },
-                reviewed.entry.name
-            ),
-            file: None,
-            versions: Vec::new(),
-            undoes: None,
-            steps: Vec::new(),
-            outcome: ChangeOutcome::NotDone,
-        };
-        self.carry(
-            entry,
-            self.user_job(&reviewed.steps),
-            reviewed.refusal(),
-            cancel,
-            events,
-        )
-    }
-
-    /// Carries out `reviewed`'s choice of the app that opens a type (D72) and records it in the history with the copy of
-    /// the file it kept. A blocked or empty plan is not carried out.
-    pub fn change_default(
-        &self,
-        reviewed: &DefaultReview,
-        cancel: &Cancel,
-        events: &(dyn Fn(Event) + Sync),
-    ) -> Recorded {
-        let entry = HistoryEntry {
-            at: 0,
-            change: Change::Defaults,
-            item: format!("defaults:{}", reviewed.mime),
-            title: format!(
-                "Open {} with {}",
-                reviewed.mime,
-                reviewed.app_name.as_deref().unwrap_or(&reviewed.app)
-            ),
             file: None,
             versions: Vec::new(),
             undoes: None,
@@ -1372,6 +1307,65 @@ mod tests {
             ("stub:app", Change::Install)
         );
         assert_eq!(history(&fixture.host(FakeRunner::new())).unwrap(), [installed.entry]);
+    }
+
+    #[test]
+    fn a_file_an_update_downloaded_goes_once_installed_and_a_file_the_user_chose_stays() {
+        let fixture = Fixture::new();
+        let downloaded = home(".cache/housekeeper/downloads/app.pkg");
+        fixture
+            .file(&downloaded, "PKG app 1.0")
+            .file(&home("Downloads/app.pkg"), "PKG app 1.0");
+        let (hk, _) = housekeeper_removing(&fixture, vec![installer()], FakeRunner::new(), done());
+        let host = fixture.host(FakeRunner::new());
+
+        let chosen = hk.install(&inspected(&hk), &Cancel::default(), &|_| {});
+        assert_eq!(chosen.entry.outcome, ChangeOutcome::Done);
+        assert!(
+            host.exists(home("Downloads/app.pkg")),
+            "a file the user chose is left alone"
+        );
+
+        let inspection = hk.inspect(Path::new(&downloaded)).unwrap().unwrap();
+        let installed = hk.install(&inspection, &Cancel::default(), &|_| {});
+        assert_eq!(installed.entry.outcome, ChangeOutcome::Done);
+        assert!(
+            !host.exists(&downloaded),
+            "the downloaded file is removed once installed"
+        );
+    }
+
+    #[test]
+    fn a_downloaded_file_whose_install_failed_stays_for_another_try() {
+        let fixture = Fixture::new();
+        let downloaded = home(".cache/housekeeper/downloads/app.pkg");
+        fixture.file(&downloaded, "PKG app 1.0");
+        let failing = HelperReply::Failed {
+            command: vec!["apt-get".into()],
+            code: Some(100),
+            stdout: String::new(),
+            stderr: "E: broken".into(),
+        };
+        let (hk, _) = housekeeper_removing(&fixture, vec![installer()], FakeRunner::new(), failing);
+        let inspection = hk.inspect(Path::new(&downloaded)).unwrap().unwrap();
+        let installed = hk.install(&inspection, &Cancel::default(), &|_| {});
+        assert_eq!(installed.entry.outcome, ChangeOutcome::Failed);
+        assert!(fixture.host(FakeRunner::new()).exists(&downloaded));
+    }
+
+    #[test]
+    fn clearing_the_downloads_removes_what_an_earlier_run_left_and_nothing_else() {
+        let fixture = Fixture::new();
+        fixture
+            .file(&home(".cache/housekeeper/downloads/old.pkg"), "PKG")
+            .file(&home(".cache/housekeeper/downloads/older.deb"), "DEB")
+            .file(&home(".cache/housekeeper/updates.json"), "{}")
+            .file(&home("Downloads/mine.pkg"), "PKG");
+        let (hk, _) = housekeeper_removing(&fixture, vec![installer()], FakeRunner::new(), done());
+        hk.clear_downloads();
+        let host = fixture.host(FakeRunner::new());
+        assert!(host.read_dir(home(".cache/housekeeper/downloads")).unwrap().is_empty());
+        assert!(host.exists(home(".cache/housekeeper/updates.json")) && host.exists(home("Downloads/mine.pkg")));
     }
 
     #[test]

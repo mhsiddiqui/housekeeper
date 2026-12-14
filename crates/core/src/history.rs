@@ -81,10 +81,10 @@ pub enum Change {
     Caches,
     /// Packages nothing needs any more removed together, as the package manager lists them (D70).
     Orphans,
-    /// Something that starts at login turned on or off (D72).
-    Startup,
-    /// The app that opens a type changed (D72).
-    Defaults,
+    /// A kind of change this version no longer makes (what starts at login, the app that opens a type); the entry
+    /// stays in the history as it was written.
+    #[serde(other)]
+    Retired,
 }
 
 /// How a whole change ended.
@@ -456,5 +456,17 @@ mod tests {
         assert!(!items[0].sandboxed, "read as not sandboxed");
         let written = serde_json::to_string(&items[0]).unwrap();
         assert!(!written.contains("sandboxed"), "a false flag is not written: {written}");
+    }
+
+    #[test]
+    fn a_change_of_a_kind_this_version_no_longer_makes_still_reads() {
+        let fixture = Fixture::new();
+        let host = fixture.host(FakeRunner::new());
+        let old = r#"{"at":5,"change":"startup","item":"autostart:slack.desktop","title":"Do not start Slack at login","steps":[],"outcome":"done"}"#;
+        host.append(history_file(&host), format!("{old}\n").as_bytes()).unwrap();
+        let read = history(&host).unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].change, Change::Retired);
+        assert_eq!(read[0].title, "Do not start Slack at login");
     }
 }

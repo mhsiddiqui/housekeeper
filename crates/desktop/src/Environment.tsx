@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type SubmitEvent } from "react";
-import { environment as readEnvironment, errorMessage, which as lookUp } from "./api";
+import { useMemo, useState, type SubmitEvent } from "react";
+import { errorMessage, which as lookUp } from "./api";
 import type { EnvTarget } from "./EnvModal";
 import {
   READER_NAME,
@@ -18,16 +18,18 @@ import {
   settingsByKind,
   tilde,
 } from "./environment";
-import { displayName } from "./library";
+import { displayName, relativeTime } from "./library";
 import { Breakable, Busy, ListCallout } from "./parts";
 import { ProfilesPanel } from "./ProfilesPanel";
 import { profileHue, writtenByProfile } from "./profiles";
-import type { EnvironmentView, Reader, Setting, ShellPath, Uncertain, Which } from "./types";
-import { useProfiles } from "./useProfiles";
+import type { EnvironmentView, Profiles, Reader, Setting, ShellPath, Uncertain, Which } from "./types";
+import type { Kept } from "./useKept";
 
 interface Props {
-  /** Changes when a change to the startup files ends, to read them again. */
-  version: number;
+  /** What the startup files set, kept by the app while other views are open (read again after a change, Read again, ten minutes). */
+  kept: Kept<EnvironmentView>;
+  /** The profiles (D82), kept by the app too. */
+  profiles: Kept<Profiles>;
   /** Paths in it are shown from `~`; empty until known. */
   home: string;
   /** Opens the review of a change, a fix, or a form to fill in first. */
@@ -46,32 +48,13 @@ const UNCERTAIN_TEXT: Record<Uncertain["why"], string> = {
 };
 
 /** Every variable, alias and PATH folder the startup files set, with where and who added it, and the fixes (D62, D64). */
-export function Environment({ version, home, onReview }: Props) {
-  const profiles = useProfiles(version);
-  const [data, setData] = useState<EnvironmentView | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function Environment({ kept, profiles, home, onReview }: Props) {
+  const { data, loading, error, at, reload } = kept;
   const [tab, setTab] = useState<Tab>("variables");
   const [query, setQuery] = useState("");
   const [reader, setReader] = useState<Reader | null>(null);
   const [allFixes, setAllFixes] = useState(false);
   const [showSystem, setShowSystem] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      setData(await readEnvironment());
-      setError(null);
-    } catch (failure) {
-      setError(errorMessage(failure));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load, version]);
 
   const kinds = useMemo(() => (data ? settingsByKind(data.environment) : null), [data]);
   const path: ShellPath | undefined = data
@@ -154,7 +137,10 @@ export function Environment({ version, home, onReview }: Props) {
             onChange={(event) => setQuery(event.target.value)}
           />
         )}
-        <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
+        {data && at !== null && !loading && (
+          <span className="dim env-age">Checked {relativeTime(at, Math.floor(Date.now() / 1000))}</span>
+        )}
+        <button type="button" className="btn" onClick={reload} disabled={loading}>
           {loading ? "Reading…" : "Read again"}
         </button>
         <button type="button" className="btn primary" onClick={add}>
@@ -166,7 +152,7 @@ export function Environment({ version, home, onReview }: Props) {
           <span className="grow">
             <b>The startup files could not be read.</b> {error}
           </span>
-          <button type="button" className="btn small" onClick={() => void load()}>
+          <button type="button" className="btn small" onClick={reload}>
             Try again
           </button>
         </div>

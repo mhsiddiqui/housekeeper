@@ -5,7 +5,7 @@
 //! the last scan (D39); whatever acts on an update checks the live system again (D37).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -357,6 +357,26 @@ impl Housekeeper {
     /// happens without a stored check; one that cannot be written again stays as it was.
     pub(crate) fn forget_updates(&self, done: &[Update]) {
         self.forget_where(|update| done.iter().any(|d| d.source == update.source && d.id == update.id));
+    }
+
+    /// Removes `file`, a file an update downloaded and that is installed now. Only a file in
+    /// [`Host::update_downloads`] goes; a failure to remove it is ignored, as the folder is emptied at the next start.
+    pub(crate) fn discard_download(&self, file: &Path) {
+        let inside = file.starts_with(self.host.update_downloads())
+            && file.components().all(|part| !matches!(part, Component::ParentDir));
+        if inside {
+            let _ = self.host.remove_file(file);
+        }
+    }
+
+    /// Removes what an earlier run left in [`Host::update_downloads`]: the files of updates that were downloaded and
+    /// never installed. Call it once when a front end that keeps downloads between steps starts, never while one is
+    /// waiting to be installed.
+    pub fn clear_downloads(&self) {
+        let dir = self.host.update_downloads();
+        for entry in self.host.read_dir(&dir).unwrap_or_default() {
+            let _ = self.host.remove_file(&entry.path);
+        }
     }
 
     /// Takes the update of `package` out of the stored last check: a newer file of it was installed.

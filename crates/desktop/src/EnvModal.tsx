@@ -18,7 +18,7 @@ export type EnvForm =
   | { kind: "variable"; name: string; value: string; reach: Reach | null; named: boolean; profile?: string }
   | { kind: "alias"; name: string; value: string; named: boolean; profile?: string }
   | { kind: "path"; folder: string; end: boolean; reach: Reach | null; profile?: string }
-  /** Making a profile (`copy`: from another), or renaming one (D81). `others` are the other profiles' names. */
+  /** Making a profile (`copy`: from another), or renaming one (D82). `others` are the other profiles' names. */
   | { kind: "profile"; mode: "new" | "copy" | "rename"; name: string; note: string; original: string | null; others: string[] };
 
 /** What the review is of: a change asked for, one to fill in first, a suggested fix, or undoing a change. */

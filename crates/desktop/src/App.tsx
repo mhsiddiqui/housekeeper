@@ -10,6 +10,7 @@ import {
   checkUpdates,
   cachesFound,
   chooseFile,
+  environment as readEnvironment,
   errorMessage,
   lastScan,
   leftoversFound,
@@ -18,6 +19,8 @@ import {
   onScanProgress,
   onTask,
   orphansFound,
+  profiles as readProfiles,
+  restartApp,
   scan as runFreshScan,
   storage as readStorage,
   takeOpenedFile,
@@ -51,8 +54,6 @@ import { RemoveModal } from "./RemoveModal";
 import { browserStore, followTheme, readSettings, writeSetting, type Settings as SettingsValues } from "./settings";
 import { Settings } from "./Settings";
 import { Storage } from "./Storage";
-import { StartupModal } from "./StartupModal";
-import { StartupView, type StartupTarget } from "./StartupView";
 import { Help } from "./Help";
 import { HomeContext } from "./home";
 import { Sidebar, type View } from "./Sidebar";
@@ -102,9 +103,8 @@ export default function App() {
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget | null>(null);
   const [envTarget, setEnvTarget] = useState<EnvTarget | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<CleanupTarget | null>(null);
-  const [startupTarget, setStartupTarget] = useState<StartupTarget | null>(null);
   // A review over the drawer or the view: removing the item, a new icon, a hold, updates, release notes, a download,
-  // a change to the environment, a cleaning, a change to what starts at login or to a default app.
+  // a change to the environment, a cleaning.
   const reviewing =
     removeKey !== null ||
     iconTarget !== null ||
@@ -113,8 +113,7 @@ export default function App() {
     notesOf !== null ||
     downloadTarget !== null ||
     envTarget !== null ||
-    cleanupTarget !== null ||
-    startupTarget !== null;
+    cleanupTarget !== null;
 
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [ownCheck, setOwnCheck] = useState<OwnCheck | null>(null);
@@ -128,7 +127,7 @@ export default function App() {
   const [historyVersion, setHistoryVersion] = useState(0);
   // Changes when a change that may touch the startup files ends, so the Environment view reads them again.
   const [envVersion, setEnvVersion] = useState(0);
-  // Changes when a change that may touch what Cleanup, Startup & defaults and Storage list ends.
+  // Changes when a change that may touch what Cleanup and Storage list ends.
   const [housekeepingVersion, setHousekeepingVersion] = useState(0);
   const home = useHomeData(view === "home", housekeepingVersion);
   // What the slow views keep while another is open: read when first shown and again after a change, a refresh or ten
@@ -141,9 +140,17 @@ export default function App() {
     first: () => readStorage(false),
     madeAt: (result) => result.measured_at,
   });
+  const environment = useKept(readEnvironment, view === "home" || view === "environment", envVersion);
+  const profiles = useKept(readProfiles, view === "environment", envVersion);
   const homeData = useMemo<HomeData>(
-    () => ({ ...home.data, leftovers: slotOf(leftovers), caches: slotOf(caches), orphans: slotOf(orphans) }),
-    [home.data, leftovers, caches, orphans],
+    () => ({
+      ...home.data,
+      leftovers: slotOf(leftovers),
+      caches: slotOf(caches),
+      orphans: slotOf(orphans),
+      environment: slotOf(environment),
+    }),
+    [home.data, leftovers, caches, orphans, environment],
   );
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -157,6 +164,8 @@ export default function App() {
   const scanningNow = useRef(false);
   const tasksNow = useRef<Task[]>([]);
   const nextToast = useRef(0);
+  // The install of Housekeeper whose window starts the new version by itself.
+  const restartingFor = useRef<number | null>(null);
 
   const changeSettings = useCallback((patch: Partial<SettingsValues>) => {
     setSettings((current) => ({ ...current, ...patch }));
@@ -312,16 +321,26 @@ export default function App() {
         setEnvVersion((version) => version + 1);
       setHousekeepingVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
-      // Housekeeper installed over itself keeps running as the version it started as.
-      if (task.change === "install" && task.state.state === "finished" && task.state.outcome === "done" && task.title.toLowerCase() === "housekeeper")
-        showToast({ text: "Housekeeper was updated. Close it and open it again to use the new version." });
+      // Housekeeper installed over itself keeps running as the version it started as. The window that installed it
+      // starts the new one by itself; for any other install a toast offers to.
+      if (
+        task.change === "install" &&
+        task.state.state === "finished" &&
+        task.state.outcome === "done" &&
+        task.title.toLowerCase() === "housekeeper" &&
+        task.id !== restartingFor.current
+      )
+        showToast({
+          text: "Housekeeper was updated. Restart it to use the new version.",
+          action: { label: "Restart now", onClick: () => void restartApp(task.id).catch((failure) => showToast({ text: errorMessage(failure) })) },
+        });
       if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
       // A done update leaves the stored check; its downloads wait in Activity for their install review.
       void loadUpdateCheck();
       // The download is not the update: the file still has to be installed. One file (Housekeeper's own update) opens
       // its install review at once; several wait in Activity, where "Review install…" is offered for each.
       if (task.installs.length === 1)
-        setDownloadTarget({ task: task.id, index: 0, file: task.installs[0].file });
+        setDownloadTarget({ task: task.id, index: 0, file: task.installs[0].file, own: task.own });
       else if (task.installs.length > 1)
         showToast({
           text: `${task.title}: downloaded — review the installs in Activity`,
@@ -546,6 +565,14 @@ export default function App() {
     },
     [queued],
   );
+  // The install of Housekeeper itself stays in its window, which starts the new version when it is done.
+  const ownQueued = useCallback(
+    (task: Task) => {
+      restartingFor.current = task.id;
+      queued(task);
+    },
+    [queued],
+  );
 
   const envQueued = useCallback(
     (task: Task) => {
@@ -561,14 +588,6 @@ export default function App() {
       queuedAll(queuedTasks);
     },
     [queuedAll],
-  );
-
-  const startupQueued = useCallback(
-    (task: Task) => {
-      setStartupTarget(null);
-      queued(task);
-    },
-    [queued],
   );
 
   // Back to where the drawer was opened from, once the window is no longer inert.
@@ -713,6 +732,7 @@ export default function App() {
                 onReload={() => {
                   home.reload();
                   leftovers.reload();
+                  environment.reload();
                   caches.reload();
                   orphans.reload();
                 }}
@@ -736,16 +756,8 @@ export default function App() {
                   setCleanupTarget(target);
                 }}
               />
-            ) : view === "startup" ? (
-              <StartupView
-                version={housekeepingVersion}
-                onReview={(target) => {
-                  modalReturnFocus.current = document.activeElement as HTMLElement | null;
-                  setStartupTarget(target);
-                }}
-              />
             ) : view === "environment" ? (
-              <Environment version={envVersion} home={about?.home ?? ""} onReview={setEnvTarget} />
+              <Environment kept={environment} profiles={profiles} home={about?.home ?? ""} onReview={setEnvTarget} />
             ) : view === "updates" ? (
               <Updates
                 check={updateCheck}
@@ -885,16 +897,19 @@ export default function App() {
       )}
       {notesOf !== null && <NotesModal update={notesOf} onClose={() => setNotesOf(null)} />}
       {downloadTarget !== null && (
-        <DownloadModal target={downloadTarget} onCancel={() => setDownloadTarget(null)} onQueued={downloadQueued} />
+        <DownloadModal
+          target={downloadTarget}
+          tasks={tasks}
+          onCancel={() => setDownloadTarget(null)}
+          onQueued={downloadTarget.own ? ownQueued : downloadQueued}
+          onRestart={restartApp}
+        />
       )}
       {envTarget !== null && (
         <EnvModal target={envTarget} home={about?.home ?? ""} onCancel={() => setEnvTarget(null)} onQueued={envQueued} />
       )}
       {cleanupTarget !== null && (
         <CleanupModal target={cleanupTarget} onCancel={() => setCleanupTarget(null)} onQueued={cleanupQueued} />
-      )}
-      {startupTarget !== null && (
-        <StartupModal target={startupTarget} onCancel={() => setStartupTarget(null)} onQueued={startupQueued} />
       )}
       {dialog === "setup" && (
         <SetupDialog

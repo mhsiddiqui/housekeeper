@@ -1,4 +1,4 @@
-//! Text output of `housekeeper profile` (decision D81).
+//! Text output of `housekeeper profile` (decision D82).
 
 use std::io::{self, Write};
 use std::path::Path;

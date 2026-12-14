@@ -5,6 +5,7 @@
 mod changes;
 mod instance;
 mod opened;
+mod restart;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,11 +15,10 @@ use base64::Engine;
 use changes::{Changes, Reviewed, Reviews, Task};
 use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
-    Actor, Availability, Caches, Clean, DefaultReview, Defaults, EnvChange, EnvReview, Environment, FilesFrom,
-    HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, LastSign, Leftovers, Lookup, MEASURE_BUDGET,
-    NotesLookup, Orphans, OwnCheck, Package, Profiles, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared,
-    SourceId, SourceInfo, Startup, StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck,
-    UpdateChoice, UpdateReview, UpdaterInfo, Which,
+    Actor, Availability, Caches, Clean, EnvChange, EnvReview, Environment, FilesFrom, HoldReview, Host, Housekeeper,
+    IconChoice, IconReview, Inspection, LastSign, Leftovers, Lookup, MEASURE_BUDGET, NotesLookup, Orphans, OwnCheck,
+    Package, Profiles, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId, SourceInfo, Step,
+    Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice, UpdateReview, UpdaterInfo, Which,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
@@ -815,98 +815,6 @@ fn remove_orphans(backend: State<'_, Handle>, review: u64, source: String) -> Re
         .queue(Reviewed::Orphans(Box::new(set)), Leftovers::default())
 }
 
-/// What starts at login, and what owns each (D71).
-#[tauri::command]
-async fn startup(backend: State<'_, Handle>) -> Result<Startup, String> {
-    let backend = Arc::clone(&backend);
-    blocking(move || {
-        let housekeeper = backend.housekeeper()?;
-        Ok(housekeeper.startup(&housekeeper.scan(&Selection::All)))
-    })
-    .await
-}
-
-/// Which app opens each kind of file and link (D71).
-#[tauri::command]
-async fn defaults(backend: State<'_, Handle>) -> Result<Defaults, String> {
-    let backend = Arc::clone(&backend);
-    blocking(move || {
-        let housekeeper = backend.housekeeper()?;
-        Ok(housekeeper.defaults(&housekeeper.scan(&Selection::All)))
-    })
-    .await
-}
-
-/// Turning something that starts at login on or off, for the user to review; carried out by `change_startup`.
-#[derive(Serialize)]
-struct StartupChangeReview {
-    review: u64,
-    #[serde(flatten)]
-    plan: StartupReview,
-    refusal: Option<String>,
-}
-
-/// Plans turning the entry `id` (as `startup` lists it) on or off (D72), and keeps the plan for `change_startup`.
-#[tauri::command]
-async fn plan_startup(backend: State<'_, Handle>, id: String, enable: bool) -> Result<StartupChangeReview, String> {
-    let backend = Arc::clone(&backend);
-    blocking(move || {
-        let plan = backend.housekeeper()?.plan_startup(&id, enable)?;
-        let refusal = plan.refusal();
-        let review = backend.reviews().keep(Reviewed::Startup(Box::new(plan.clone())));
-        Ok(StartupChangeReview { review, plan, refusal })
-    })
-    .await
-}
-
-/// Queues the change to what starts at login reviewed as `review`.
-#[tauri::command]
-fn change_startup(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
-    let Some(Reviewed::Startup(review)) = backend.reviews().take(review) else {
-        return Err("that review is no longer at hand; plan it again".into());
-    };
-    if let Some(why) = review.refusal() {
-        return Err(format!("{} cannot be changed: {why}", review.entry.name));
-    }
-    backend.changes.queue(Reviewed::Startup(review), Leftovers::default())
-}
-
-/// Choosing the app that opens a type, for the user to review; carried out by `change_default`.
-#[derive(Serialize)]
-struct DefaultChangeReview {
-    review: u64,
-    #[serde(flatten)]
-    plan: DefaultReview,
-    refusal: Option<String>,
-}
-
-/// Plans making `app` (a desktop entry ID) the app that opens `mime` (D72), and keeps the plan for `change_default`.
-#[tauri::command]
-async fn plan_default(backend: State<'_, Handle>, mime: String, app: String) -> Result<DefaultChangeReview, String> {
-    let backend = Arc::clone(&backend);
-    blocking(move || {
-        let housekeeper = backend.housekeeper()?;
-        let scan = housekeeper.scan(&Selection::All);
-        let plan = housekeeper.plan_default(&scan, &mime, &app);
-        let refusal = plan.refusal();
-        let review = backend.reviews().keep(Reviewed::Defaults(Box::new(plan.clone())));
-        Ok(DefaultChangeReview { review, plan, refusal })
-    })
-    .await
-}
-
-/// Queues the choice of app reviewed as `review`.
-#[tauri::command]
-fn change_default(backend: State<'_, Handle>, review: u64) -> Result<Task, String> {
-    let Some(Reviewed::Defaults(review)) = backend.reviews().take(review) else {
-        return Err("that review is no longer at hand; plan it again".into());
-    };
-    if let Some(why) = review.refusal() {
-        return Err(format!("{} cannot be changed: {why}", review.mime));
-    }
-    backend.changes.queue(Reviewed::Defaults(review), Leftovers::default())
-}
-
 /// What the startup files set and the fixes suggested for it, for the Environment view.
 #[derive(Serialize)]
 struct EnvironmentView {
@@ -1056,6 +964,19 @@ async fn inspect_download(backend: State<'_, Handle>, task: u64, index: usize) -
     .await
 }
 
+/// Starts the app again from what the finished install `task` put in place, and ends this process (D81). The page
+/// asks once Housekeeper installed a new version of itself; which file starts is decided here, from the task's record.
+#[tauri::command]
+fn restart_app(app: AppHandle, backend: State<'_, Handle>, task: u64) -> Result<(), String> {
+    let installed_as = backend.changes.installed_appimage(task)?;
+    let exe = std::env::current_exe().map_err(|e| format!("could not tell which file is running: {e}"))?;
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let program = restart::program(&exe, appimage.as_deref(), installed_as.as_deref());
+    restart::relaunch(&program).map_err(|e| format!("could not start {}: {e}", program.display()))?;
+    app.exit(0);
+    Ok(())
+}
+
 /// The environment variable that makes the app check itself (see [`smoke_report`]).
 const SMOKE_VAR: &str = "HOUSEKEEPER_SMOKE";
 
@@ -1198,11 +1119,17 @@ fn main() -> Result<(), tauri::Error> {
     if let Ok(cwd) = std::env::current_dir() {
         backend.open(&opened::files_from(std::env::args().skip(1), &cwd));
     }
+    // Started by an app that is restarting: the window is that one's until it has ended.
+    restart::wait_for_previous();
     // Another window may be open already: it then takes this process's files, and this one ends before showing anything.
     let _instance = match instance::claim(&backend) {
         instance::Claim::HandedOver(status) => std::process::exit(status),
         instance::Claim::First(app) => app,
     };
+    // Files of updates downloaded by an earlier run and never installed.
+    if let Ok(housekeeper) = backend.housekeeper() {
+        housekeeper.clear_downloads();
+    }
     tauri::Builder::default()
         .manage(Arc::clone(&backend))
         .setup(move |app| {
@@ -1246,6 +1173,7 @@ fn main() -> Result<(), tauri::Error> {
             plan_hold,
             hold,
             inspect_download,
+            restart_app,
             environment,
             profiles,
             which,
@@ -1261,13 +1189,7 @@ fn main() -> Result<(), tauri::Error> {
             caches_found,
             clean_caches,
             orphans_found,
-            remove_orphans,
-            startup,
-            defaults,
-            plan_startup,
-            change_startup,
-            plan_default,
-            change_default
+            remove_orphans
         ])
         .run(tauri::generate_context!())
 }

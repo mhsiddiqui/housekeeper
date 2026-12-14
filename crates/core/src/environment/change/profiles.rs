@@ -1,4 +1,4 @@
-//! Profiles (decision D81): named sets of variables, aliases and `PATH` folders that Housekeeper writes to its files
+//! Profiles (decision D82): named sets of variables, aliases and `PATH` folders that Housekeeper writes to its files
 //! only while the profile is the active one. Without an active profile the files hold the default alone, which is what
 //! they held before any profile was made.
 //!
@@ -20,7 +20,7 @@ use super::{
 const NAME_LIMIT: usize = 40;
 const NOTE_LIMIT: usize = 200;
 
-/// What a profile holds, for a front end (D81).
+/// What a profile holds, for a front end (D82).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Profiles {
     pub schema: u32,

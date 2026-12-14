@@ -1,4 +1,4 @@
-/* Profiles of the environment (D81). Each profile has its own hue (`--pf-hue`, set on the element), so it keeps its
+/* Profiles of the environment (D82). Each profile has its own hue (`--pf-hue`, set on the element), so it keeps its
    colour on the card, in the editor and on the rows it wrote. The default is neutral. */
 .pf { margin: 4px 0 22px; }
 .pf-head { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
