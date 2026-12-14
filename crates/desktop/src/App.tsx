@@ -19,6 +19,7 @@ import {
   onScanProgress,
   onTask,
   orphansFound,
+  restartApp,
   scan as runFreshScan,
   storage as readStorage,
   takeOpenedFile,
@@ -161,6 +162,8 @@ export default function App() {
   const scanningNow = useRef(false);
   const tasksNow = useRef<Task[]>([]);
   const nextToast = useRef(0);
+  // The install of Housekeeper whose window starts the new version by itself.
+  const restartingFor = useRef<number | null>(null);
 
   const changeSettings = useCallback((patch: Partial<SettingsValues>) => {
     setSettings((current) => ({ ...current, ...patch }));
@@ -316,16 +319,26 @@ export default function App() {
         setEnvVersion((version) => version + 1);
       setHousekeepingVersion((version) => version + 1);
       if (task.state.state === "finished" && task.state.outcome !== "not-done") void rescan();
-      // Housekeeper installed over itself keeps running as the version it started as.
-      if (task.change === "install" && task.state.state === "finished" && task.state.outcome === "done" && task.title.toLowerCase() === "housekeeper")
-        showToast({ text: "Housekeeper was updated. Close it and open it again to use the new version." });
+      // Housekeeper installed over itself keeps running as the version it started as. The window that installed it
+      // starts the new one by itself; for any other install a toast offers to.
+      if (
+        task.change === "install" &&
+        task.state.state === "finished" &&
+        task.state.outcome === "done" &&
+        task.title.toLowerCase() === "housekeeper" &&
+        task.id !== restartingFor.current
+      )
+        showToast({
+          text: "Housekeeper was updated. Restart it to use the new version.",
+          action: { label: "Restart now", onClick: () => void restartApp(task.id).catch((failure) => showToast({ text: errorMessage(failure) })) },
+        });
       if (task.change !== "update" || task.state.state !== "finished" || task.state.outcome !== "done") return;
       // A done update leaves the stored check; its downloads wait in Activity for their install review.
       void loadUpdateCheck();
       // The download is not the update: the file still has to be installed. One file (Housekeeper's own update) opens
       // its install review at once; several wait in Activity, where "Review install…" is offered for each.
       if (task.installs.length === 1)
-        setDownloadTarget({ task: task.id, index: 0, file: task.installs[0].file });
+        setDownloadTarget({ task: task.id, index: 0, file: task.installs[0].file, own: task.own });
       else if (task.installs.length > 1)
         showToast({
           text: `${task.title}: downloaded — review the installs in Activity`,
@@ -546,6 +559,14 @@ export default function App() {
   const downloadQueued = useCallback(
     (task: Task) => {
       setDownloadTarget(null);
+      queued(task);
+    },
+    [queued],
+  );
+  // The install of Housekeeper itself stays in its window, which starts the new version when it is done.
+  const ownQueued = useCallback(
+    (task: Task) => {
+      restartingFor.current = task.id;
       queued(task);
     },
     [queued],
@@ -874,7 +895,13 @@ export default function App() {
       )}
       {notesOf !== null && <NotesModal update={notesOf} onClose={() => setNotesOf(null)} />}
       {downloadTarget !== null && (
-        <DownloadModal target={downloadTarget} onCancel={() => setDownloadTarget(null)} onQueued={downloadQueued} />
+        <DownloadModal
+          target={downloadTarget}
+          tasks={tasks}
+          onCancel={() => setDownloadTarget(null)}
+          onQueued={downloadTarget.own ? ownQueued : downloadQueued}
+          onRestart={restartApp}
+        />
       )}
       {envTarget !== null && (
         <EnvModal target={envTarget} home={about?.home ?? ""} onCancel={() => setEnvTarget(null)} onQueued={envQueued} />

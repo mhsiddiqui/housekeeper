@@ -29,6 +29,7 @@ function task(id: number, state: TaskState, queued_at = 1_700_000_000 + id): Tas
     installs: [],
     updates: [],
     allowed_removals: [],
+    own: false,
   };
 }
 

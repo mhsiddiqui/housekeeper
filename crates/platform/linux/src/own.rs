@@ -10,7 +10,6 @@ use housekeeper_core::{
 use minisign_verify::{PublicKey, Signature};
 
 use crate::published::{Release, compare_versions, free_path, github_release, release_version};
-use crate::xdg::download_dir;
 
 /// The repository that publishes Housekeeper.
 const REPO: &str = "mhsiddiqui/housekeeper";
@@ -101,8 +100,7 @@ fn plan_signed_update(
         .find(|asset| file_for(source, arch, &asset.name))
         .ok_or_else(|| fail(format!("release {} has no file for {source} on {arch}", release.tag)))?;
     let digest = signed_digest(host, &release, &asset.name, keys).map_err(fail)?;
-    let downloads = download_dir(host).unwrap_or_else(|| host.home().join("Downloads"));
-    let to = free_path(host, &downloads, &asset.name, &[]);
+    let to = free_path(host, &host.update_downloads(), &asset.name, &[]);
     let mut plan = UpdatePlan::new(std::slice::from_ref(update), Vec::new());
     plan.steps.push(Step::download(asset.url.clone(), &to, Some(digest)));
     plan.installs.push(InstallAfter {
@@ -110,8 +108,9 @@ fn plan_signed_update(
         replacing: package.id.clone(),
     });
     plan.cautions.push(
-        "the new Housekeeper is installed as `housekeeper install` installs a file, after its plan is shown; this \
-         window keeps running the version it started as until Housekeeper is opened again"
+        "the new Housekeeper is installed as `housekeeper install` installs a file, after its plan is shown, and the \
+         file is removed once it is installed; a window that is open keeps running the version it started as until \
+         it is closed and opened again (the desktop app does that by itself)"
             .to_string(),
     );
     Ok(plan)
@@ -274,7 +273,7 @@ pfSTDoYcvo5GmnOQcovZ2lDVx9gfwMFAlZ3AMD30I3d4Ezj8AvYfMVqWMCR7zpot9BQTs6gt23/U6tkW
     fn the_plan_downloads_the_file_for_how_it_was_installed_checked_against_the_signed_checksums() {
         let plan = planned(web(true), "rpm", &[TEST_KEY]).unwrap();
 
-        let to = format!("{HOME}/Downloads/housekeeper-0.8.0-1.x86_64.rpm");
+        let to = format!("{HOME}/.cache/housekeeper/downloads/housekeeper-0.8.0-1.x86_64.rpm");
         let digest = FileDigest {
             algorithm: DigestAlgorithm::Sha256,
             hex: "ab".repeat(32),

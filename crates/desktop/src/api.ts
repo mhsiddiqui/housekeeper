@@ -156,6 +156,11 @@ export function hold(review: number): Promise<Task> {
   return invoke<Task>("hold", { review });
 }
 
+/** Starts the app again from what the finished install `task` put in place; this process ends. */
+export function restartApp(task: number): Promise<void> {
+  return invoke<void>("restart_app", { task });
+}
+
 /** Reads the `index`th file the finished update `task` downloaded and plans installing it in place of the old copy. */
 export function inspectDownload(task: number, index: number): Promise<FileReview> {
   return invoke<FileReview>("inspect_download", { task, index });
