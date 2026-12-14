@@ -54,3 +54,16 @@ gh api --method POST repos/mhsiddiqui/housekeeper/rulesets --input - <<'EOF'
 EOF
 ```
 `15368` is the GitHub Actions app, so only a check reported by Actions can satisfy `ci-ok`.
+
+## The repository's public page
+Set in the repository's **Settings** (they are not in the code):
+
+- **About → Description:** `Every app on your Linux machine, however it was installed: list, update, clean up and remove software from apt, dnf, pacman, Flatpak, Snap, AppImage, npm, cargo and more, with a reviewed plan and undo. No telemetry.`
+- **About → Website:** the latest release, `https://github.com/mhsiddiqui/housekeeper/releases/latest`.
+- **About → Topics:** `linux`, `package-manager`, `rust`, `tauri`, `appimage`, `flatpak`, `snap`, `apt`, `dnf`, `pacman`, `uninstaller`, `desktop-app`, `cli`.
+- **Settings → General → Social preview:** upload [images/social-preview.png](../images/social-preview.png) (1280 × 640), which
+  is what link previews on LinkedIn, X and chat apps show.
+- **Discussions** and **Issues** on; the issue templates are in `.github/ISSUE_TEMPLATE`.
+
+The screenshots in the README are in [docs/images/](../images/). They were captured from the built desktop app under
+Xvfb on a throw-away home folder, so retake them when a view changes (see change 0150 for how).
