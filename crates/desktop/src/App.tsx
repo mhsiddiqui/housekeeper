@@ -10,6 +10,7 @@ import {
   checkUpdates,
   cachesFound,
   chooseFile,
+  environment as readEnvironment,
   errorMessage,
   lastScan,
   leftoversFound,
@@ -141,9 +142,16 @@ export default function App() {
     first: () => readStorage(false),
     madeAt: (result) => result.measured_at,
   });
+  const environment = useKept(readEnvironment, view === "home" || view === "environment", envVersion);
   const homeData = useMemo<HomeData>(
-    () => ({ ...home.data, leftovers: slotOf(leftovers), caches: slotOf(caches), orphans: slotOf(orphans) }),
-    [home.data, leftovers, caches, orphans],
+    () => ({
+      ...home.data,
+      leftovers: slotOf(leftovers),
+      caches: slotOf(caches),
+      orphans: slotOf(orphans),
+      environment: slotOf(environment),
+    }),
+    [home.data, leftovers, caches, orphans, environment],
   );
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -713,6 +721,7 @@ export default function App() {
                 onReload={() => {
                   home.reload();
                   leftovers.reload();
+                  environment.reload();
                   caches.reload();
                   orphans.reload();
                 }}
@@ -745,7 +754,7 @@ export default function App() {
                 }}
               />
             ) : view === "environment" ? (
-              <Environment version={envVersion} home={about?.home ?? ""} onReview={setEnvTarget} />
+              <Environment kept={environment} home={about?.home ?? ""} onReview={setEnvTarget} />
             ) : view === "updates" ? (
               <Updates
                 check={updateCheck}

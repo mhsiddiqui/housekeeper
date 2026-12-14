@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode, type SubmitEvent } from "react";
 import {
-  environment as readEnvironment,
   errorMessage,
   history as readHistory,
   startup as readStartup,
@@ -49,19 +48,18 @@ export interface HomeData {
   history: Slot<HistoryEntry[]>;
 }
 
-/** What Home reads on its own: the quick reads. Leftovers, caches and orphans are kept by the app (`useKept`). */
-export type HomeReads = Omit<HomeData, "leftovers" | "caches" | "orphans">;
+/** What Home reads on its own: the quick reads. Leftovers, caches, orphans and the environment are kept by the app (`useKept`). */
+export type HomeReads = Omit<HomeData, "leftovers" | "caches" | "orphans" | "environment">;
 
 const LOADING: HomeReads = {
   storage: { state: "loading" },
   startup: { state: "loading" },
-  environment: { state: "loading" },
   history: { state: "loading" },
 };
 
 /**
  * Reads what Home shows besides the listings the app keeps: the stored results and small files (storage, history,
- * startup, environment), each time Home is shown, since another view may have changed them, and again when `version`
+ * startup), each time Home is shown, since another view may have changed them, and again when `version`
  * changes (a change ended) or on `reload`. Every read only looks at files and stored results; nothing is fetched. All
  * are kept while another view is open.
  */
@@ -90,7 +88,7 @@ export function useHomeData(active: boolean, version: number): { data: HomeReads
     if (!active) return;
     let current = true;
     reading(
-      { storage: () => readStorage(false), history: readHistory, startup: readStartup, environment: readEnvironment },
+      { storage: () => readStorage(false), history: readHistory, startup: readStartup },
       () => current,
     );
     return () => {

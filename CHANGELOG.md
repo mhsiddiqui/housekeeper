@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app: Environment no longer reads the startup files every time you open it. It keeps its last result, shows
+  it at once with "Checked N ago", and reads again after a change to the environment, when you press Read again, or
+  after ten minutes. Home shares the same result.
+
 ## 0.9.2 (2026-12-14)
 
 A faster Check for updates in Help & about, and Storage and Cleanup that no longer reload every time.
