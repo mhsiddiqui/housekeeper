@@ -14,9 +14,7 @@ mod files;
 mod formats;
 mod icons;
 mod kernel;
-mod keyfile;
 mod lock;
-mod mimeapps;
 mod own;
 mod owner;
 pub mod provider;
@@ -27,7 +25,6 @@ mod recipe;
 mod rpmdb;
 pub mod sources;
 mod squashfs;
-mod startup;
 mod tools;
 mod xdg;
 mod xml;
@@ -213,31 +210,6 @@ impl Platform for LinuxPlatform {
     /// The apps in `recently-used.xbel` that opened a document (D74).
     fn recent_apps(&self, host: &Host) -> Vec<housekeeper_core::RecentApp> {
         recent::apps(host)
-    }
-
-    /// The XDG autostart entries and the user's enabled systemd units (D71).
-    fn startup_entries(&self, host: &Host) -> Vec<housekeeper_core::RawStartup> {
-        startup::entries(host)
-    }
-
-    /// A copy in the user's autostart folder that hides a system entry, or the user's own file edited (D72).
-    fn startup_plan(
-        &self,
-        host: &Host,
-        entry: &housekeeper_core::RawStartup,
-        enable: bool,
-    ) -> Result<Vec<housekeeper_core::Step>, String> {
-        startup::plan(host, entry, enable)
-    }
-
-    /// The user's `mimeapps.list` with the type's default set, as `xdg-mime default` does (D72).
-    fn default_plan(&self, host: &Host, mime: &str, app: &str) -> Result<housekeeper_core::DefaultPlan, String> {
-        mimeapps::plan(host, mime, app)
-    }
-
-    /// `mimeapps.list` and `mimeinfo.cache` as the MIME applications specification reads them (D71).
-    fn default_apps(&self, host: &Host) -> Vec<housekeeper_core::RawDefault> {
-        mimeapps::defaults(host)
     }
 
     /// bash's, zsh's and fish's when installed, a login `sh`'s, and the graphical session's: pam_env's

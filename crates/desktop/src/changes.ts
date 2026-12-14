@@ -194,8 +194,7 @@ export const CHANGE_TEXT: Record<Change, string> = {
   leftovers: "Leftovers",
   caches: "Caches",
   orphans: "Orphans",
-  startup: "Startup",
-  defaults: "Default app",
+  retired: "Earlier",
 };
 
 /** A change once made: History's heading for an entry. */
@@ -211,8 +210,7 @@ export const CHANGE_DONE_TEXT: Record<Change, string> = {
   leftovers: "Leftovers removed",
   caches: "Caches cleaned",
   orphans: "Orphans removed",
-  startup: "Startup changed",
-  defaults: "Default app changed",
+  retired: "Changed",
 };
 
 /** A change being made: the toast when it is queued. */
@@ -228,8 +226,7 @@ export const CHANGE_DOING_TEXT: Record<Change, string> = {
   leftovers: "Removing the leftovers of",
   caches: "Cleaning",
   orphans: "Removing the orphans of",
-  startup: "Changing what starts at login:",
-  defaults: "Changing the default app:",
+  retired: "Changing",
 };
 
 export function stepOutcomeText(outcome: StepOutcome): string {
@@ -358,15 +355,14 @@ export function newestTasksFirst(tasks: Task[]): Task[] {
   return [...tasks].sort((a, b) => b.queued_at - a.queued_at || b.id - a.id);
 }
 
-/** The changes whose steps keep copies of the files they change, which an undo puts back (D63, D72). */
-const UNDOABLE: Change[] = ["environment", "startup", "defaults", "undo"];
+/** The changes whose steps keep copies of the files they change, which an undo puts back (D63). */
+const UNDOABLE: Change[] = ["environment", "undo"];
 
 /** Whether a change of the history can be undone, or was undone already. */
 export type UndoState = "undoable" | "undone" | null;
 
 /**
- * For each entry (oldest first, as the history keeps them): a change to the environment, to what starts at login or to
- * a default app, or an undo, whose steps kept copies can be undone, unless a later undo that went through undid it already.
+ * For each entry (oldest first, as the history keeps them): a change to the environment, or an undo, whose steps kept copies can be undone, unless a later undo that went through undid it already.
  */
 export function undoStates(entries: HistoryEntry[]): UndoState[] {
   return entries.map((entry, index) => {

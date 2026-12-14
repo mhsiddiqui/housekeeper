@@ -14,12 +14,12 @@
 - **Install and restart** (desktop): for Housekeeper's own update the install review opens by itself when the download
   is done (as since 0139), its button says "Install and restart", and the window then stays on the install: waiting,
   installing (a note that the system may ask for a password), and "Installed", after which the app starts the new
-  version by itself and ends (`restart_app`, `restart.rs`; D80). If another change is still running it waits, with a
+  version by itself and ends (`restart_app`, `restart.rs`; D81). If another change is still running it waits, with a
   "Restart now" button. A failed install says why in the window. `Task` gains `own` (the update is Housekeeper's).
 - Any other install of Housekeeper that finishes (Install from file) shows a toast with "Restart now" instead of "Close
   it and open it again".
 - Text: the update review and the Updates banner say the file is removed and Housekeeper starts again.
-- **Docs:** D80 (new), D61 and D76 point at it.
+- **Docs:** D81 (new), D61 and D76 point at it.
 
 ## Why
 Reported: the downloaded package stayed in Downloads, and after the install the app asked to be closed and opened by

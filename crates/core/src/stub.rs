@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::caches::SourceCache;
-use crate::defaults::{DefaultHow, DefaultPlan, RawDefault};
 use crate::environment::{Keyring, OwnFiles, Reader, StartupFile, StartupFiles, Syntax, ToolFolder};
 use crate::helper::{HelperReply, HelperRequest, PackageCache, PackageRemoval, RootHelper};
 use crate::hold::{HoldPlan, Holds};
@@ -17,9 +16,8 @@ use crate::leftovers::LeftoverKind;
 use crate::model::{Availability, Launcher, Metainfo, Package, Scope, SourceId, SourceInfo, SourceKind, SystemInfo};
 use crate::orphans::{OrphanFinder, OrphansFound};
 use crate::platform::Platform;
-use crate::remove::{Action, Actor, RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo};
+use crate::remove::{RemovalPlan, Remover, Simulation, Simulator, Step, Tier, UpgradeTo};
 use crate::source::{Dependants, FileList, OwnerLookup, ScanContext, Source, SourceError};
-use crate::startup::{Origin, RawStartup, StartupKind};
 use crate::testing::{FakeRunner, FakeWeb, Fixture, HOME};
 use crate::update::{Checked, OWN_ORIGIN, Update, Updater};
 use crate::update_plan::{InstallAfter, UpdatePlan, UpdateSimulation};
@@ -410,62 +408,6 @@ impl Platform for TestPlatform {
     }
     fn package_cache(&self) -> Option<&dyn PackageCache> {
         Some(&TestPackageTool)
-    }
-    /// One entry for each file in `/etc/xdg/autostart`; a name starting `off-` does not start.
-    fn startup_entries(&self, host: &Host) -> Vec<RawStartup> {
-        host.read_dir("/etc/xdg/autostart")
-            .unwrap_or_default()
-            .into_iter()
-            .map(|file| RawStartup {
-                id: format!("autostart:{}", file.name),
-                kind: StartupKind::Autostart,
-                name: file.name.trim_end_matches(".desktop").to_string(),
-                command: None,
-                from: Origin::System,
-                enabled: !file.name.starts_with("off-"),
-                off_because: file.name.starts_with("off-").then(|| "it is turned off".to_string()),
-                file: file.path,
-            })
-            .collect()
-    }
-    /// Writes the user's file `~/.config/autostart/<name>`, saying `hidden` or `visible`.
-    fn startup_plan(&self, _: &Host, entry: &RawStartup, enable: bool) -> Result<Vec<Step>, String> {
-        let name = entry.id.trim_start_matches("autostart:");
-        Ok(vec![Step {
-            by: Actor::User,
-            action: Action::ReplaceFile {
-                path: Path::new(HOME).join(".config/autostart").join(name),
-                contents: if enable { "visible\n" } else { "hidden\n" }.into(),
-                sha256: None,
-            },
-        }])
-    }
-    /// Writes `<type>=<app>;` to the user's `mimeapps.list`.
-    fn default_plan(&self, _: &Host, mime: &str, app: &str) -> Result<DefaultPlan, String> {
-        Ok(DefaultPlan {
-            steps: vec![Step {
-                by: Actor::User,
-                action: Action::ReplaceFile {
-                    path: Path::new(HOME).join(".config/mimeapps.list"),
-                    contents: format!("{mime}={app};\n"),
-                    sha256: None,
-                },
-            }],
-            cautions: Vec::new(),
-        })
-    }
-    /// `text/html` is opened by `stub.desktop` when `/usr/share/applications/stub.desktop` exists, and then by
-    /// `other.desktop` too.
-    fn default_apps(&self, host: &Host) -> Vec<RawDefault> {
-        host.exists("/usr/share/applications/stub.desktop")
-            .then(|| RawDefault {
-                mime: "text/html".into(),
-                app: Some("stub.desktop".into()),
-                how: Some(DefaultHow::First),
-                others: vec!["other.desktop".into()],
-            })
-            .into_iter()
-            .collect()
     }
     fn environment_files(&self, _: &Host) -> Vec<StartupFiles> {
         self.startup.clone()

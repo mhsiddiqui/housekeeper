@@ -1,4 +1,4 @@
-//! Starting the app again after it installed a new version of itself (decision D80).
+//! Starting the app again after it installed a new version of itself (decision D81).
 //!
 //! The window is single (`instance`): a process started while another shows the window hands over and ends. So the new
 //! process is started first, with the old one's process ID in its environment, waits until that one is gone, and only

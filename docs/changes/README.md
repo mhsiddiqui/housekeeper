@@ -162,4 +162,6 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0142](0142-release-0.9.1.md) | Prepare release 0.9.1 | 0139, 0141 | `chore/release-0.9.1` |
 | [0143](0143-check-own-update-only.md) | Check for Housekeeper's own update without checking everything | none | `feat/check-own-update-only` |
 | [0144](0144-release-0.9.2.md) | Prepare release 0.9.2 | 0140, 0143 | `chore/release-0.9.2` |
+| [0145](0145-remove-startup-and-defaults.md) | Remove Startup & defaults | none | `feat/remove-startup-and-defaults` |
+| [0146](0146-keep-environment-result.md) | Keep the result of Environment between visits | none | `feat/keep-environment-result` |
 | [0147](0147-self-update-install-and-restart.md) | Install and restart when Housekeeper updates itself | none | `feat/self-update-install-and-restart` |

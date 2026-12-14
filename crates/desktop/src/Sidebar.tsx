@@ -11,7 +11,6 @@ export type View =
   | "updates"
   | "storage"
   | "cleanup"
-  | "startup"
   | "environment"
   | "install"
   | "activity"
@@ -111,10 +110,6 @@ export function Sidebar(props: Props) {
           <path d="M9 7V4h6v3" />
           <path d="M6 7l1 13h10l1-13" />
           <path d="M10 11v6M14 11v6" />
-        </NavItem>
-        <NavItem label="Startup & defaults" current={view === "startup"} onClick={() => onView("startup")}>
-          <path d="M12 3v9" />
-          <path d="M7.5 6.5a7 7 0 1 0 9 0" />
         </NavItem>
         <NavItem label="Environment" current={view === "environment"} onClick={() => onView("environment")}>
           <path d="M8 4C6 4 5 5 5 7v2c0 1-1 2-2 2 1 0 2 1 2 2v2c0 2 1 3 3 3" />

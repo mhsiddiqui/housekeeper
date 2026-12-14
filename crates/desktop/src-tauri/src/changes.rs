@@ -9,9 +9,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
 use housekeeper_core::{
-    Action, Cache, Caches, Cancel, Clean, DefaultReview, Details, EnvReview, Event, HoldReview, Housekeeper,
-    IconReview, Inspection, InstallAfter, Leftovers, LockHolder, OWN_ORIGIN, OrphanSet, Orphans, Removed, RemovedItem,
-    StartupReview, UndoReview, UpdateReview,
+    Action, Cache, Caches, Cancel, Clean, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview, Inspection,
+    InstallAfter, Leftovers, LockHolder, OWN_ORIGIN, OrphanSet, Orphans, Removed, RemovedItem, UndoReview,
+    UpdateReview,
 };
 use serde::Serialize;
 
@@ -36,10 +36,6 @@ pub enum Reviewed {
     Caches(Vec<Cache>),
     /// One source's orphaned dependencies and the plan that removes them (D70).
     Orphans(Box<OrphanSet>),
-    /// Turning something that starts at login on or off (D72).
-    Startup(Box<StartupReview>),
-    /// Choosing the app that opens a type (D72).
-    Defaults(Box<DefaultReview>),
     /// What the leftovers view listed; not a change, kept so a change can name an item of it by number.
     LeftoversListed(Removed),
     /// What the caches view listed.
@@ -230,26 +226,6 @@ impl Changes {
                 format!("Orphaned dependencies of {}", set.label),
                 Vec::new(),
             ),
-            Reviewed::Startup(review) => (
-                Change::Startup,
-                review.entry.id.clone(),
-                format!(
-                    "{} {} at login",
-                    if review.enable { "Start" } else { "Do not start" },
-                    review.entry.name
-                ),
-                Vec::new(),
-            ),
-            Reviewed::Defaults(review) => (
-                Change::Defaults,
-                format!("defaults:{}", review.mime),
-                format!(
-                    "Open {} with {}",
-                    review.mime,
-                    review.app_name.as_deref().unwrap_or(&review.app)
-                ),
-                Vec::new(),
-            ),
             Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => {
                 return Err("a listing is not a change".into());
             }
@@ -409,8 +385,6 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
             // Each folder is checked again, from a fresh scan, just before it goes (D37).
             Reviewed::Leftovers(_) | Reviewed::Caches(_) => Ok(()),
             Reviewed::Orphans(set) => housekeeper.orphans_still_as_reviewed(set),
-            Reviewed::Startup(review) => housekeeper.startup_still_as_reviewed(review),
-            Reviewed::Defaults(review) => housekeeper.default_still_as_reviewed(review),
             Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => {
                 Err("a listing is not a change".into())
             }
@@ -471,8 +445,6 @@ pub fn work(housekeeper: &Housekeeper, changes: &Changes, line: Receiver<Work>, 
                 }
             },
             Reviewed::Orphans(set) => housekeeper.remove_orphans(set, &work.cancel, &events),
-            Reviewed::Startup(review) => housekeeper.change_startup(review, &work.cancel, &events),
-            Reviewed::Defaults(review) => housekeeper.change_default(review, &work.cancel, &events),
             Reviewed::LeftoversListed(_) | Reviewed::CachesListed(_) | Reviewed::OrphansListed(_) => continue,
         };
         tell(work.id, &|task| {

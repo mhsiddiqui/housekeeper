@@ -332,8 +332,8 @@ export type Change =
   | "leftovers"
   | "caches"
   | "orphans"
-  | "startup"
-  | "defaults";
+  /** A kind of change this version no longer makes, left in the history as it was written. */
+  | "retired";
 export type ChangeOutcome = "done" | "failed" | "not-done";
 
 export interface HistoryEntry {
@@ -704,7 +704,7 @@ export interface UndoChangeReview {
   refusal: string | null;
 }
 
-// ---------- housekeeping: storage, cleanup, startup and defaults (D67–D72) ----------
+// ---------- housekeeping: storage and cleanup (D67–D70) ----------
 
 /** Where a sign that an app was used came from. */
 export type SignFrom = "folders" | "documents";
@@ -846,78 +846,3 @@ export interface OrphansView {
   root_helper: string | null;
 }
 
-export type StartupKind = "autostart" | "user-unit";
-
-export interface StartupEntry {
-  /** `autostart:foo.desktop`, `unit:pipewire.service`. */
-  id: string;
-  kind: StartupKind;
-  name: string;
-  command: string | null;
-  /** The file that decides it. */
-  file: string;
-  from: "user" | "system";
-  enabled: boolean;
-  off_because: string | null;
-  /** `null` when no source accounts for the file: you or a program made it. */
-  owner: { source: string; key: string | null; name: string } | null;
-}
-
-export interface Startup {
-  schema: number;
-  /** Entries that start first. */
-  entries: StartupEntry[];
-  warnings?: string[];
-}
-
-/** An app that opens a type. */
-export interface DefaultApp {
-  /** The desktop entry ID. */
-  id: string;
-  name: string | null;
-  item: string | null;
-  item_name: string | null;
-}
-
-export type DefaultHow = { how: "chosen"; file: string; user: boolean } | { how: "first" };
-
-export interface DefaultEntry {
-  mime: string;
-  app: DefaultApp | null;
-  how: DefaultHow | null;
-  others: DefaultApp[];
-  /** One of the common types. */
-  common: boolean;
-}
-
-export interface Defaults {
-  schema: number;
-  entries: DefaultEntry[];
-}
-
-/** Turning something that starts at login on or off, for review; carried out by `change_startup` with its number. */
-export interface StartupChangeReview {
-  review: number;
-  entry: Omit<StartupEntry, "owner">;
-  /** `true` turns it on. */
-  enable: boolean;
-  steps: Step[];
-  blockers: string[];
-  cautions: string[];
-  refusal: string | null;
-}
-
-/** Choosing the app that opens a type, for review; carried out by `change_default` with its number. */
-export interface DefaultChangeReview {
-  review: number;
-  mime: string;
-  /** The desktop entry ID chosen. */
-  app: string;
-  app_name: string | null;
-  /** The app that opens the type now. */
-  now: DefaultApp | null;
-  steps: Step[];
-  blockers: string[];
-  cautions: string[];
-  refusal: string | null;
-}

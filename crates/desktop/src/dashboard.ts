@@ -8,8 +8,6 @@ import type {
   HistoryEntry,
   LeftoversView,
   OrphansView,
-  Startup,
-  StartupEntry,
   Storage,
   StorageItem,
   UpdateCheck,
@@ -102,17 +100,6 @@ export function attentionItems(input: {
     });
   }
   return items;
-}
-
-/**
- * What starts at login: how many desktop entries start, and the first few of them by name, yours before the system's.
- * The systemd units are many and are not apps, so Startup hides them at first and so does this.
- */
-export function loginSummary(startup: Startup, count: number): { starting: number; names: string[] } {
-  const starting: StartupEntry[] = startup.entries.filter((entry) => entry.enabled && entry.kind === "autostart");
-  const yours = starting.filter((entry) => entry.from === "user");
-  const system = starting.filter((entry) => entry.from !== "user");
-  return { starting: starting.length, names: [...yours, ...system].slice(0, count).map((entry) => entry.name) };
 }
 
 /** The suggested fixes for the environment. */

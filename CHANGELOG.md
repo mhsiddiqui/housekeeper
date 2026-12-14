@@ -5,7 +5,15 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Removed
+- Startup & defaults is gone: the desktop view, the "Starts at login" card on Home and the `housekeeper startup` and
+  `housekeeper defaults` commands (turning an autostart entry off, choosing the app that opens a type). Earlier changes
+  of those kinds stay in Activity as "Earlier" entries and can no longer be undone.
+
 ### Changed
+- Desktop app: Environment no longer reads the startup files every time you open it. It keeps its last result, shows
+  it at once with "Checked N ago", and reads again after a change to the environment, when you press Read again, or
+  after ten minutes. Home shares the same result.
 - Desktop app: updating Housekeeper now ends with "Install and restart". When the new version is downloaded, a window
   offers to install it, shows how the install goes, and starts the new version by itself when it is done (it waits for
   other changes that are running). It used to ask you to close and open Housekeeper by hand.

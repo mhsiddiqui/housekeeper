@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode, type SubmitEvent } from "react";
 import {
-  environment as readEnvironment,
   errorMessage,
   history as readHistory,
-  startup as readStartup,
   storage as readStorage,
 } from "./api";
 import { CHANGE_DONE_TEXT, OUTCOME_TEXT } from "./changes";
@@ -13,7 +11,6 @@ import {
   biggestApps,
   environmentFixes,
   freeable,
-  loginSummary,
   orphanTotals,
   recentChanges,
   securityUpdates,
@@ -31,7 +28,6 @@ import type {
   LeftoversView,
   OrphansView,
   Package,
-  Startup,
   Storage,
   SourceInfo,
   SystemInfo,
@@ -44,24 +40,20 @@ export interface HomeData {
   leftovers: Slot<LeftoversView>;
   caches: Slot<CachesView>;
   orphans: Slot<OrphansView>;
-  startup: Slot<Startup>;
   environment: Slot<EnvironmentView>;
   history: Slot<HistoryEntry[]>;
 }
 
-/** What Home reads on its own: the quick reads. Leftovers, caches and orphans are kept by the app (`useKept`). */
-export type HomeReads = Omit<HomeData, "leftovers" | "caches" | "orphans">;
+/** What Home reads on its own: the quick reads. Leftovers, caches, orphans and the environment are kept by the app (`useKept`). */
+export type HomeReads = Omit<HomeData, "leftovers" | "caches" | "orphans" | "environment">;
 
 const LOADING: HomeReads = {
   storage: { state: "loading" },
-  startup: { state: "loading" },
-  environment: { state: "loading" },
   history: { state: "loading" },
 };
 
 /**
- * Reads what Home shows besides the listings the app keeps: the stored results and small files (storage, history,
- * startup, environment), each time Home is shown, since another view may have changed them, and again when `version`
+ * Reads what Home shows besides the listings the app keeps: the stored results and small files (storage, history), each time Home is shown, since another view may have changed them, and again when `version`
  * changes (a change ended) or on `reload`. Every read only looks at files and stored results; nothing is fetched. All
  * are kept while another view is open.
  */
@@ -90,7 +82,7 @@ export function useHomeData(active: boolean, version: number): { data: HomeReads
     if (!active) return;
     let current = true;
     reading(
-      { storage: () => readStorage(false), history: readHistory, startup: readStartup, environment: readEnvironment },
+      { storage: () => readStorage(false), history: readHistory },
       () => current,
     );
     return () => {
@@ -265,25 +257,6 @@ export function Dashboard(props: Props) {
               ))}
             </ul>
           )}
-        </Card>
-
-        <Card title="Starts at login" action="Open Startup" onAction={() => onView("startup")}>
-          <Reading slot={data.startup} what="what starts at login">
-            {(startup) => {
-              const summary = loginSummary(startup, 4);
-              return (
-                <>
-                  <p className="home-big">{summary.starting === 0 ? "No app starts when you log in" : `${summary.starting} app${summary.starting === 1 ? " starts" : "s start"} when you log in`}</p>
-                  {summary.names.length > 0 && (
-                    <p className="muted">
-                      {summary.names.join(", ")}
-                      {summary.starting > summary.names.length ? ", …" : ""}
-                    </p>
-                  )}
-                </>
-              );
-            }}
-          </Reading>
         </Card>
 
         <Card title="Recent changes" action="Open Activity" onAction={() => onView("activity")}>
