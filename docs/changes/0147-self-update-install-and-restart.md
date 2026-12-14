@@ -33,6 +33,12 @@ no file behind.
 - Desktop: `cargo test` in `src-tauri` (the AppImage an install put in place is read from the task's record;
   `restart::program` for a package replaced under the running file and for an AppImage; a process waiting to be
   collected is not running), `npx tsc --noEmit`, `npm test`.
+- The restart handover, with the debug desktop binary under Xvfb and a private D-Bus session: a second process started
+  with no variable ended at once (it handed over to the first, as before); one started with
+  `HOUSEKEEPER_RESTARTED_FROM=<first's pid>` stayed running while the first was alive and, once the first was killed,
+  kept running as the new window.
+- `cargo fmt --check`, `rustfmt --check` on the sources and tools, `clippy -D warnings`, `cargo test --workspace
+  --all-features`, `cargo doc` with warnings denied; in `src-tauri` `fmt`, `clippy`, `test` (12 passed).
 - Not run: installing a real new release. There is none newer than the installed version to download, and the install
   needs the root helper, so the whole path (download, review, helper install, restart) was not seen end to end.
 
