@@ -167,3 +167,4 @@ records still link to it. Read it as it was with `git show 5e3ba2e:docs/planning
 | [0147](0147-self-update-install-and-restart.md) | Install and restart when Housekeeper updates itself | none | `feat/self-update-install-and-restart` |
 | [0148](0148-environment-profiles.md) | Profiles of the environment | none | `feat/environment-profiles` |
 | [0149](0149-release-0.10.0.md) | Prepare release 0.10.0 | 0145–0148 | `chore/release-0.10.0` |
+| [0150](0150-readme-for-newcomers.md) | README for newcomers, screenshots and the repository page | none | `docs/readme-launch` |
