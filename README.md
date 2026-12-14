@@ -115,6 +115,7 @@ Install the package (it includes the desktop app, in your menu as **Housekeeper*
 | `alias set <NAME> <CMD>` | Set an alias (abbreviation in fish) |
 | `path` | Show this session's PATH folder-by-folder beside the shell's computed PATH |
 | `path add\|move\|remove <DIR>` | Modify PATH (reviewed, backed up, undoable) |
+| `profile` | Profiles of the environment: sets of variables, aliases and PATH folders used only while the profile is active (`profile new\|rename\|delete\|use`; fill one with `env set`, `alias set`, `path add` and `--profile`) |
 | `which <cmd>` | Aliases, the program that runs, copies behind it, who installed each |
 | `undo [N]` | Undo the latest (or Nth) change to your environment, startup entries or default apps |
 | `history` | All changes Housekeeper made (numbered for `undo`) |

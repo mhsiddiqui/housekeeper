@@ -16,9 +16,9 @@ use housekeeper_core::history::{HistoryEntry, KeptFiles};
 use housekeeper_core::{
     Actor, Availability, Caches, Clean, DefaultReview, Defaults, EnvChange, EnvReview, Environment, FilesFrom,
     HoldReview, Host, Housekeeper, IconChoice, IconReview, Inspection, LastSign, Leftovers, Lookup, MEASURE_BUDGET,
-    NotesLookup, Orphans, OwnCheck, Package, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared, SourceId,
-    SourceInfo, Startup, StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck, UpdateChoice,
-    UpdateReview, UpdaterInfo, Which,
+    NotesLookup, Orphans, OwnCheck, Package, Profiles, RemovalPlan, Removed, STORAGE_BUDGET, Scan, Selection, Shared,
+    SourceId, SourceInfo, Startup, StartupReview, Step, Storage, Suggestions, SystemInfo, UndoReview, UpdateCheck,
+    UpdateChoice, UpdateReview, UpdaterInfo, Which,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
@@ -929,6 +929,13 @@ async fn environment(backend: State<'_, Handle>) -> Result<EnvironmentView, Stri
     .await
 }
 
+/// The profiles and which is active, from Housekeeper's record of its entries (D81). Reads one small file.
+#[tauri::command]
+async fn profiles(backend: State<'_, Handle>) -> Result<Profiles, String> {
+    let backend = Arc::clone(&backend);
+    blocking(move || backend.housekeeper()?.profiles()).await
+}
+
 /// What runs for `command`: its aliases, and every program of that name on the `PATH` with who installed it (D64).
 #[tauri::command]
 async fn which(backend: State<'_, Handle>, command: String) -> Result<Which, String> {
@@ -1240,6 +1247,7 @@ fn main() -> Result<(), tauri::Error> {
             hold,
             inspect_download,
             environment,
+            profiles,
             which,
             plan_environment_change,
             plan_fix,

@@ -54,8 +54,9 @@ pub use defaults::{
 };
 pub use environment::{
     AddedBy, ENVIRONMENT_SCHEMA, EnvChange, EnvReview, Environment, Finding, Keyring, LineChange, LineUse, Location,
-    OwnFiles, PathFolder, Reach, ReadFile, Reader, Session, SessionFolder, SessionVariable, Sets, Setting, ShellPath,
-    StartupFile, StartupFiles, Suggestion, Suggestions, Syntax, ToolFolder, Uncertain, Uncertainty, Which, is_secret,
+    OwnFiles, PathFolder, ProfileEntry, ProfileView, Profiles, Reach, ReadFile, Reader, Session, SessionFolder,
+    SessionVariable, Sets, Setting, ShellPath, StartupFile, StartupFiles, Suggestion, Suggestions, Syntax, ToolFolder,
+    Uncertain, Uncertainty, Which, is_secret,
 };
 pub use group::{AppGroup, Shared};
 pub use helper::{

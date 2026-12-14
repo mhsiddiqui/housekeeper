@@ -21,8 +21,12 @@ use crate::host::{Host, sha256_of};
 use crate::inventory::Housekeeper;
 use crate::remove::{Action, Actor, SecretValue, Step};
 
-/// Version of Housekeeper's record of its entries.
-const RECORD_SCHEMA: u32 = 1;
+mod profiles;
+
+pub use profiles::{ProfileEntry, ProfileView, Profiles};
+
+/// Version of Housekeeper's record of its entries: 2 once it holds profiles, which an older Housekeeper would lose.
+const RECORD_SCHEMA: u32 = 2;
 
 /// The first line of each file Housekeeper writes from its entries.
 const HEADER: &str = "# Written by Housekeeper from what you set with `housekeeper env`, `alias` and `path`. It \
@@ -94,18 +98,29 @@ pub enum EnvChange {
         value: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<Reach>,
+        /// Sets it in this profile instead: only Housekeeper's own entry of the profile, which is written to the files
+        /// while the profile is the active one (D81).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     /// Takes a variable out of every startup file Housekeeper may change.
     UnsetVariable {
         name: String,
+        /// Out of this profile alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     /// Sets an alias (a fish abbreviation in fish), like a variable, for the shells.
     SetAlias {
         name: String,
         value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     UnsetAlias {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     /// Puts a folder at the front of `PATH`, or at its `end`. A plain line that puts only that folder there is changed
     /// in place; otherwise Housekeeper's own entry does it, for `reach`. `moves` also takes the folder out of the
@@ -116,10 +131,16 @@ pub enum EnvChange {
         moves: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reach: Option<Reach>,
+        /// Puts it on `PATH` in this profile only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     /// Takes a folder off `PATH`: out of every startup file Housekeeper may change.
     RemovePath {
         folder: PathBuf,
+        /// Out of this profile alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
     },
     /// Takes a folder out of the lines that put it on `PATH` only where an earlier copy already is, in every shell
     /// that reads them, so no shell's `PATH` loses it (D64).
@@ -140,32 +161,75 @@ pub enum EnvChange {
     MoveToKeyring {
         name: String,
     },
+    /// Makes a profile: a named set of variables, aliases and `PATH` folders that Housekeeper writes to the files
+    /// only while it is the active one (D81). `from` starts it with a copy of another profile's entries, secrets
+    /// left out.
+    CreateProfile {
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
+    /// Deletes a profile with its entries; the files go back to the default when it was the active one.
+    DeleteProfile {
+        name: String,
+    },
+    RenameProfile {
+        from: String,
+        to: String,
+    },
+    /// Makes a profile the active one, or with `None` goes back to the default, which is what the files say without
+    /// any profile.
+    UseProfile {
+        name: Option<String>,
+    },
 }
 
 impl EnvChange {
     /// What it changes, for the history: `variable:JAVA_HOME`, `alias:ll`, `path:/opt/go/bin`.
     pub fn item(&self) -> String {
-        match self {
-            Self::SetVariable { name, .. } | Self::UnsetVariable { name } | Self::MoveToKeyring { name } => {
+        let thing = match self {
+            Self::SetVariable { name, .. } | Self::UnsetVariable { name, .. } | Self::MoveToKeyring { name } => {
                 format!("variable:{name}")
             }
-            Self::SetAlias { name, .. } | Self::UnsetAlias { name } => format!("alias:{name}"),
+            Self::SetAlias { name, .. } | Self::UnsetAlias { name, .. } => format!("alias:{name}"),
             Self::Share { name, alias: true, .. } => format!("alias:{name}"),
             Self::Share { name, .. } => format!("variable:{name}"),
-            Self::AddPath { folder, .. } | Self::RemovePath { folder } | Self::DropRepeats { folder } => {
+            Self::AddPath { folder, .. } | Self::RemovePath { folder, .. } | Self::DropRepeats { folder } => {
                 format!("path:{}", folder.display())
             }
+            Self::CreateProfile { name, .. } | Self::DeleteProfile { name } => return format!("profile:{name}"),
+            Self::RenameProfile { from, .. } => return format!("profile:{from}"),
+            Self::UseProfile { name } => return format!("profile:{}", name.as_deref().unwrap_or("default")),
+        };
+        match self.profile() {
+            Some(profile) => format!("profile:{profile}/{thing}"),
+            None => thing,
+        }
+    }
+
+    /// The profile it changes an entry of, when it does.
+    pub fn profile(&self) -> Option<&str> {
+        match self {
+            Self::SetVariable { profile, .. }
+            | Self::UnsetVariable { profile, .. }
+            | Self::SetAlias { profile, .. }
+            | Self::UnsetAlias { profile, .. }
+            | Self::AddPath { profile, .. }
+            | Self::RemovePath { profile, .. } => profile.as_deref(),
+            _ => None,
         }
     }
 
     /// The change in words: `set JAVA_HOME to /opt/jdk`, `put /opt/go/bin at the end of PATH`.
     pub fn title(&self) -> String {
-        match self {
+        let title = match self {
             Self::SetVariable { name, .. } if is_secret(name) => format!("set {name}"),
             Self::SetVariable { name, value, .. } => format!("set {name} to {value}"),
-            Self::UnsetVariable { name } => format!("unset {name}"),
-            Self::SetAlias { name, value } => format!("set the alias {name} to {value}"),
-            Self::UnsetAlias { name } => format!("unset the alias {name}"),
+            Self::UnsetVariable { name, .. } => format!("unset {name}"),
+            Self::SetAlias { name, value, .. } => format!("set the alias {name} to {value}"),
+            Self::UnsetAlias { name, .. } => format!("unset the alias {name}"),
             Self::AddPath { folder, end, moves, .. } => format!(
                 "{} {} {} of PATH",
                 if *moves { "move" } else { "put" },
@@ -177,7 +241,7 @@ impl EnvChange {
                     (false, false) => "at the front",
                 }
             ),
-            Self::RemovePath { folder } => format!("take {} off PATH", folder.display()),
+            Self::RemovePath { folder, .. } => format!("take {} off PATH", folder.display()),
             Self::DropRepeats { folder } => format!("take the repeats of {} off PATH", folder.display()),
             Self::Share { name, alias, reach } => format!(
                 "give {} {}{name}",
@@ -189,6 +253,18 @@ impl EnvChange {
                 if *alias { "the alias " } else { "" }
             ),
             Self::MoveToKeyring { name } => format!("move {name} into the keyring"),
+            Self::CreateProfile { name, from: None, .. } => format!("make the profile {name}"),
+            Self::CreateProfile {
+                name, from: Some(from), ..
+            } => format!("make the profile {name} from {from}"),
+            Self::DeleteProfile { name } => format!("delete the profile {name}"),
+            Self::RenameProfile { from, to } => format!("rename the profile {from} to {to}"),
+            Self::UseProfile { name: Some(name) } => format!("use the profile {name}"),
+            Self::UseProfile { name: None } => "go back to the default".to_string(),
+        };
+        match self.profile() {
+            Some(profile) => format!("{title} in the profile {profile}"),
+            None => title,
         }
     }
 }
@@ -243,13 +319,18 @@ fn without_secret<S: Serializer>(change: &EnvChange, serializer: S) -> Result<S:
         name: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         reach: Option<Reach>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        profile: Option<&'a str>,
         secret: bool,
     }
     match change {
-        EnvChange::SetVariable { name, reach, .. } if is_secret(name) => SetSecret {
+        EnvChange::SetVariable {
+            name, reach, profile, ..
+        } if is_secret(name) => SetSecret {
             kind: "set-variable",
             name,
             reach: *reach,
+            profile: profile.as_deref(),
             secret: true,
         }
         .serialize(serializer),
@@ -266,9 +347,12 @@ enum Entry {
         value: String,
         reach: Reach,
     },
-    /// A variable whose value the keyring keeps (D65), for the shells.
+    /// A variable whose value the keyring keeps (D65), for the shells. The keyring files it under `key` when that is
+    /// given (a profile's secret, D81), else under `name`.
     Secret {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
     },
     Alias {
         name: String,
@@ -286,11 +370,30 @@ enum Entry {
 struct Record {
     #[serde(default)]
     schema: u32,
+    /// The default entries: written to the files whichever profile is active.
     #[serde(default)]
     entries: Vec<Entry>,
     /// Each file written from them, with its SHA-256 checksum as written.
     #[serde(default)]
     written: BTreeMap<PathBuf, String>,
+    /// The profiles (D81); only the active one's entries are written to the files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profiles: Vec<Profile>,
+    /// The name of the active profile; `None`: the default alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active: Option<String>,
+}
+
+/// A named set of entries, written to the files while it is the active profile (D81).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Profile {
+    /// What the keyring files its secrets under, so renaming the profile loses none: `profile-<id>:<NAME>`.
+    id: u32,
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    note: String,
+    #[serde(default)]
+    entries: Vec<Entry>,
 }
 
 fn record_file(host: &Host) -> PathBuf {
@@ -362,6 +465,8 @@ impl Housekeeper {
             login,
             environment,
             entries: record.entries.clone(),
+            profiles: record.profiles.clone(),
+            active: record.active.clone(),
             edits: Vec::new(),
             store: None,
             review,
@@ -414,6 +519,9 @@ struct Planner<'a> {
     login: Vec<PathBuf>,
     environment: Environment,
     entries: Vec<Entry>,
+    /// The profiles and the name of the active one (D81).
+    profiles: Vec<Profile>,
+    active: Option<String>,
     edits: Vec<Edit>,
     /// The step that keeps a secret's value in the keyring, which comes first.
     store: Option<Step>,
@@ -422,21 +530,29 @@ struct Planner<'a> {
 
 impl<'a> Planner<'a> {
     fn apply(&mut self, change: &EnvChange) {
+        if let Some(profile) = change.profile() {
+            return self.apply_in_profile(profile, change);
+        }
         match change {
-            EnvChange::SetVariable { name, value, reach } => self.set_variable(name, value, *reach),
-            EnvChange::UnsetVariable { name } => self.unset_variable(name),
-            EnvChange::SetAlias { name, value } => self.set_alias(name, value),
-            EnvChange::UnsetAlias { name } => self.unset_alias(name),
+            EnvChange::SetVariable { name, value, reach, .. } => self.set_variable(name, value, *reach),
+            EnvChange::UnsetVariable { name, .. } => self.unset_variable(name),
+            EnvChange::SetAlias { name, value, .. } => self.set_alias(name, value),
+            EnvChange::UnsetAlias { name, .. } => self.unset_alias(name),
             EnvChange::AddPath {
                 folder,
                 end,
                 moves,
                 reach,
+                ..
             } => self.add_path(folder, *end, *moves, *reach),
-            EnvChange::RemovePath { folder } => self.remove_path(folder),
+            EnvChange::RemovePath { folder, .. } => self.remove_path(folder),
             EnvChange::DropRepeats { folder } => self.drop_repeats(folder),
             EnvChange::Share { name, alias, reach } => self.share(name, *alias, *reach),
             EnvChange::MoveToKeyring { name } => self.move_to_keyring(name),
+            EnvChange::CreateProfile { .. }
+            | EnvChange::DeleteProfile { .. }
+            | EnvChange::RenameProfile { .. }
+            | EnvChange::UseProfile { .. } => self.apply_to_profiles(change),
         }
     }
 
@@ -609,9 +725,12 @@ impl<'a> Planner<'a> {
         if !self
             .entries
             .iter()
-            .any(|entry| matches!(entry, Entry::Secret { name: n } if n == name))
+            .any(|entry| matches!(entry, Entry::Secret { name: n, key: None } if n == name))
         {
-            self.entries.push(Entry::Secret { name: name.to_string() });
+            self.entries.push(Entry::Secret {
+                name: name.to_string(),
+                key: None,
+            });
         }
         self.store = Some(user_step(Action::StoreSecret {
             name: name.to_string(),
@@ -633,9 +752,9 @@ impl<'a> Planner<'a> {
         let kept_secret = self
             .entries
             .iter()
-            .any(|entry| matches!(entry, Entry::Secret { name: n } if n == name));
+            .any(|entry| matches!(entry, Entry::Secret { name: n, key: None } if n == name));
         self.entries.retain(|entry| match entry {
-            Entry::Variable { name: n, .. } | Entry::Secret { name: n } => n != name,
+            Entry::Variable { name: n, .. } | Entry::Secret { name: n, .. } => n != name,
             _ => true,
         });
         let mut removed = self.entries.len() != before;
@@ -1215,14 +1334,11 @@ impl<'a> Planner<'a> {
             }));
         }
         let mut written = record.written.clone();
+        let effective = self.effective_entries();
         let rendered = [
-            (
-                Some(&files.shells),
-                render_shells(host, self.keyring, &self.entries),
-                true,
-            ),
-            (files.fish.as_ref(), render_fish(self.keyring, &self.entries), true),
-            (files.menu.as_ref(), render_menu(&self.entries), false),
+            (Some(&files.shells), render_shells(host, self.keyring, &effective), true),
+            (files.fish.as_ref(), render_fish(self.keyring, &effective), true),
+            (files.menu.as_ref(), render_menu(&effective), false),
         ];
         let mut writes_shells = false;
         for (path, new, for_shells) in rendered {
@@ -1266,7 +1382,7 @@ impl<'a> Planner<'a> {
                 sha256,
             }));
         }
-        let has_shell_entries = render_shells(host, self.keyring, &self.entries).lines().count() > 1;
+        let has_shell_entries = render_shells(host, self.keyring, &effective).lines().count() > 1;
         if has_shell_entries {
             let file = format!("\"{}\"", sh_folder(host, &files.shells));
             let command = format!("[ -f {file} ] && . {file}");
@@ -1305,11 +1421,21 @@ impl<'a> Planner<'a> {
             }
         }
         let new_record = Record {
-            schema: RECORD_SCHEMA,
+            schema: if self.profiles.is_empty() && self.active.is_none() {
+                1
+            } else {
+                RECORD_SCHEMA
+            },
             entries: self.entries.clone(),
             written,
+            profiles: self.profiles.clone(),
+            active: self.active.clone(),
         };
-        if new_record.entries != record.entries || new_record.written != record.written {
+        if new_record.entries != record.entries
+            || new_record.written != record.written
+            || new_record.profiles != record.profiles
+            || new_record.active != record.active
+        {
             match serde_json::to_string_pretty(&new_record) {
                 Ok(json) => steps.push(user_step(Action::ReplaceFile {
                     path: record_file(host),
@@ -1592,9 +1718,9 @@ fn render_shells(host: &Host, keyring: Option<&dyn Keyring>, entries: &[Entry]) 
                 out.push_str(&format!("export {name}={}\n", single_quoted(value)));
             }
             // Exported only when the keyring gives a value, so a locked one leaves no empty variable behind.
-            Entry::Secret { name } => {
+            Entry::Secret { name, key } => {
                 if let Some(keyring) = keyring {
-                    let lookup = command_line(&keyring.lookup(name), single_quoted);
+                    let lookup = command_line(&keyring.lookup(key.as_deref().unwrap_or(name)), single_quoted);
                     out.push_str(&format!(
                         "{name}=\"$({lookup} 2>/dev/null)\" && export {name} || unset {name}\n"
                     ));
@@ -1625,9 +1751,9 @@ fn render_fish(keyring: Option<&dyn Keyring>, entries: &[Entry]) -> String {
                 out.push_str(&format!("set -gx {name} {}\n", fish_quoted(value)));
             }
             // `set` passes on the status of the command it ran.
-            Entry::Secret { name } => {
+            Entry::Secret { name, key } => {
                 if let Some(keyring) = keyring {
-                    let lookup = command_line(&keyring.lookup(name), fish_quoted);
+                    let lookup = command_line(&keyring.lookup(key.as_deref().unwrap_or(name)), fish_quoted);
                     out.push_str(&format!("set -gx {name} ({lookup} 2>/dev/null); or set -e {name}\n"));
                 }
             }
@@ -1733,6 +1859,7 @@ mod tests {
             name: name.into(),
             value: value.into(),
             reach: None,
+            profile: None,
         }
     }
 
@@ -1881,7 +2008,10 @@ mod tests {
         }
 
         // A line under a condition stays, so there is nothing Housekeeper may take out.
-        let unset = hk.plan_environment_change(EnvChange::UnsetVariable { name: "PAGER".into() });
+        let unset = hk.plan_environment_change(EnvChange::UnsetVariable {
+            name: "PAGER".into(),
+            profile: None,
+        });
         assert_eq!(unset.blockers, ["only lines Housekeeper does not change set PAGER"]);
         assert!(
             unset.cautions[0].ends_with("it runs only under a condition"),
@@ -1899,7 +2029,10 @@ mod tests {
             "export PATH=\"$HOME/bin:$PATH:/opt/go/bin\"\nPATH=$PATH:/opt/zig\n",
         );
         let hk = housekeeper_reading(&fixture, Vec::new(), readers());
-        let remove = |folder: &str| EnvChange::RemovePath { folder: folder.into() };
+        let remove = |folder: &str| EnvChange::RemovePath {
+            folder: folder.into(),
+            profile: None,
+        };
 
         let review = hk.plan_environment_change(remove("/opt/go/bin"));
         let new: Vec<Option<String>> = review.lines.iter().map(|line| line.new.clone()).collect();
@@ -1912,6 +2045,7 @@ mod tests {
             end: true,
             moves: true,
             reach: None,
+            profile: None,
         });
         assert_eq!(moved.blockers, Vec::<String>::new());
         assert_eq!(carry(&hk, &moved), ChangeOutcome::Done);
@@ -1934,6 +2068,7 @@ mod tests {
             end: false,
             moves: true,
             reach: None,
+            profile: None,
         });
         assert_eq!(
             nowhere.blockers,
@@ -2051,6 +2186,7 @@ mod tests {
 
         let unset = hk.plan_environment_change(EnvChange::UnsetVariable {
             name: "GITHUB_TOKEN".into(),
+            profile: None,
         });
         assert!(
             unset.cautions[0].starts_with("its value stays in the keyring"),
@@ -2061,6 +2197,7 @@ mod tests {
             name: "GITHUB_TOKEN".into(),
             value: "ghp_new".into(),
             reach: Some(Reach::Menu),
+            profile: None,
         });
         assert_eq!(
             menu.blockers,

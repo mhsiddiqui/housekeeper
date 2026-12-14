@@ -335,7 +335,10 @@ impl Finder<'_> {
             found.push((
                 Finding::LibraryPath,
                 lines,
-                EnvChange::UnsetVariable { name: name.into() },
+                EnvChange::UnsetVariable {
+                    name: name.into(),
+                    profile: None,
+                },
             ));
         }
     }
@@ -386,7 +389,7 @@ impl Finder<'_> {
                     folder: folder.clone(),
                 },
                 lines,
-                EnvChange::RemovePath { folder },
+                EnvChange::RemovePath { folder, profile: None },
             ));
         }
     }
@@ -414,6 +417,7 @@ impl Finder<'_> {
                     EnvChange::SetAlias {
                         name: name.clone(),
                         value,
+                        profile: None,
                     },
                 ));
             }
@@ -435,7 +439,10 @@ impl Finder<'_> {
                         runs: runs.to_string(),
                     },
                     lines,
-                    EnvChange::UnsetAlias { name: name.clone() },
+                    EnvChange::UnsetAlias {
+                        name: name.clone(),
+                        profile: None,
+                    },
                 ));
             }
         }

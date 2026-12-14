@@ -617,16 +617,43 @@ export type Reach = "everywhere" | "shells" | "menu";
 
 /** A change to the environment, as the user asks for it (D63). */
 export type EnvChange =
-  /** A review of a secret's leaves `value` out and says `secret` (D65). */
-  | { kind: "set-variable"; name: string; value: string; reach?: Reach; secret?: true }
-  | { kind: "unset-variable"; name: string }
-  | { kind: "set-alias"; name: string; value: string }
-  | { kind: "unset-alias"; name: string }
-  | { kind: "add-path"; folder: string; end: boolean; moves: boolean; reach?: Reach }
-  | { kind: "remove-path"; folder: string }
+  /** A review of a secret's leaves `value` out and says `secret` (D65). `profile`: in that profile alone (D81). */
+  | { kind: "set-variable"; name: string; value: string; reach?: Reach; profile?: string; secret?: true }
+  | { kind: "unset-variable"; name: string; profile?: string }
+  | { kind: "set-alias"; name: string; value: string; profile?: string }
+  | { kind: "unset-alias"; name: string; profile?: string }
+  | { kind: "add-path"; folder: string; end: boolean; moves: boolean; reach?: Reach; profile?: string }
+  | { kind: "remove-path"; folder: string; profile?: string }
   | { kind: "drop-repeats"; folder: string }
   | { kind: "share"; name: string; alias?: boolean; reach: Reach }
-  | { kind: "move-to-keyring"; name: string };
+  | { kind: "move-to-keyring"; name: string }
+  | { kind: "create-profile"; name: string; note?: string; from?: string }
+  | { kind: "delete-profile"; name: string }
+  | { kind: "rename-profile"; from: string; to: string }
+  /** `null` goes back to the default. */
+  | { kind: "use-profile"; name: string | null };
+
+/** One entry of a profile; a secret's value is never sent (D65). */
+export type ProfileEntry =
+  | { kind: "variable"; name: string; value: string | null; secret: boolean; reach: Reach }
+  | { kind: "alias"; name: string; value: string }
+  | { kind: "path"; folder: string; end: boolean; reach: Reach };
+
+export interface ProfileView {
+  name: string;
+  note: string;
+  entries: ProfileEntry[];
+}
+
+/** The profiles (D81): sets of entries Housekeeper writes to the startup files only while the profile is active. */
+export interface Profiles {
+  schema: number;
+  /** `null`: the default alone. */
+  active: string | null;
+  profiles: ProfileView[];
+  /** Housekeeper's own files: a setting read from one of them was written by Housekeeper. */
+  own_files: string[];
+}
 
 /** A line a change writes, replaces or takes out; `line` is none in a file Housekeeper writes whole. */
 export interface LineChange {

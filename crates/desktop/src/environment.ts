@@ -163,7 +163,7 @@ export function fixTab(finding: Finding): EnvTab {
   }
 }
 
-const REACH_TEXT: Record<Reach, string> = {
+export const REACH_TEXT: Record<Reach, string> = {
   everywhere: "every shell and the apps started from the menu",
   shells: "every shell",
   menu: "the apps started from the menu",
@@ -193,9 +193,19 @@ export function changeTitle(change: EnvChange): string {
         return `give ${REACH_TEXT[change.reach]} ${change.alias ? "the alias " : ""}${change.name}`;
       case "move-to-keyring":
         return `move ${change.name} into the keyring`;
+      case "create-profile":
+        return change.from ? `make the profile ${change.name} from ${change.from}` : `make the profile ${change.name}`;
+      case "delete-profile":
+        return `delete the profile ${change.name}`;
+      case "rename-profile":
+        return `rename the profile ${change.from} to ${change.to}`;
+      case "use-profile":
+        return change.name === null ? "go back to the default" : `use the profile ${change.name}`;
     }
   })();
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  const profile = "profile" in change ? change.profile : undefined;
+  const full = profile ? `${text} in the profile ${profile}` : text;
+  return full.charAt(0).toUpperCase() + full.slice(1);
 }
 
 /** Whether a variable's name says it holds a secret (D65): it ends in `_KEY`, or holds TOKEN, SECRET or PASSWORD. */

@@ -20,6 +20,7 @@ import type {
   LeftoversView,
   NotesLookup,
   OrphansView,
+  Profiles,
   RemovalReview,
   Scan,
   SourceReport,
@@ -173,6 +174,11 @@ export function environment(): Promise<EnvironmentView> {
 /** What runs for `command`: its aliases and every program of that name on the PATH, with who installed each. */
 export function which(command: string): Promise<Which> {
   return invoke<Which>("which", { command });
+}
+
+/** The profiles and which is active (D81). Reads one small file. */
+export function profiles(): Promise<Profiles> {
+  return invoke<Profiles>("profiles");
 }
 
 /** Plans a change to the startup files. */

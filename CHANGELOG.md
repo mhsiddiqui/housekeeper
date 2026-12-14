@@ -5,6 +5,15 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+- Profiles of the environment. Make a profile (Work, a client, a project), put variables, aliases and PATH folders in it,
+  and use it when you need them: while it is in use its values replace the default's, and when you stop, the default
+  comes back. Nothing in your files changes until you use the profile; each switch is reviewed like every other
+  change to the environment and can be undone from Activity. Secrets in a profile go into the keyring. In the desktop
+  app, Environment has a Profiles section with a card for the default and each profile and an editor for the one
+  you open; on the command line, `housekeeper profile` and the `--profile` option of `env set`, `env unset`,
+  `alias set`, `alias unset`, `path add` and `path remove`.
+
 ## 0.9.2 (2026-12-14)
 
 A faster Check for updates in Help & about, and Storage and Cleanup that no longer reload every time.

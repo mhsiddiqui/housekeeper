@@ -29,6 +29,7 @@
     "allow-hold",
     "allow-inspect-download",
     "allow-environment",
+    "allow-profiles",
     "allow-which",
     "allow-plan-environment-change",
     "allow-plan-fix",
