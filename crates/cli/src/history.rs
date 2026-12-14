@@ -30,8 +30,7 @@ pub fn render(entries: &[HistoryEntry], out: &mut impl Write) -> io::Result<()> 
                 Change::Leftovers => "leftovers".to_string(),
                 Change::Caches => "caches".to_string(),
                 Change::Orphans => "orphans".to_string(),
-                Change::Startup => "startup".to_string(),
-                Change::Defaults => "defaults".to_string(),
+                Change::Retired => "retired".to_string(),
             },
             match entry.versions.len() {
                 0 => entry.title.clone(),

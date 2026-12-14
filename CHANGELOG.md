@@ -5,6 +5,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Removed
+- Startup & defaults is gone: the desktop view, the "Starts at login" card on Home and the `housekeeper startup` and
+  `housekeeper defaults` commands (turning an autostart entry off, choosing the app that opens a type). Earlier changes
+  of those kinds stay in Activity as "Earlier" entries and can no longer be undone.
+
 ## 0.9.2 (2026-12-14)
 
 A faster Check for updates in Help & about, and Storage and Cleanup that no longer reload every time.

@@ -42,12 +42,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "clean_caches",
         "orphans_found",
         "remove_orphans",
-        "startup",
-        "defaults",
-        "plan_startup",
-        "change_startup",
-        "plan_default",
-        "change_default",
         "smoke_mode",
         "smoke_report",
     ]);

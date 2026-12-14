@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::defaults::{DefaultPlan, RawDefault};
 use crate::environment::{Keyring, OwnFiles, StartupFiles};
 use crate::helper::{PackageCache, PackageHold, PackageInstall, PackageRemoval, PackageUpgrade, RootHelper};
 use crate::host::Host;
@@ -12,9 +11,7 @@ use crate::inspect::Recognised;
 use crate::leftovers::LeftoverKind;
 use crate::model::{Launcher, Metainfo, Package, SystemInfo};
 use crate::queue::PackageLock;
-use crate::remove::Step;
 use crate::source::{ScanContext, Source, SourceError};
-use crate::startup::RawStartup;
 use crate::update::{ReleaseNotes, Update};
 use crate::update_plan::UpdatePlan;
 use crate::usage::RecentApp;
@@ -117,34 +114,9 @@ pub trait Platform: Send + Sync {
         &[]
     }
 
-    /// What starts when the user logs in: desktop entries in the autostart folders and enabled services of the user's
-    /// service manager (D71), each with the file that decides it. Entries and folders that cannot be read are left out.
-    fn startup_entries(&self, _host: &Host) -> Vec<RawStartup> {
-        Vec::new()
-    }
-
     /// The apps that opened a document, from the platform's list of recent documents, with the last time each did (D74);
     /// empty when it keeps none.
     fn recent_apps(&self, _host: &Host) -> Vec<RecentApp> {
-        Vec::new()
-    }
-
-    /// The steps that turn `entry` on or off at login (D72), each run as the user and each that changes a file keeping
-    /// a copy first; `Err` says why it cannot be done (a service of the user's service manager, a condition the entry
-    /// has).
-    fn startup_plan(&self, _host: &Host, _entry: &RawStartup, _enable: bool) -> Result<Vec<Step>, String> {
-        Err("this system cannot change what starts at login".into())
-    }
-
-    /// The steps that make `app` (a desktop entry ID) the app that opens `mime` (D72); `Err` says why it cannot be
-    /// done.
-    fn default_plan(&self, _host: &Host, _mime: &str, _app: &str) -> Result<DefaultPlan, String> {
-        Err("this system cannot change which app opens a type".into())
-    }
-
-    /// Which app opens each kind of file and link (D71): the types the user chose an app for and the types a menu lists
-    /// apps for, each with the app that opens it now and the others that could.
-    fn default_apps(&self, _host: &Host) -> Vec<RawDefault> {
         Vec::new()
     }
 
