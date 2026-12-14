@@ -5,6 +5,7 @@
 mod changes;
 mod instance;
 mod opened;
+mod restart;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1049,6 +1050,19 @@ async fn inspect_download(backend: State<'_, Handle>, task: u64, index: usize) -
     .await
 }
 
+/// Starts the app again from what the finished install `task` put in place, and ends this process (D80). The page
+/// asks once Housekeeper installed a new version of itself; which file starts is decided here, from the task's record.
+#[tauri::command]
+fn restart_app(app: AppHandle, backend: State<'_, Handle>, task: u64) -> Result<(), String> {
+    let installed_as = backend.changes.installed_appimage(task)?;
+    let exe = std::env::current_exe().map_err(|e| format!("could not tell which file is running: {e}"))?;
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let program = restart::program(&exe, appimage.as_deref(), installed_as.as_deref());
+    restart::relaunch(&program).map_err(|e| format!("could not start {}: {e}", program.display()))?;
+    app.exit(0);
+    Ok(())
+}
+
 /// The environment variable that makes the app check itself (see [`smoke_report`]).
 const SMOKE_VAR: &str = "HOUSEKEEPER_SMOKE";
 
@@ -1191,11 +1205,17 @@ fn main() -> Result<(), tauri::Error> {
     if let Ok(cwd) = std::env::current_dir() {
         backend.open(&opened::files_from(std::env::args().skip(1), &cwd));
     }
+    // Started by an app that is restarting: the window is that one's until it has ended.
+    restart::wait_for_previous();
     // Another window may be open already: it then takes this process's files, and this one ends before showing anything.
     let _instance = match instance::claim(&backend) {
         instance::Claim::HandedOver(status) => std::process::exit(status),
         instance::Claim::First(app) => app,
     };
+    // Files of updates downloaded by an earlier run and never installed.
+    if let Ok(housekeeper) = backend.housekeeper() {
+        housekeeper.clear_downloads();
+    }
     tauri::Builder::default()
         .manage(Arc::clone(&backend))
         .setup(move |app| {
@@ -1239,6 +1259,7 @@ fn main() -> Result<(), tauri::Error> {
             plan_hold,
             hold,
             inspect_download,
+            restart_app,
             environment,
             which,
             plan_environment_change,

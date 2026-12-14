@@ -380,8 +380,8 @@ impl Platform for TestPlatform {
             update
         }))
     }
-    fn plan_own_update(&self, _: &Host, package: &Package, update: &Update) -> Result<UpdatePlan, SourceError> {
-        let file = PathBuf::from(HOME).join("Downloads/housekeeper-9.9.pkg");
+    fn plan_own_update(&self, host: &Host, package: &Package, update: &Update) -> Result<UpdatePlan, SourceError> {
+        let file = host.update_downloads().join("housekeeper-9.9.pkg");
         let mut plan = UpdatePlan::new(
             std::slice::from_ref(update),
             vec![Step::download("https://example.org/housekeeper-9.9.pkg", &file, None)],

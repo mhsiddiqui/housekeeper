@@ -22,7 +22,6 @@ use crate::provider::{Context, FileFormat, LinuxSource, register};
 use crate::published::{
     Lookups, compare_versions, free_path, github_digest, github_release, published_checksum, release_version,
 };
-use crate::xdg::download_dir;
 use crate::{elf, squashfs, zsync};
 
 pub const ID: SourceId = SourceId::new("appimage");
@@ -194,12 +193,12 @@ impl Updater for AppImageSource {
         lookups.finish()
     }
 
-    /// Each new build is downloaded into the download folder, checked against the checksum its publisher gives, and
+    /// Each new build is downloaded into Housekeeper's folder for downloads, checked against the checksum its publisher gives, and
     /// then installed as `housekeeper install` installs a file, in place of the copy it updates (D61). That install has
     /// its own plan, shown when the download is there.
     fn plan(&self, host: &Host, installed: &[Package], updates: &[Update]) -> Result<UpdatePlan, SourceError> {
         let chosen = update_sources(host)?;
-        let downloads = download_dir(host).unwrap_or_else(|| host.home().join("Downloads"));
+        let downloads = host.update_downloads();
         let mut plan = UpdatePlan::new(updates, Vec::new());
         let mut taken: Vec<PathBuf> = Vec::new();
         for update in updates {
@@ -1531,7 +1530,10 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 .file(&format!("{HOME}/Applications/Obsidian-1.6.7.AppImage"), appimage(""))
                 .file(&format!("{HOME}/Downloads/Tool-2.0.AppImage"), appimage(""))
                 // Not an AppImage: a download that broke off, in the way of the new build's name.
-                .file(&format!("{HOME}/Downloads/Obsidian 1.7.4.AppImage"), "partial")
+                .file(
+                    &format!("{HOME}/.cache/housekeeper/downloads/Obsidian 1.7.4.AppImage"),
+                    "partial",
+                )
                 .file(
                     &format!("{HOME}/.local/state/housekeeper/update-sources.json"),
                     "{\"schema\": 1, \"sources\": {\"appimage:Obsidian\": \
@@ -1594,12 +1596,12 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 [
                     Step::download(
                         ZSYNC.trim_end_matches(".zsync"),
-                        format!("{HOME}/Downloads/AppImageUpdate-x86_64.AppImage"),
+                        format!("{HOME}/.cache/housekeeper/downloads/AppImageUpdate-x86_64.AppImage"),
                         digest(DigestAlgorithm::Sha256, BUILD_SHA256, "the GitHub release")
                     ),
                     Step::download(
                         OBSIDIAN,
-                        format!("{HOME}/Downloads/Obsidian 1.7.4 (2).AppImage"),
+                        format!("{HOME}/.cache/housekeeper/downloads/Obsidian 1.7.4 (2).AppImage"),
                         digest(
                             DigestAlgorithm::Sha256,
                             &"ab".repeat(32),
@@ -1617,11 +1619,15 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 installs,
                 [
                     (
-                        PathBuf::from(format!("{HOME}/Downloads/AppImageUpdate-x86_64.AppImage")),
+                        PathBuf::from(format!(
+                            "{HOME}/.cache/housekeeper/downloads/AppImageUpdate-x86_64.AppImage"
+                        )),
                         installed[0].id.as_str()
                     ),
                     (
-                        PathBuf::from(format!("{HOME}/Downloads/Obsidian 1.7.4 (2).AppImage")),
+                        PathBuf::from(format!(
+                            "{HOME}/.cache/housekeeper/downloads/Obsidian 1.7.4 (2).AppImage"
+                        )),
                         installed[1].id.as_str()
                     ),
                 ]
@@ -1644,7 +1650,7 @@ lrwxrwxrwx root/root    48 2026-11-12 15:41 squashfs-root/krita.png -> usr/share
                 plan.steps,
                 [Step::download(
                     "https://example.org/AppImageUpdate-x86_64.AppImage",
-                    format!("{HOME}/Downloads/AppImageUpdate-x86_64.AppImage"),
+                    format!("{HOME}/.cache/housekeeper/downloads/AppImageUpdate-x86_64.AppImage"),
                     Some(FileDigest {
                         algorithm: DigestAlgorithm::Sha1,
                         hex: "4e1243bd22c66e76c2ba9eddc1f91394e57f9f83".into(),

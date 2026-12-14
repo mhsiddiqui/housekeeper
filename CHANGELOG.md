@@ -5,6 +5,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+- Desktop app: updating Housekeeper now ends with "Install and restart". When the new version is downloaded, a window
+  offers to install it, shows how the install goes, and starts the new version by itself when it is done (it waits for
+  other changes that are running). It used to ask you to close and open Housekeeper by hand.
+- Files an update downloads (Housekeeper's own and an AppImage's) now go to a folder of Housekeeper's own in the cache
+  instead of `~/Downloads`, and are removed once installed.
+
 ## 0.9.2 (2026-12-14)
 
 A faster Check for updates in Help & about, and Storage and Cleanup that no longer reload every time.

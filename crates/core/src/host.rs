@@ -120,6 +120,13 @@ impl Host {
         self.dir_from_var("XDG_CACHE_HOME", ".cache")
     }
 
+    /// Where the files an update downloads wait for their install: `$XDG_CACHE_HOME/housekeeper/downloads`. Only
+    /// Housekeeper puts files here, each is removed once it is installed, and the desktop app empties the folder when
+    /// it starts (`Housekeeper::clear_downloads`).
+    pub fn update_downloads(&self) -> PathBuf {
+        self.cache_home().join("housekeeper/downloads")
+    }
+
     /// Real path of a logical path. Only for code that must hand a path to the OS (sockets, mmap).
     pub fn real_path(&self, logical: impl AsRef<Path>) -> PathBuf {
         let relative: PathBuf = logical

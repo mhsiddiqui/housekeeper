@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { chooseFile, errorMessage, inspectDownload, inspectFile, install, onDragDrop } from "./api";
-import { fitText, sentence } from "./changes";
+import { fitText, isActive, sentence, stepOutcomeText, taskStateText } from "./changes";
 import { Busy, CodeSpans, ListCallout, Modal, RootHelperWarning, SourceBadge, Tile } from "./parts";
 import { PackageList, Simulated, StepList } from "./Plan";
 import type { FileReview, Task } from "./types";
@@ -173,16 +173,60 @@ export interface DownloadTarget {
   task: number;
   index: number;
   file: string;
+  /** The file is Housekeeper itself: it is installed and started again from this window. */
+  own: boolean;
 }
 
-/** The install review of a new build an update downloaded, which replaces the copy it updates. */
-export function DownloadModal(props: { target: DownloadTarget; onCancel: () => void; onQueued: (task: Task) => void }) {
-  const { target, onCancel, onQueued } = props;
+/** How long "Installed" shows before the app starts again by itself. */
+const RESTART_DELAY_MS = 1500;
+
+/** What the install of the new Housekeeper says, in the order it goes: waiting, running, then installed or not. */
+function ownInstall(task: Task): { busy: string; detail: string } | null {
+  switch (task.state.state) {
+    case "queued":
+    case "checking":
+      return { busy: "Getting ready to install…", detail: "Housekeeper checks the plan once more first." };
+    case "waiting":
+      return { busy: taskStateText(task.state), detail: "It starts as soon as that is done." };
+    case "running":
+      return { busy: "Installing the new version…", detail: "Your system may ask for your administrator password." };
+    default:
+      return null;
+  }
+}
+
+/** Why the install of the new Housekeeper did not happen, from its record. */
+function ownFailure(task: Task): string {
+  const failed = task.entry?.steps.find((record) => record.outcome.state === "failed");
+  return failed ? stepOutcomeText(failed.outcome) : taskStateText(task.state);
+}
+
+/**
+ * The install review of a new build an update downloaded, which replaces the copy it updates. For Housekeeper itself
+ * the window stays on the install, says how it goes, and starts the new version when it is installed.
+ */
+export function DownloadModal(props: {
+  target: DownloadTarget;
+  /** Every task, to follow the install of Housekeeper itself. */
+  tasks: Task[];
+  onCancel: () => void;
+  onQueued: (task: Task) => void;
+  /** Starts the app again from the finished install `task`. */
+  onRestart: (task: number) => Promise<void>;
+}) {
+  const { target, tasks, onCancel, onQueued, onRestart } = props;
   const [phase, setPhase] = useState<Phase>({ kind: "reading", path: target.file });
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [installId, setInstallId] = useState<number | null>(null);
+  const [restartError, setRestartError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+
+  const task = installId === null ? undefined : tasks.find((other) => other.id === installId);
+  const installed = task?.state.state === "finished" && task.state.outcome === "done";
+  // Starting again ends every change still running, so it waits for them.
+  const othersActive = tasks.some((other) => other.id !== installId && isActive(other));
 
   useEffect(() => {
     let current = true;
@@ -199,26 +243,45 @@ export function DownloadModal(props: { target: DownloadTarget; onCancel: () => v
     };
   }, [target]);
 
+  const restart = useCallback(async (id: number) => {
+    setRestartError(null);
+    try {
+      await onRestart(id);
+    } catch (failure) {
+      setRestartError(errorMessage(failure));
+    }
+  }, [onRestart]);
+
+  useEffect(() => {
+    if (!installed || othersActive || task === undefined) return;
+    const timer = window.setTimeout(() => void restart(task.id), RESTART_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [installed, othersActive, task, restart]);
+
   const submit = async (review: FileReview) => {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      onQueued(await install(review.review));
+      const queued = await install(review.review);
+      if (target.own) setInstallId(queued.id);
+      onQueued(queued);
     } catch (failure) {
       setSubmitError(errorMessage(failure));
       setSubmitting(false);
     }
   };
 
+  const going = task !== undefined && isActive(task);
+  const waiting = task === undefined ? null : ownInstall(task);
   return (
-    <Modal labelledBy="download-title" onClose={onCancel} busy={submitting} wide>
+    <Modal labelledBy="download-title" onClose={onCancel} busy={submitting || going} wide>
       <div className="modal-body">
         <h2 id="download-title" className="sr-only">
-          Install the new build
+          {target.own ? "Install the new Housekeeper" : "Install the new build"}
         </h2>
         {phase.kind === "reading" && !error && (
           <Busy
-            title="Reading the new build…"
+            title={target.own ? "Getting the new Housekeeper ready…" : "Reading the new build…"}
             detail={
               <>
                 <span className="mono">{target.file}</span>
@@ -239,7 +302,7 @@ export function DownloadModal(props: { target: DownloadTarget; onCancel: () => v
             </div>
           </>
         )}
-        {phase.kind === "review" && (
+        {phase.kind === "review" && task === undefined && (
           <ReviewCard
             review={phase.review}
             headingRef={headingRef}
@@ -248,7 +311,61 @@ export function DownloadModal(props: { target: DownloadTarget; onCancel: () => v
             onInstall={() => void submit(phase.review)}
             onBack={onCancel}
             backLabel="Not now"
+            installLabel={target.own ? "Install and restart" : undefined}
+            note={
+              target.own
+                ? "Housekeeper installs the new version, then closes and opens again by itself. Changes still running are waited for."
+                : undefined
+            }
           />
+        )}
+        {phase.kind === "review" && task !== undefined && (
+          <div className="card" aria-live="polite">
+            <div className="plan-head">
+              <Tile name={phase.review.title} />
+              <div>
+                <h2>
+                  {phase.review.title}
+                  {phase.review.inspection.package?.version && (
+                    <span className="ver"> {phase.review.inspection.package.version}</span>
+                  )}
+                </h2>
+              </div>
+            </div>
+            {waiting && <Busy title={waiting.busy} detail={waiting.detail} />}
+            {installed && (
+              <div className="callout info" role="status">
+                <b>Installed.</b>{" "}
+                {othersActive
+                  ? "Housekeeper starts again when the changes still running are done."
+                  : "Housekeeper is starting again…"}
+              </div>
+            )}
+            {!going && !installed && (
+              <div className="callout err" role="alert">
+                <b>Housekeeper was not installed.</b> {ownFailure(task)}
+              </div>
+            )}
+            {restartError && (
+              <div className="callout err" role="alert">
+                <b>The new version is installed, but this window could not start it.</b> {restartError} Close
+                Housekeeper and open it again.
+              </div>
+            )}
+            <div className="actions">
+              {installed ? (
+                <button type="button" className="btn primary" onClick={() => void restart(task.id)} disabled={othersActive}>
+                  Restart now
+                </button>
+              ) : (
+                !going && (
+                  <button type="button" className="btn" onClick={onCancel}>
+                    Close
+                  </button>
+                )
+              )}
+            </div>
+          </div>
         )}
       </div>
     </Modal>
@@ -264,9 +381,13 @@ interface CardProps {
   onBack: () => void;
   /** What the button that leaves the review says. */
   backLabel?: string;
+  /** What the button that installs says. */
+  installLabel?: string;
+  /** What to know before installing, beside the plan's own cautions. */
+  note?: string;
 }
 
-function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, backLabel }: CardProps) {
+function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, backLabel, installLabel, note }: CardProps) {
   const { inspection } = review;
   const pkg = inspection.package;
   const plan = inspection.install;
@@ -355,6 +476,7 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, 
           {plan.restart && <div className="callout info">Takes effect after a restart.</div>}
         </>
       )}
+      {note && <div className="callout info">{note}</div>}
       <ListCallout tone="warn" title="Worth knowing" items={inspection.warnings} />
       <RootHelperWarning reason={review.root_helper} />
       {error && (
@@ -373,7 +495,7 @@ function ReviewCard({ review, headingRef, submitting, error, onInstall, onBack, 
           disabled={review.refusal !== null || submitting}
           title={review.refusal ?? (same ? "This version is installed already" : undefined)}
         >
-          {submitting ? "Queuing…" : same ? "Install again" : "Install"}
+          {submitting ? "Queuing…" : same ? "Install again" : (installLabel ?? "Install")}
         </button>
       </div>
     </div>

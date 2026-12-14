@@ -28,6 +28,7 @@
     "allow-plan-hold",
     "allow-hold",
     "allow-inspect-download",
+    "allow-restart-app",
     "allow-environment",
     "allow-which",
     "allow-plan-environment-change",

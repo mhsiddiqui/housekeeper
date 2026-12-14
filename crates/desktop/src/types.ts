@@ -393,6 +393,8 @@ export interface Task {
   /** The updates an update task carries out (`source:id`) and the removals it allowed, to plan them again. */
   updates: string[];
   allowed_removals: string[];
+  /** An update that updates Housekeeper itself: its file is installed and the app started again from this window. */
+  own: boolean;
 }
 
 // Updates and holds (chunk 7.10).

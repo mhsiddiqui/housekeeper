@@ -3,14 +3,15 @@
 //! were asked for, on one worker thread; each is checked against the live system again just before it starts (D37).
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use housekeeper_core::history::{Change, ChangeOutcome, HistoryEntry, unix_now};
 use housekeeper_core::{
-    Cache, Caches, Cancel, Clean, DefaultReview, Details, EnvReview, Event, HoldReview, Housekeeper, IconReview,
-    Inspection, InstallAfter, Leftovers, LockHolder, OrphanSet, Orphans, Removed, RemovedItem, StartupReview,
-    UndoReview, UpdateReview,
+    Action, Cache, Caches, Cancel, Clean, DefaultReview, Details, EnvReview, Event, HoldReview, Housekeeper,
+    IconReview, Inspection, InstallAfter, Leftovers, LockHolder, OWN_ORIGIN, OrphanSet, Orphans, Removed, RemovedItem,
+    StartupReview, UndoReview, UpdateReview,
 };
 use serde::Serialize;
 
@@ -124,6 +125,8 @@ pub struct Task {
     /// The updates an update task carries out (`source:id`) and the removals it allowed, to plan them again.
     pub updates: Vec<String>,
     pub allowed_removals: Vec<String>,
+    /// An update task that updates Housekeeper itself: the page installs its file and starts the new version.
+    pub own: bool,
 }
 
 /// A task's work, for the worker.
@@ -251,6 +254,8 @@ impl Changes {
                 return Err("a listing is not a change".into());
             }
         };
+        let own = matches!(&reviewed, Reviewed::Update(review)
+            if review.plans.iter().flat_map(|planned| &planned.plan.updates).any(|update| update.origin.as_deref() == Some(OWN_ORIGIN)));
         let (updates, allowed_removals) = match &reviewed {
             Reviewed::Update(review) => (
                 review
@@ -282,6 +287,7 @@ impl Changes {
                 installs,
                 updates,
                 allowed_removals,
+                own,
             };
             tasks.push((task.clone(), cancel.clone()));
             task
@@ -348,6 +354,34 @@ impl Changes {
             .get(index)
             .ok_or_else(|| format!("{} downloaded no file {index}", task.title))?;
         Ok((task.item.clone(), after.clone()))
+    }
+}
+
+impl Changes {
+    /// Where a finished install of task `id` put an AppImage: the target of its step that moved a file whose name ends
+    /// in `.AppImage`. `None` for any other install. Err when `id` is no install that was done.
+    pub fn installed_appimage(&self, id: u64) -> Result<Option<PathBuf>, String> {
+        let tasks = self.tasks();
+        let (task, _) = tasks
+            .iter()
+            .find(|(task, _)| task.id == id)
+            .ok_or_else(|| format!("there is no change numbered {id}"))?;
+        let done = TaskState::Finished {
+            outcome: ChangeOutcome::Done,
+        };
+        if task.change != Change::Install || task.state != done {
+            return Err(format!("{} is not an install that was done", task.title));
+        }
+        Ok(task
+            .entry
+            .iter()
+            .flat_map(|entry| &entry.steps)
+            .find_map(|record| match &record.step.action {
+                Action::Move { to, .. } if to.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("appimage")) => {
+                    Some(to.clone())
+                }
+                _ => None,
+            }))
     }
 }
 
@@ -550,5 +584,53 @@ mod tests {
         assert_eq!(source, "appimage");
         assert_eq!(after.file, PathBuf::from("/home/user/Downloads/App-2.AppImage"));
         assert!(changes.downloaded(task.id, 1).is_err());
+    }
+
+    #[test]
+    fn the_appimage_an_install_put_in_place_is_read_from_its_record() {
+        use housekeeper_core::history::{StepOutcome, StepRecord};
+        use housekeeper_core::{Actor, Step};
+        let (changes, _line) = Changes::new();
+        let task = changes.queue(file("app.deb"), Leftovers::default()).unwrap();
+        let record = |step| StepRecord {
+            step,
+            outcome: StepOutcome::Done,
+            would_remove: Vec::new(),
+            backup: None,
+        };
+        changes.update(task.id, |task| {
+            task.entry = Some(HistoryEntry {
+                at: 1,
+                change: Change::Install,
+                item: "appimage:app".into(),
+                title: "App".into(),
+                file: None,
+                versions: Vec::new(),
+                undoes: None,
+                steps: vec![
+                    record(Step::move_file(
+                        Actor::User,
+                        "/cache/App-2.AppImage",
+                        "/home/u/Applications/App-2.AppImage",
+                    )),
+                    record(Step::write_file(
+                        Actor::User,
+                        "/home/u/.local/share/applications/app.desktop",
+                        "",
+                    )),
+                ],
+                outcome: ChangeOutcome::Done,
+            });
+        });
+        assert!(changes.installed_appimage(task.id).is_err(), "not before it was done");
+        changes.update(task.id, |task| {
+            task.state = TaskState::Finished {
+                outcome: ChangeOutcome::Done,
+            }
+        });
+        assert_eq!(
+            changes.installed_appimage(task.id).unwrap(),
+            Some(PathBuf::from("/home/u/Applications/App-2.AppImage"))
+        );
     }
 }

@@ -123,7 +123,7 @@ export function Activity(props: Props) {
                       <button
                         type="button"
                         className="btn small primary"
-                        onClick={() => onInstallDownload({ task: task.id, index, file: after.file })}
+                        onClick={() => onInstallDownload({ task: task.id, index, file: after.file, own: task.own })}
                       >
                         Review install…
                       </button>
