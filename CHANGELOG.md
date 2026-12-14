@@ -10,6 +10,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   `housekeeper defaults` commands (turning an autostart entry off, choosing the app that opens a type). Earlier changes
   of those kinds stay in Activity as "Earlier" entries and can no longer be undone.
 
+### Changed
+- Desktop app: Environment no longer reads the startup files every time you open it. It keeps its last result, shows
+  it at once with "Checked N ago", and reads again after a change to the environment, when you press Read again, or
+  after ten minutes. Home shares the same result.
+
 ## 0.9.2 (2026-12-14)
 
 A faster Check for updates in Help & about, and Storage and Cleanup that no longer reload every time.

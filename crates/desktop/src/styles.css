@@ -126,6 +126,7 @@ h1 { font-size: 26px; margin: 0 0 4px; font-weight: 750; letter-spacing: -.3px; 
 .chip.active { border-color: var(--focus); color: var(--fg); background: var(--chip-active-bg); }
 .toolbar .results { color: var(--muted); font-size: 13px; }
 .toolbar .grow { flex: 1; }
+.toolbar .env-age { font-size: 12.5px; }
 .toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; cursor: pointer; user-select: none; }
 
 /* Checkboxes: a rounded box with the theme's check mark. */
