@@ -14,6 +14,8 @@
   distribution repository yet, WebKitGTK and polkit requirements, JSON output may change, and what a profile reaches.
   The rest (install table, quick start, safety, command reference, supported distributions) is as before.
 - **`docs/images/`:** six screenshots and `social-preview.png` (1280 × 640).
+- **`.github/ISSUE_TEMPLATE/`:** a bug report (asks for `/etc/os-release` and `housekeeper sources`), a feature request,
+  and a link to the security policy.
 - **`docs/development/repository-settings.md`:** the About description, topics and social preview to set on GitHub.
 
 ## Why
