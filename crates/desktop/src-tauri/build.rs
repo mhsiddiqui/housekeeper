@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "inspect_download",
         "restart_app",
         "environment",
+        "profiles",
         "which",
         "plan_environment_change",
         "plan_fix",

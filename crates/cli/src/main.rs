@@ -8,6 +8,7 @@ mod history;
 mod inspect;
 mod orphans;
 mod path;
+mod profile;
 mod removed;
 mod show;
 mod storage;
@@ -348,6 +349,24 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Profiles: named sets of variables, aliases and `PATH` folders that Housekeeper writes to your startup files only
+    /// while the profile is the active one. Without an active profile the files say the default alone, as they did
+    /// before. Fill a profile with `env set`, `alias set` and `path add` and their `--profile` option. Lists the
+    /// profiles and which is active, or with a name what that profile sets (a secret's value is never shown). Reads,
+    /// and changes nothing; `profile new`, `rename`, `delete` and `use` change. A change reaches shells started from
+    /// then on, and the apps started from the menu after the next login. Exits 0, or with a name, 2 when no profile
+    /// has it.
+    #[command(args_conflicts_with_subcommands = true)]
+    Profile {
+        #[command(subcommand)]
+        change: Option<ProfileCommand>,
+        /// Only this profile.
+        #[arg(value_name = "NAME")]
+        name: Option<String>,
+        /// Print JSON instead of tables (schema version in the `schema` field).
+        #[arg(long)]
+        json: bool,
+    },
     /// Set or unset an alias of your shells (an abbreviation in fish), as `env set` and `env unset` do a variable.
     Alias {
         #[command(subcommand)]
@@ -420,6 +439,10 @@ enum EnvCommand {
         /// default when no line of yours sets it), `shells` or `menu`.
         #[arg(long = "for", value_enum, value_name = "WHO")]
         reach: Option<ReachArg>,
+        /// Do it in this profile instead (`housekeeper profile`): the profile's own entry, written to the files only
+        /// while the profile is the active one.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -428,6 +451,10 @@ enum EnvCommand {
     Unset {
         #[arg(value_name = "NAME")]
         name: String,
+        /// Do it in this profile instead (`housekeeper profile`): the profile's own entry, written to the files only
+        /// while the profile is the active one.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -447,6 +474,55 @@ enum EnvCommand {
     },
 }
 
+/// `housekeeper profile new`, `rename`, `delete` and `use`.
+#[derive(Subcommand)]
+enum ProfileCommand {
+    /// Make a profile, empty or a copy of another one's variables, aliases and folders (its secrets are not copied: set
+    /// them again). Shows the plan, asks, checks again, then changes Housekeeper's record as you after copying it, so
+    /// `housekeeper undo` can put it back. Exits 0 when done (with `--dry-run`: after showing the plan), 3 when nothing
+    /// was changed (blocked, declined, changed since it was planned), 4 when a step failed.
+    New {
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// One line about what it is for.
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Start with a copy of this profile's entries.
+        #[arg(long, value_name = "PROFILE")]
+        from: Option<String>,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Delete a profile with its entries. When it is the active one the files go back to the default. A secret's
+    /// value stays in the keyring. Exit codes as for `profile new`.
+    Delete {
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Rename a profile; it stays active when it was. Exit codes as for `profile new`.
+    Rename {
+        #[arg(value_name = "NAME")]
+        from: String,
+        #[arg(value_name = "NEW")]
+        to: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+    /// Make a profile the active one: Housekeeper's files are written again from the default and the profile, whose
+    /// variables and aliases replace the default's of the same name. `default` goes back to the default alone. Shows
+    /// the lines it changes, asks, checks again, then changes the files as you, each copied first so `housekeeper undo`
+    /// can put it back. Exit codes as for `profile new`.
+    Use {
+        /// A profile's name, or `default`.
+        #[arg(value_name = "NAME")]
+        name: String,
+        #[command(flatten)]
+        args: ChangeArgs,
+    },
+}
+
 /// `housekeeper alias set` and `alias unset`.
 #[derive(Subcommand)]
 enum AliasCommand {
@@ -457,6 +533,10 @@ enum AliasCommand {
         /// The command it stands for, quoted as one argument: `'ls -l'`.
         #[arg(value_name = "COMMAND")]
         value: String,
+        /// Do it in this profile instead (`housekeeper profile`): the profile's own entry, written to the files only
+        /// while the profile is the active one.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -464,6 +544,10 @@ enum AliasCommand {
     Unset {
         #[arg(value_name = "NAME")]
         name: String,
+        /// Do it in this profile instead (`housekeeper profile`): the profile's own entry, written to the files only
+        /// while the profile is the active one.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -483,6 +567,10 @@ enum PathCommand {
         /// Who gets it from Housekeeper's own files: `everywhere`, `shells` or `menu`.
         #[arg(long = "for", value_enum, value_name = "WHO")]
         reach: Option<ReachArg>,
+        /// Do it in this profile instead (`housekeeper profile`): the profile's own entry, written to the files only
+        /// while the profile is the active one.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -504,6 +592,10 @@ enum PathCommand {
     Remove {
         #[arg(value_name = "FOLDER")]
         folder: PathBuf,
+        /// Do it in this profile instead (`housekeeper profile`): the profile's own entry, written to the files only
+        /// while the profile is the active one.
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         #[command(flatten)]
         args: ChangeArgs,
     },
@@ -722,6 +814,7 @@ fn main() -> Result<ExitCode> {
                     name,
                     value,
                     reach,
+                    profile,
                     args,
                 } => (
                     EnvChange::SetVariable {
@@ -731,10 +824,11 @@ fn main() -> Result<ExitCode> {
                         },
                         name,
                         reach: reach.map(ReachArg::reach),
+                        profile,
                     },
                     args,
                 ),
-                EnvCommand::Unset { name, args } => (EnvChange::UnsetVariable { name }, args),
+                EnvCommand::Unset { name, profile, args } => (EnvChange::UnsetVariable { name, profile }, args),
                 EnvCommand::Fix { id, args } => return fix(&housekeeper, id.as_deref(), &args, &home, &mut out),
             };
             change_environment(&housekeeper, change, &args, &home, &mut out)
@@ -744,10 +838,43 @@ fn main() -> Result<ExitCode> {
             name,
             json,
         } => env(&housekeeper, name.as_deref(), json, &home, &mut out),
+        Command::Profile {
+            change: Some(change), ..
+        } => {
+            let (change, args) = match change {
+                ProfileCommand::New { name, note, from, args } => (
+                    EnvChange::CreateProfile {
+                        name,
+                        note: note.unwrap_or_default(),
+                        from,
+                    },
+                    args,
+                ),
+                ProfileCommand::Delete { name, args } => (EnvChange::DeleteProfile { name }, args),
+                ProfileCommand::Rename { from, to, args } => (EnvChange::RenameProfile { from, to }, args),
+                ProfileCommand::Use { name, args } => (
+                    EnvChange::UseProfile {
+                        name: (!name.eq_ignore_ascii_case("default")).then_some(name),
+                    },
+                    args,
+                ),
+            };
+            change_environment(&housekeeper, change, &args, &home, &mut out)
+        }
+        Command::Profile {
+            change: None,
+            name,
+            json,
+        } => profiles(&housekeeper, name.as_deref(), json, &home, &mut out),
         Command::Alias { change } => {
             let (change, args) = match change {
-                AliasCommand::Set { name, value, args } => (EnvChange::SetAlias { name, value }, args),
-                AliasCommand::Unset { name, args } => (EnvChange::UnsetAlias { name }, args),
+                AliasCommand::Set {
+                    name,
+                    value,
+                    profile,
+                    args,
+                } => (EnvChange::SetAlias { name, value, profile }, args),
+                AliasCommand::Unset { name, profile, args } => (EnvChange::UnsetAlias { name, profile }, args),
             };
             change_environment(&housekeeper, change, &args, &home, &mut out)
         }
@@ -759,6 +886,7 @@ fn main() -> Result<ExitCode> {
                     folder,
                     end,
                     reach,
+                    profile,
                     args,
                 } => (
                     EnvChange::AddPath {
@@ -766,6 +894,7 @@ fn main() -> Result<ExitCode> {
                         end,
                         moves: false,
                         reach: reach.map(ReachArg::reach),
+                        profile,
                     },
                     args,
                 ),
@@ -775,12 +904,14 @@ fn main() -> Result<ExitCode> {
                         end,
                         moves: true,
                         reach: None,
+                        profile: None,
                     },
                     args,
                 ),
-                PathCommand::Remove { folder, args } => (
+                PathCommand::Remove { folder, profile, args } => (
                     EnvChange::RemovePath {
                         folder: absolute(&folder)?,
+                        profile,
                     },
                     args,
                 ),
@@ -811,6 +942,36 @@ fn absolute(folder: &Path) -> io::Result<PathBuf> {
         std::env::current_dir()?.join(folder)
     };
     Ok(folder.components().collect())
+}
+
+/// Lists the profiles, or shows the one called `name`. Exit codes as `profile` documents.
+fn profiles(
+    housekeeper: &Housekeeper,
+    name: Option<&str>,
+    json: bool,
+    home: &Path,
+    out: &mut impl Write,
+) -> Result<ExitCode> {
+    let mut found = match housekeeper.profiles() {
+        Ok(found) => found,
+        Err(why) => bail!("{why}"),
+    };
+    if let Some(name) = name {
+        found.profiles.retain(|profile| profile.name == name);
+        if found.profiles.is_empty() {
+            eprintln!("housekeeper: no profile is called {name} (`housekeeper profile` lists them)");
+            return Ok(ExitCode::from(2));
+        }
+    }
+    if json {
+        serde_json::to_writer_pretty(&mut *out, &found)?;
+        writeln!(out)?;
+    } else if let (Some(_), [only]) = (name, found.profiles.as_slice()) {
+        profile::render_one(only, found.active.as_deref() == Some(only.name.as_str()), home, out)?;
+    } else {
+        profile::render(&found, out)?;
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Plans `change` to the startup files, then carries the plan out as [`carry_environment`] does. Exit codes as `env

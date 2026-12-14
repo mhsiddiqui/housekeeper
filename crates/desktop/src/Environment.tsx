@@ -20,12 +20,16 @@ import {
 } from "./environment";
 import { displayName, relativeTime } from "./library";
 import { Breakable, Busy, ListCallout } from "./parts";
-import type { EnvironmentView, Reader, Setting, ShellPath, Uncertain, Which } from "./types";
+import { ProfilesPanel } from "./ProfilesPanel";
+import { profileHue, writtenByProfile } from "./profiles";
+import type { EnvironmentView, Profiles, Reader, Setting, ShellPath, Uncertain, Which } from "./types";
 import type { Kept } from "./useKept";
 
 interface Props {
   /** What the startup files set, kept by the app while other views are open (read again after a change, Read again, ten minutes). */
   kept: Kept<EnvironmentView>;
+  /** The profiles (D82), kept by the app too. */
+  profiles: Kept<Profiles>;
   /** Paths in it are shown from `~`; empty until known. */
   home: string;
   /** Opens the review of a change, a fix, or a form to fill in first. */
@@ -44,7 +48,7 @@ const UNCERTAIN_TEXT: Record<Uncertain["why"], string> = {
 };
 
 /** Every variable, alias and PATH folder the startup files set, with where and who added it, and the fixes (D62, D64). */
-export function Environment({ kept, home, onReview }: Props) {
+export function Environment({ kept, profiles, home, onReview }: Props) {
   const { data, loading, error, at, reload } = kept;
   const [tab, setTab] = useState<Tab>("variables");
   const [query, setQuery] = useState("");
@@ -60,6 +64,8 @@ export function Environment({ kept, home, onReview }: Props) {
   const fixes = data?.suggestions.suggestions ?? [];
   // A fix is listed on the tab of what it is about: a variable's on Variables, a PATH folder's on PATH.
   const tabFixes = fixes.filter((fix) => fixTab(fix) === tab);
+  // The active profile, for a line it wrote: its changes go to the profile, not to the default.
+  const profileOf = (setting: Setting) => (profiles.data ? writtenByProfile(profiles.data, setting) : null);
   const q = query.trim().toLowerCase();
   const matches = (setting: Setting) =>
     !q ||
@@ -89,6 +95,7 @@ export function Environment({ kept, home, onReview }: Props) {
         without running them. Every change is reviewed first, copies each file before it changes it, and can be undone
         from Activity.
       </p>
+      <ProfilesPanel kept={profiles} environment={data} onReview={onReview} />
       <div className="toolbar">
         <div className="segmented" role="radiogroup" aria-label="Show">
           {(
@@ -207,6 +214,7 @@ export function Environment({ kept, home, onReview }: Props) {
                 hidden={variables.hidden}
                 onShowSystem={() => setShowSystem(true)}
                 onReview={onReview}
+                profileOf={profileOf}
               />
               {kinds.commands.length > 0 && (
                 <details className="env-more">
@@ -237,6 +245,7 @@ export function Environment({ kept, home, onReview }: Props) {
               hidden={aliases.hidden}
               onShowSystem={() => setShowSystem(true)}
               onReview={onReview}
+              profileOf={profileOf}
             />
           )}
           {tab === "path" && (
@@ -268,6 +277,7 @@ function SettingsTable({
   hidden,
   onShowSystem,
   onReview,
+  profileOf,
 }: {
   settings: Setting[];
   home: string;
@@ -277,6 +287,7 @@ function SettingsTable({
   hidden: number;
   onShowSystem: () => void;
   onReview: (target: EnvTarget) => void;
+  profileOf: (setting: Setting) => string | null;
 }) {
   return (<>
     <div className="table" role="table" aria-label={label}>
@@ -293,7 +304,13 @@ function SettingsTable({
         <div className="empty">{empty}</div>
       ) : (
         settings.map((setting) => (
-          <SettingRow key={`${setting.location.file}:${setting.location.line}:${setting.kind}`} setting={setting} home={home} onReview={onReview} />
+          <SettingRow
+            key={`${setting.location.file}:${setting.location.line}:${setting.kind}`}
+            setting={setting}
+            home={home}
+            onReview={onReview}
+            profile={profileOf(setting)}
+          />
         ))
       )}
     </div>
@@ -309,7 +326,18 @@ function SettingsTable({
   );
 }
 
-function SettingRow({ setting, home, onReview }: { setting: Setting; home: string; onReview: (target: EnvTarget) => void }) {
+function SettingRow({
+  setting,
+  home,
+  onReview,
+  profile,
+}: {
+  setting: Setting;
+  home: string;
+  onReview: (target: EnvTarget) => void;
+  /** The active profile that wrote this line: a change then goes to the profile. */
+  profile: string | null;
+}) {
   if (setting.kind !== "variable" && setting.kind !== "alias") return null;
   const alias = setting.kind === "alias";
   const value = setting.value;
@@ -318,16 +346,25 @@ function SettingRow({ setting, home, onReview }: { setting: Setting; home: strin
     onReview({
       kind: "form",
       form: alias
-        ? { kind: "alias", name: setting.name, value: value ?? "", named: true }
-        : { kind: "variable", name: setting.name, value: secret ? "" : (value ?? ""), reach: null, named: true },
+        ? { kind: "alias", name: setting.name, value: value ?? "", named: true, profile: profile ?? undefined }
+        : {
+            kind: "variable",
+            name: setting.name,
+            value: secret ? "" : (value ?? ""),
+            reach: null,
+            named: true,
+            profile: profile ?? undefined,
+          },
     });
   const unset = () =>
     onReview({
       kind: "change",
-      change: alias ? { kind: "unset-alias", name: setting.name } : { kind: "unset-variable", name: setting.name },
+      change: alias
+        ? { kind: "unset-alias", name: setting.name, profile: profile ?? undefined }
+        : { kind: "unset-variable", name: setting.name, profile: profile ?? undefined },
     });
   // Housekeeper changes only the user's own startup files; a line elsewhere can be outdone, not taken out.
-  const yours = home !== "" && setting.location.file.startsWith(`${home}/`);
+  const yours = profile !== null || (home !== "" && setting.location.file.startsWith(`${home}/`));
   const addedBy = addedByText(setting.added_by);
   return (
     <div className="tr env-row" role="row">
@@ -345,6 +382,11 @@ function SettingRow({ setting, home, onReview }: { setting: Setting; home: strin
           <span className="mono">{value}</span>
         )}
         {setting.conditional && <span className="pill">conditional</span>}
+        {profile && (
+          <span className="pill pf-tag" style={{ ["--pf-hue" as string]: profileHue(profile) }} title="Written by the profile in use">
+            {profile}
+          </span>
+        )}
       </div>
       <div role="cell" data-label="For">
         {readersText(setting.seen_by)}

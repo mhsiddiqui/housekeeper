@@ -19,6 +19,7 @@ import {
   onScanProgress,
   onTask,
   orphansFound,
+  profiles as readProfiles,
   restartApp,
   scan as runFreshScan,
   storage as readStorage,
@@ -140,6 +141,7 @@ export default function App() {
     madeAt: (result) => result.measured_at,
   });
   const environment = useKept(readEnvironment, view === "home" || view === "environment", envVersion);
+  const profiles = useKept(readProfiles, view === "environment", envVersion);
   const homeData = useMemo<HomeData>(
     () => ({
       ...home.data,
@@ -755,7 +757,7 @@ export default function App() {
                 }}
               />
             ) : view === "environment" ? (
-              <Environment kept={environment} home={about?.home ?? ""} onReview={setEnvTarget} />
+              <Environment kept={environment} profiles={profiles} home={about?.home ?? ""} onReview={setEnvTarget} />
             ) : view === "updates" ? (
               <Updates
                 check={updateCheck}

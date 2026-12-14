@@ -8,15 +8,18 @@ import {
   undo as queueUndo,
 } from "./api";
 import { changeTitle, isSecret, lineGroups, tilde } from "./environment";
+import { NAME_LIMIT, nameProblem } from "./profiles";
 import { Busy, ListCallout, Modal } from "./parts";
 import { StepList } from "./Plan";
 import type { EnvChange, EnvChangeReview, Reach, Task, UndoChangeReview } from "./types";
 
 /** What the user fills in before a variable, an alias or a PATH folder is planned. */
 export type EnvForm =
-  | { kind: "variable"; name: string; value: string; reach: Reach | null; named: boolean }
-  | { kind: "alias"; name: string; value: string; named: boolean }
-  | { kind: "path"; folder: string; end: boolean; reach: Reach | null };
+  | { kind: "variable"; name: string; value: string; reach: Reach | null; named: boolean; profile?: string }
+  | { kind: "alias"; name: string; value: string; named: boolean; profile?: string }
+  | { kind: "path"; folder: string; end: boolean; reach: Reach | null; profile?: string }
+  /** Making a profile (`copy`: from another), or renaming one (D82). `others` are the other profiles' names. */
+  | { kind: "profile"; mode: "new" | "copy" | "rename"; name: string; note: string; original: string | null; others: string[] };
 
 /** What the review is of: a change asked for, one to fill in first, a suggested fix, or undoing a change. */
 export type EnvTarget =
@@ -54,12 +57,34 @@ function changeOf(form: EnvForm): EnvChange {
     case "variable": {
       // A secret is for the shells alone: the keyring keeps it, which the menu apps' file cannot read (D65).
       const name = form.name.trim();
-      return { kind: "set-variable", name, value: form.value, reach: isSecret(name) ? undefined : (form.reach ?? undefined) };
+      return {
+        kind: "set-variable",
+        name,
+        value: form.value,
+        reach: isSecret(name) ? undefined : (form.reach ?? undefined),
+        profile: form.profile,
+      };
     }
     case "alias":
-      return { kind: "set-alias", name: form.name.trim(), value: form.value };
+      return { kind: "set-alias", name: form.name.trim(), value: form.value, profile: form.profile };
     case "path":
-      return { kind: "add-path", folder: form.folder.trim(), end: form.end, moves: false, reach: form.reach ?? undefined };
+      return {
+        kind: "add-path",
+        folder: form.folder.trim(),
+        end: form.end,
+        moves: false,
+        reach: form.reach ?? undefined,
+        profile: form.profile,
+      };
+    case "profile":
+      return form.mode === "rename" && form.original !== null
+        ? { kind: "rename-profile", from: form.original, to: form.name }
+        : {
+            kind: "create-profile",
+            name: form.name,
+            note: form.note.trim() === "" ? undefined : form.note.trim(),
+            from: form.mode === "copy" && form.original !== null ? form.original : undefined,
+          };
   }
 }
 
@@ -72,6 +97,45 @@ function formReady(form: EnvForm): boolean {
       return form.name.trim() !== "" && form.value.trim() !== "";
     case "path":
       return form.folder.trim() !== "";
+    case "profile":
+      return nameProblem(form.name, form.others) === null;
+  }
+}
+
+/** What the button that carries out a review says. */
+function actionLabel(reviewed: Reviewed): string {
+  if (reviewed.kind === "undo") return "Undo";
+  const { change } = reviewed.review;
+  switch (change.kind) {
+    case "use-profile":
+      return change.name === null ? "Use the default" : "Use this profile";
+    case "create-profile":
+      return "Make profile";
+    case "rename-profile":
+      return "Rename";
+    case "delete-profile":
+      return "Delete profile";
+    default:
+      return "Change";
+  }
+}
+
+/** The heading over a form. */
+function formHeading(form: EnvForm): string {
+  const in_ = "profile" in form && form.profile ? ` in ${form.profile}` : "";
+  switch (form.kind) {
+    case "variable":
+      return `Set a variable${in_}`;
+    case "alias":
+      return `Set an alias${in_}`;
+    case "path":
+      return `Put a folder on PATH${in_}`;
+    case "profile":
+      return form.mode === "rename"
+        ? `Rename ${form.original}`
+        : form.mode === "copy"
+          ? `Copy ${form.original}`
+          : "Make a profile";
   }
 }
 
@@ -132,11 +196,7 @@ export function EnvModal({ target, home, onCancel, onQueued }: Props) {
     target.kind === "undo"
       ? `Undo change ${target.number}?`
       : phase.kind === "form"
-        ? phase.form.kind === "variable"
-          ? "Set a variable"
-          : phase.form.kind === "alias"
-            ? "Set an alias"
-            : "Put a folder on PATH"
+        ? formHeading(phase.form)
         : reviewed?.kind === "change"
           ? `${changeTitle(reviewed.review.change)}?`
           : "Change the startup files?";
@@ -201,12 +261,12 @@ export function EnvModal({ target, home, onCancel, onQueued }: Props) {
           reviewed && (
             <button
               type="button"
-              className="btn primary"
+              className={`btn ${reviewed.kind === "change" && reviewed.review.change.kind === "delete-profile" ? "danger" : "primary"}`}
               onClick={() => void submit()}
               disabled={refusal !== null || submitting}
               title={refusal ?? undefined}
             >
-              {submitting ? "Queuing…" : reviewed.kind === "undo" ? "Undo" : "Change"}
+              {submitting ? "Queuing…" : actionLabel(reviewed)}
             </button>
           )
         )}
@@ -225,30 +285,83 @@ function EnvFields({
   onForm: (form: EnvForm) => void;
   firstFieldRef: RefObject<HTMLInputElement | null>;
 }) {
+  // A profile's entries are Housekeeper's own: there is no line of the user's to change instead.
+  const inProfile = form.kind !== "profile" && form.profile !== undefined;
   const reachChoice = (reach: Reach | null, onReach: (reach: Reach | null) => void) => (
     <fieldset className="field">
       <legend>Who gets it from Housekeeper's own files</legend>
       <div className="segmented">
-        {REACHES.map((choice) => (
+        {REACHES.filter((choice) => !inProfile || choice.value !== null).map((choice) => (
           <label key={choice.label}>
             <input
               type="radio"
               name="reach"
-              checked={reach === choice.value}
+              checked={reach === choice.value || (inProfile && reach === null && choice.value === "everywhere")}
               onChange={() => onReach(choice.value)}
             />
             {choice.label}
           </label>
         ))}
       </div>
-      <small className="dim">
-        "Where it is set now" changes the lines of yours that set it plainly, and uses Housekeeper's file only when none
-        does.
-      </small>
+      {!inProfile && (
+        <small className="dim">
+          "Where it is set now" changes the lines of yours that set it plainly, and uses Housekeeper's file only when none
+          does.
+        </small>
+      )}
     </fieldset>
   );
 
   switch (form.kind) {
+    case "profile": {
+      const problem = form.name === "" ? null : nameProblem(form.name, form.others.filter((other) => other !== form.original));
+      return (
+        <>
+          <label className="field">
+            <span>Name</span>
+            <input
+              ref={firstFieldRef}
+              className="text"
+              value={form.name}
+              aria-required="true"
+              aria-invalid={problem !== null}
+              aria-describedby="profile-name-help"
+              maxLength={NAME_LIMIT + 8}
+              spellCheck={false}
+              placeholder="Work"
+              onChange={(event) => onForm({ ...form, name: event.target.value })}
+            />
+            <small id="profile-name-help" className={problem ? "warn-text" : "dim"} role={problem ? "alert" : undefined}>
+              {problem ?? "Letters, digits, spaces, - _ and . — at most 40 characters."}
+            </small>
+          </label>
+          {form.mode !== "rename" && (
+            <label className="field">
+              <span>What it is for (optional)</span>
+              <input
+                className="text"
+                value={form.note}
+                maxLength={200}
+                placeholder="Client project, with the staging keys"
+                onChange={(event) => onForm({ ...form, note: event.target.value })}
+              />
+            </label>
+          )}
+          {form.mode === "copy" && (
+            <p className="note dim">
+              Starts with {form.original}'s variables, aliases and folders. A secret's value cannot be read back from the
+              keyring, so secrets are not copied: set them again in the new profile.
+            </p>
+          )}
+          {form.mode === "new" && (
+            <p className="note dim">
+              A profile sets variables, aliases and PATH folders that only apply while it is the active one. Make it, fill
+              it in, then use it whenever you want its values; the default comes back when you stop using it.
+            </p>
+          )}
+        </>
+      );
+    }
     case "variable": {
       const secret = isSecret(form.name.trim());
       return (

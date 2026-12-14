@@ -30,6 +30,7 @@
     "allow-inspect-download",
     "allow-restart-app",
     "allow-environment",
+    "allow-profiles",
     "allow-which",
     "allow-plan-environment-change",
     "allow-plan-fix",
